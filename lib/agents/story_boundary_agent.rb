@@ -146,16 +146,26 @@ class StoryBoundaryAgent
       Still outside the tale at the start: greetings ("good evening,
       children"), the spoken title, author or source lines, hand-over
       formulas ("it begins like this", "here is your story"), dedications.
-      Outside the tale at the end: morals addressed to the listeners, wishes
-      of good night, invitations to sleep, reflections and quizzes. The same
-      caution holds at the end: a closing narrative sentence that still
-      belongs to the plot is tale; a bedtime wish is not. Also outside the
-      tale anywhere: ads, promos, idents, requests, teasers.
+
+      THE TALE'S END. The tale's own conclusion is part of the tale, however
+      much it sounds like a lesson: a last sentence about the tale's
+      characters or events, a character's closing words or motive, the
+      narrator's concluding remark or moral in the storytelling voice, a
+      proverb or the author's moral that closes the text. Outside the tale
+      at the end is only what steps OUT of the story: words addressed to the
+      listeners or children, talk about the story as a story or about the
+      episode or the podcast, wishes of good night, invitations to sleep,
+      quizzes, a host or announcer speaking outside the story. When you
+      cannot tell whether a closing line belongs to the story, it does: keep
+      it inside the tale and lower end_confidence.
+
+      Also outside the tale anywhere: ads, promos, idents, requests, teasers.
 
       Label EVERY line outside the tale:
       - "soft": the piece's own framing in the narrator's voice: a spoken
-        title directly before the tale, a hand-over phrase, a moral, a
-        closing reflection, a farewell, a quiz that belongs to the episode.
+        title directly before the tale, a hand-over phrase, a host's moral
+        or reflection addressed to the listeners, a farewell, a quiz that
+        belongs to the episode.
       - "hard": advertisements, promos, podcast or station idents and series
         intros, jingles, greetings to the audience, dedications and
         shout-outs, subscribe/follow/write-to-us requests, credits, teasers,
