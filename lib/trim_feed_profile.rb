@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "yaml"
+require_relative "trim_examples"
 
 # A feed's own trim history (P26-4), read from the listening archive's
 # <basename>.trim.yml records (ListeningArchive). Read only; the archive
@@ -70,6 +71,19 @@ class TrimFeedProfile
     starts = kept.map(&:first)
     {feed_key: feed_key, records: kept.length, skipped: usable.length - kept.length,
      start: spread(starts), tail: spread(kept.map(&:last)), stable_start: stable?(starts)}
+  end
+
+  # Up to +limit+ marker examples from the feed's human-checked records,
+  # newest first (TrimExamples).
+  def examples(feed_key, exclude: nil, limit: TrimExamples::LIMIT)
+    TrimExamples.build(feed_records(feed_key, exclude: exclude).map { it[:record] }, limit: limit)
+  end
+
+  # The feed history an automatic story trim of one episode takes:
+  # { profile: (for TrimRating.feed_inputs), examples: (for
+  # StoryBoundaryAgent#mark) }. exclude leaves the episode's own record out.
+  def inputs(feed_key, exclude: nil)
+    {profile: profile(feed_key, exclude: exclude), examples: examples(feed_key, exclude: exclude)}
   end
 
   private
