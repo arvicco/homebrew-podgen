@@ -4,6 +4,7 @@ require "httparty"
 require "json"
 require_relative "base_engine"
 require_relative "../timestamp_persister"
+require_relative "spoken_lines"
 
 module Transcription
   class ElevenlabsEngine < BaseEngine
@@ -35,6 +36,23 @@ module Transcription
         log("Transcription complete in #{elapsed}s (#{transcript.length} chars, #{segments.length} segments)")
 
         { text: transcript, speech_start: speech_start, speech_end: speech_end, segments: segments }
+      end
+    end
+
+    # Lines for story-boundary marking (P26-1): one request, the word
+    # timestamps turned into sentence lines timed by spoken words only,
+    # plus the audio events as non-speech spans (see SpokenLines).
+    # Returns { text:, lines: [{ index:, text:, start:, end: }],
+    # events: [{ text:, start:, end: }] }. #transcribe is unchanged.
+    def transcribe_lines(audio_path)
+      validate_audio!(audio_path)
+      log_transcription_start(audio_path)
+
+      with_engine_retries do
+        result = request_words(audio_path)
+        built = SpokenLines.build(result["words"] || [], language: @language)
+        log("Lines built: #{built[:lines].length} lines, #{built[:events].length} audio events")
+        {text: result["text"] || "", **built}
       end
     end
 

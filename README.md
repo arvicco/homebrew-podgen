@@ -638,7 +638,7 @@ At either prompt, type `x` to exclude the episode — this adds its source URL t
 
 #### Listening archive
 
-Every `--ask-trim` run keeps what you decided while listening under `output/<podcast>/archive/` — owner data, never read by the feed, site, status or stats, and never written or read by unattended runs. A kept episode leaves a pair: `<basename>.source.<ext>` (the untrimmed download, byte for byte) and `<basename>.trim.yml` (`audio_url`, `title`, `feed_key`, `source_duration`, the `skip`/`cut`/`snip` you entered in seconds — blank is `nil`, and blank + blank still archives — `cut_absolute` (`true` for a `min:sec` point, `false` for seconds from the end), `cut_point` (where the cut starts, in seconds; `nil` when the cut was invalid and ignored), `kept_segments`, `final_duration`, `recorded_at`), both written before the trimmer runs. When the same episode (same basename and `audio_url`) is listened to again, its kept skip/cut is shown before the first prompt and `r` at the skip prompt reuses both. A `--snip` that by itself removes everything fails the run before the first prompt (nothing is excluded or archived — fix the `--snip` and run again). A pair a failed same-day run left for another candidate is moved aside to `<basename>.<n>.*`, never overwritten. A rejected candidate is copied to `rejected/<date>-<slug>.<ext>` with a row in `rejected.yml` (`audio_url`, `title`, `feed_key`, `duration`, `reason`, `prompt`, `file`, `recorded_at`); reasons are `listened` (`x` at skip/cut), `too_long`/`too_short` (`x` at the length prompt), `bad_input` (three unreadable values at one prompt, or three skip/cut pairs that leave nothing), `aborted` (`[a]bort`) and `interrupted` (Ctrl-C between the download and the entered values — the run still exits 130). `excluded_urls.yml` is unchanged: it stays the selection filter.
+Every `--ask-trim` run keeps what you decided while listening under `output/<podcast>/archive/` — owner data, never read by the feed, site or status, read (never written) by `stats --trim-replay`, and never written or read by unattended runs. A kept episode leaves a pair: `<basename>.source.<ext>` (the untrimmed download, byte for byte) and `<basename>.trim.yml` (`audio_url`, `title`, `feed_key`, `source_duration`, the `skip`/`cut`/`snip` you entered in seconds — blank is `nil`, and blank + blank still archives — `cut_absolute` (`true` for a `min:sec` point, `false` for seconds from the end), `cut_point` (where the cut starts, in seconds; `nil` when the cut was invalid and ignored), `kept_segments`, `final_duration`, `recorded_at`), both written before the trimmer runs. When the same episode (same basename and `audio_url`) is listened to again, its kept skip/cut is shown before the first prompt and `r` at the skip prompt reuses both. A `--snip` that by itself removes everything fails the run before the first prompt (nothing is excluded or archived — fix the `--snip` and run again). A pair a failed same-day run left for another candidate is moved aside to `<basename>.<n>.*`, never overwritten. A rejected candidate is copied to `rejected/<date>-<slug>.<ext>` with a row in `rejected.yml` (`audio_url`, `title`, `feed_key`, `duration`, `reason`, `prompt`, `file`, `recorded_at`); reasons are `listened` (`x` at skip/cut), `too_long`/`too_short` (`x` at the length prompt), `bad_input` (three unreadable values at one prompt, or three skip/cut pairs that leave nothing), `aborted` (`[a]bort`) and `interrupted` (Ctrl-C between the download and the entered values — the run still exits 130). `excluded_urls.yml` is unchanged: it stays the selection filter.
 
 #### Snip format
 
@@ -1548,6 +1548,19 @@ podgen stats fiabe --vocab-health [--last 10]    # census: repeat share, levels 
 podgen stats bajke --vocab-health --split 2026-10-29 [--seed 1]  # same census side by side: before / from the date / the N episodes just before it; seeded 10-entry samples
 ```
 
+### Story trim replay
+
+`--trim-replay` measures automatic story trimming against the trims you made by ear with `--ask-trim` (the listening archive, read only):
+
+```bash
+podgen stats storyshow --trim-replay --dry-run                 # list the archived episodes and the paid calls a run would make
+podgen stats storyshow --trim-replay --cache tmp/trim_cache --json tmp/trim.json
+podgen stats storyshow --trim-replay --only <basename>,<basename> --markings 1
+podgen stats storyshow --trim-replay --last 10
+```
+
+For each kept pair in `output/<podcast>/archive/` it transcribes the untrimmed source with ElevenLabs Scribe (word timestamps; `--cache DIR` keeps the lines so a re-run does not transcribe again), asks Claude `--markings N` times (default 2) for the tale's first and last line with every other line labelled soft (the piece's own framing: title, hand-over, moral, farewell) or hard (ads, idents, greetings, requests, credits, teasers, other voices), cuts by the pause rule (at a pause of 0.6 s or more, moving outward only across soft lines, otherwise at the tale's edge with a fade) and rates the cut 0-100. It prints the number of transcriptions and model calls first and asks nothing, so it runs unattended. One row per episode compares the plan with your recorded window (first kept second to last kept second; a line counts as kept when half of it lies inside): `same` per edge, or the differing lines tagged `soft`/`hard`/`tale` with who kept them, the time difference (plan − manual), the confidence, `moved N`, `fade`, `disagree`, and `PLAN DROPS TALE` / `MANUAL DROPS TALE` flags. Then a per-feed summary, the totals, the differences by kind, the mean time difference where the lines agree, and a rating histogram against agreement. `--json FILE` writes the raw rows.
+
 Two columns: `BODY` is the number of times the lemma (or any inflected form) appears across all transcript bodies; `VOCAB` is the number of episodes that listed the lemma in their `## Vocabulary` section.
 
 Inflected forms come from three sources:
@@ -1668,6 +1681,7 @@ podgen/
 │   │   ├── translation_agent.rb   # Script translation (Claude or OpenAI backend, glossary)
 │   │   ├── tts_agent.rb           # ElevenLabs TTS (pronunciation dictionaries, chunking)
 │   │   ├── description_agent.rb   # Title/description cleanup and generation
+│   │   ├── story_boundary_agent.rb # Marks a story's first/last transcript line, labels the rest soft/hard
 │   │   ├── transcription_agent.rb # Backward-compat shim → OpenAI engine
 │   │   ├── lingq_agent.rb         # LingQ lesson upload
 │   │   ├── twitter_agent.rb       # X announcements (OAuth 1.0a; 402 = credits depleted)
@@ -1687,7 +1701,8 @@ podgen/
 │   ├── transcription/
 │   │   ├── base_engine.rb         # Shared base class (retries, logging)
 │   │   ├── openai_engine.rb       # OpenAI Whisper / gpt-4o-transcribe (engine: "open")
-│   │   ├── elevenlabs_engine.rb   # ElevenLabs Scribe (engine: "elab")
+│   │   ├── elevenlabs_engine.rb   # ElevenLabs Scribe (engine: "elab"); transcribe_lines for boundary marking
+│   │   ├── spoken_lines.rb        # Word timestamps → sentence lines timed by spoken words + audio-event spans
 │   │   ├── groq_engine.rb         # Groq hosted Whisper + word timestamps (engine: "groq")
 │   │   ├── engine_manager.rb      # Single or parallel comparison mode
 │   │   └── transcript_merger.rb   # Claude merge of multi-engine transcripts
@@ -1695,6 +1710,9 @@ podgen/
 │   ├── title_match.rb        # Normalized-title match for the re-post guard
 │   ├── youtube_downloader.rb # yt-dlp wrapper (metadata, audio download, captions)
 │   ├── audio_trimmer.rb      # Trimming: skip/cut/snip, autotrim outro
+│   ├── trim_planner.rb       # Story-boundary marking → skip/cut by the pause rule (pure)
+│   ├── trim_rating.rb        # 0-100 trust rating for an automatic cut (pure)
+│   ├── trim_replay.rb        # stats --trim-replay: automatic vs archived manual trims
 │   ├── audio_assembler.rb    # ffmpeg wrapper (assembly, loudnorm, ID3)
 │   ├── voicer.rb             # Voice a script: TTS per segment + assembly
 │   ├── text_splitter.rb      # TTS chunking at natural boundaries

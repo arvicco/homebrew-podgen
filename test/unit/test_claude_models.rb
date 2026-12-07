@@ -28,6 +28,12 @@ class TestClaudeModels < Minitest::Test
     end
   end
 
+  # P26-1: story-boundary marking runs on the opus line.
+  def test_story_boundary_role_is_on_the_opus_line
+    assert_equal :opus, ClaudeModels::ROLES.fetch(:story_boundary)
+    assert_nil ClaudeModels.effort(:story_boundary)
+  end
+
   def test_unknown_role_raises_argument_error
     err = assert_raises(ArgumentError) { ClaudeModels.for(:nope) }
     assert_includes err.message, ":nope"

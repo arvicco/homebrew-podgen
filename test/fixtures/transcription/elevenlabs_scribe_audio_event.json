@@ -1,0 +1,24 @@
+{
+  "language_code": "eng",
+  "language_probability": 1.0,
+  "text": "(music) Once upon a time. (laughter) The end.",
+  "words": [
+    { "text": "(music)", "start": 0.0, "end": 4.2, "type": "audio_event" },
+    { "text": " ", "start": 4.2, "end": 4.5, "type": "spacing" },
+    { "text": "Once", "start": 4.5, "end": 4.8, "type": "word" },
+    { "text": " ", "start": 4.8, "end": 4.85, "type": "spacing" },
+    { "text": "upon", "start": 4.85, "end": 5.1, "type": "word" },
+    { "text": " ", "start": 5.1, "end": 5.15, "type": "spacing" },
+    { "text": "a", "start": 5.15, "end": 5.2, "type": "word" },
+    { "text": " ", "start": 5.2, "end": 5.25, "type": "spacing" },
+    { "text": "time.", "start": 5.25, "end": 5.7, "type": "word" },
+    { "text": " ", "start": 5.7, "end": 6.0, "type": "spacing" },
+    { "text": "(laughter)", "start": 6.0, "end": 7.5, "type": "audio_event" },
+    { "text": " ", "start": 7.5, "end": 7.6, "type": "spacing" },
+    { "text": "The", "start": 7.6, "end": 7.8, "type": "word" },
+    { "text": " ", "start": 7.8, "end": 7.85, "type": "spacing" },
+    { "text": "end.", "start": 7.85, "end": 8.3, "type": "word" },
+    { "text": " ", "start": 8.3, "end": 8.4, "type": "spacing" },
+    { "text": "(music)", "start": 8.4, "end": 12.0, "type": "audio_event" }
+  ]
+}

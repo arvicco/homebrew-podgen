@@ -30,6 +30,7 @@ module ClaudeModels
     reviewer: :opus,
     transcript_reconciler: :opus,
     gloss: :opus,
+    story_boundary: :opus,
     description: :sonnet,
     vocab: :sonnet,
     subtitle_reconciler: :sonnet,
