@@ -2246,6 +2246,38 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal 40, data["rating"]
   end
 
+  def test_trim_source_audio_ask_review_bare_seconds_cut_is_reasked_and_nothing_corrected
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    result, seen = run_story_trim(pipeline, inputs: ["12 245\n", "x\n"], marking: low_marking)
+
+    assert_equal :excluded, result
+    assert_includes seen[:stderr], "cut as min:sec"
+    refute File.exist?(File.join(archive_root, "test-2026-03-10.trim.yml")), "nothing archived as corrected"
+  end
+
+  def test_trim_source_audio_ask_review_min_sec_cut_after_a_bare_seconds_one_is_accepted
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["12 245\n", "0:12 4:05\n"], marking: low_marking)
+
+    assert_in_delta 12.0, seen[:skip]
+    assert_in_delta 245.0, seen[:cut]
+    assert seen[:cut].absolute?
+    assert_equal "corrected", story_record["method"]
+    assert_equal 245.0, story_record["cut_point"]
+  end
+
+  def test_trim_source_audio_ask_review_zero_cut_still_means_none
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["0:12 0\n"], marking: low_marking)
+
+    assert_in_delta 12.0, seen[:skip]
+    assert_equal 0.0, seen[:cut].to_f
+    assert_equal "corrected", story_record["method"]
+  end
+
   def test_trim_source_audio_ask_review_m_falls_through_to_the_manual_prompts
     pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
 

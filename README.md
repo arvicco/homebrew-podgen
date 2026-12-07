@@ -646,7 +646,7 @@ At either prompt, type `x` to exclude the episode — this adds its source URL t
 
 - Enter — accept the plan (`method: reviewed`)
 - `s` / `e` — replay from 4 s before the start / end cut, then ask again
-- `skip cut` — two values in the `--ask-trim` formats (seconds, or `min:sec` — a `min:sec` cut is the absolute point; `0` for none), e.g. `0:12 4:05` — cut there instead (`method: corrected`, the plan kept beside the values)
+- `skip cut` — two values: the skip in seconds or `min:sec`, the cut as the absolute `min:sec` point the screen shows (`0` for none; a bare number of seconds for the cut is refused and asked again), e.g. `0:12 4:05` — cut there instead (`method: corrected`, the plan kept beside the values)
 - `m` — the full `--ask-trim` skip/cut prompts (`method: manual`)
 - `x` — exclude the candidate, as `x` at the `--ask-trim` prompts (archived as rejected with `prompt: review`)
 

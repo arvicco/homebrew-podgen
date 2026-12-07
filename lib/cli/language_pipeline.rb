@@ -487,7 +487,7 @@ module PodgenCLI
       loop do
         @listening_prompt = "review"
         $stderr.print "Enter to accept, s/e to replay the start/end cut, `skip cut` to correct " \
-          "(seconds or min:sec), m for manual, x to exclude: "
+          "(skip in seconds or min:sec, cut at min:sec), m for manual, x to exclude: "
         input = $stdin.gets&.strip
         case input&.downcase
         when nil # EOF: nobody reviewed it
@@ -522,8 +522,8 @@ module PodgenCLI
 
     def review_point(seconds) = [seconds - REVIEW_LEAD, 0.0].max.round(3)
 
-    # A typed `skip cut` pair (each in ask_time_value's formats), or nil
-    # after saying what is wrong with it.
+    # A typed `skip cut` pair (each in ask_time_value's formats, the cut a
+    # min:sec point or 0), or nil after saying what is wrong with it.
     def review_correction(input, duration)
       parts = input.split
       unless parts.length == 2
@@ -531,6 +531,12 @@ module PodgenCLI
         return nil
       end
       skip, cut = parts.map { TimeValue.parse(it) }
+      # The screen shows absolute cut times; a bare number would be read
+      # as seconds from the end (0 stays "no cut").
+      if cut.positive? && !cut.absolute?
+        $stderr.puts "Enter the cut as min:sec, the point it starts at (e.g. 4:05); 0 for none"
+        return nil
+      end
       return [skip, cut] if AudioTrimmer.keep_segments(duration, skip: skip, cut: cut, snip: nil).any?
 
       $stderr.puts "#{trim_pair_text(skip, cut)} leave nothing of #{duration.round(1)}s"
