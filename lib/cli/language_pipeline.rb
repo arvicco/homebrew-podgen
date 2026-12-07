@@ -443,7 +443,7 @@ module PodgenCLI
     def ask_duplicate_interactive(episode, match)
       kind = match[:same_feed] ? "same feed — likely a re-post" : "other feed — possibly a different telling"
       $stderr.puts "\nCandidate \"#{episode[:title]}\" matches an earlier episode by title."
-      $stderr.print "[d]uplicate skip / [k]eep (#{kind}; earlier: #{match[:basename]} \"#{match[:title]}\"): "
+      $stderr.print "[d]uplicate skip / [a]ll duplicates of this feed / [k]eep (#{kind}; earlier: #{match[:basename]} \"#{match[:title]}\"): "
       $stdin.gets&.strip
     end
 

@@ -83,7 +83,9 @@ class EpisodeSource
   end
 
   # duplicate_prompt: nil (unattended) or a callable (episode, match) →
-  # answer; "k" keeps an other-feed title match, anything else skips it.
+  # answer; "k" keeps a title match, "a" skips every title match of that
+  # feed, nil (EOF) skips it for this run only, anything else skips it.
+  # Skipped matches are written to the exclusion file (P26-5).
   def fetch_next(force: false, rss_filter: nil, duplicate_prompt: nil)
     @title_index = nil # built at most once per call (fetch_weighted tries several feeds)
     rss_feeds = @config.sources["rss"]
@@ -266,10 +268,11 @@ class EpisodeSource
     nil
   end
 
-  # Re-post guard (Q-88, P10-0): sources re-post a story under a new audio
+  # Re-post guard (P10-0): sources re-post a story under a new audio
   # URL with an extended title, which the URL exclusion cannot see. A
   # candidate whose title matches a history title (TitleMatch) is skipped
-  # when no prompt is given. Under a prompt (--ask-trim) matches stay in
+  # when no prompt is given; a same-feed match is also excluded for later
+  # runs, an other-feed one (maybe a different telling) only for this one. Under a prompt (--ask-trim) matches stay in
   # the list as `pending` and are asked about only when they would be the
   # pick (still before any download); the match says whether its feed_key
   # equals one recorded on that entry (same feed — likely a re-post).
@@ -286,7 +289,7 @@ class EpisodeSource
       next false unless match
 
       if prompt.nil?
-        report_title_duplicate(match)
+        match[:same_feed] ? skip_duplicate!(ep, match) : report_title_duplicate(match)
         next true
       end
       pending[ep] = match
@@ -300,13 +303,41 @@ class EpisodeSource
       match = pending[ep]
       next true unless match
 
-      if prompt.call(ep, match).to_s.strip.downcase == "k"
+      feed = feed_key(ep[:audio_url])
+      next skip_duplicate!(ep, match) if duplicate_feeds.include?(feed)
+
+      answer = prompt.call(ep, match)
+      case answer&.strip&.downcase
+      when "k"
         log("Keeping \"#{ep[:title]}\" (earlier: #{match[:basename]})")
         next true
+      when nil # interrupted prompt: skipped for this run, nothing written
+        exclude_for_run!(ep[:audio_url])
+        report_title_duplicate(match)
+      when "a"
+        duplicate_feeds << feed
+        pending.each { |other, m| skip_duplicate!(other, m) if feed_key(other[:audio_url]) == feed }
+      else
+        skip_duplicate!(ep, match)
       end
-      report_title_duplicate(match)
       false
     end
+  end
+
+  # Feeds whose title matches the human chose to skip wholesale ("a").
+  def duplicate_feeds
+    @duplicate_feeds ||= Set.new
+  end
+
+  # A skipped title match is excluded for this and later runs. Returns false
+  # (not picked); a candidate already excluded in this run is not re-reported.
+  def skip_duplicate!(episode, match)
+    url = UrlCleaner.clean(episode[:audio_url])
+    return false if excluded_this_run.include?(url)
+
+    report_title_duplicate(match)
+    exclude_url!(url)
+    false
   end
 
   def report_title_duplicate(match)

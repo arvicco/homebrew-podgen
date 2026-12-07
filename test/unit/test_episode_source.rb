@@ -199,6 +199,79 @@ class TestEpisodeSource < Minitest::Test
     capture_io { assert_nil with_rss { s.fetch_next(duplicate_prompt: nil) } }
   end
 
+  # P26-5: a skipped title match is remembered in the exclusion file.
+  def test_fetch_next_duplicate_answer_d_persists_url_and_is_not_asked_again
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dup = rss_ep("Il lupo e il pastore", "https://anchor.fm/s/abc/play/1.m4a")
+    nxt = rss_ep("La lepre e la tartaruga", "https://anchor.fm/s/abc/play/2.m4a")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] }, excluded_path: path)
+    asked = []
+    prompt = ->(ep, _m) { (asked << ep[:title]) && "d" }
+
+    capture_io do
+      assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: prompt) }
+      assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: prompt) }
+    end
+
+    assert_equal [dup[:audio_url]], YAML.load_file(path)
+    assert_equal ["Il lupo e il pastore"], asked
+    later, = guard_source(history: [LUPO_ENTRY, { "title" => "x", "urls" => YAML.load_file(path) }],
+      feeds: { "f" => [dup, nxt] }, excluded_path: path)
+    assert_equal nxt, with_rss { later.fetch_next(duplicate_prompt: prompt) }
+    assert_equal ["Il lupo e il pastore"], asked, "a later run does not ask again"
+  end
+
+  def test_fetch_next_duplicate_answer_a_skips_all_matches_of_the_feed_with_one_prompt
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dups = (1..3).map { rss_ep("Il lupo e il pastore (parte #{it})", "https://anchor.fm/s/abc/play/#{it}.m4a") }
+    nxt = rss_ep("La lepre e la tartaruga", "https://anchor.fm/s/abc/play/9.m4a")
+    later_dup = rss_ep("Il lupo e il pastore, di nuovo", "https://anchor.fm/s/abc/play/10.m4a")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [*dups, nxt, later_dup] }, excluded_path: path)
+    asked = []
+
+    capture_io { assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: ->(ep, _m) { (asked << ep[:title]) && "a" }) } }
+
+    assert_equal 1, asked.size
+    assert_equal [*dups, later_dup].map { it[:audio_url] }.sort, YAML.load_file(path).sort
+  end
+
+  def test_fetch_next_unattended_same_feed_match_persisted
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dup = rss_ep("Il lupo e il pastore", "#{SPREAKER}/24548/x.wav")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup] }, excluded_path: path)
+
+    capture_io { assert_nil with_rss { s.fetch_next } }
+
+    assert_equal [dup[:audio_url]], YAML.load_file(path)
+  end
+
+  def test_fetch_next_unattended_other_feed_match_not_persisted
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dup = rss_ep("Il lupo e il pastore", "https://anchor.fm/s/abc/play/1.m4a")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup] }, excluded_path: path)
+
+    capture_io { assert_nil with_rss { s.fetch_next } }
+
+    refute File.exist?(path)
+  end
+
+  def test_fetch_next_duplicate_prompt_nil_answer_persists_nothing_skips_for_run
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dup = rss_ep("Il lupo e il pastore", "https://anchor.fm/s/abc/play/1.m4a")
+    nxt = rss_ep("La lepre e la tartaruga", "https://anchor.fm/s/abc/play/2.m4a")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] }, excluded_path: path)
+    asked = []
+    prompt = ->(ep, _m) { (asked << ep[:title]) && nil }
+
+    capture_io do
+      assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: prompt) }
+      assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: prompt) }
+    end
+
+    refute File.exist?(path)
+    assert_equal ["Il lupo e il pastore"], asked
+  end
+
   def test_fetch_next_force_bypasses_title_guard
     dup = rss_ep("Il lupo e il pastore. Una favola di Esopo", "#{SPREAKER}/24548/x.wav")
     s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup] })
@@ -819,10 +892,11 @@ class TestEpisodeSource < Minitest::Test
     { title: title, audio_url: url, description: "", duration: duration }
   end
 
-  def guard_source(history:, feeds:, rss_feeds: nil, select: nil, min: nil, max: nil)
+  def guard_source(history:, feeds:, rss_feeds: nil, select: nil, min: nil, max: nil, excluded_path: nil)
     sources = { "rss" => rss_feeds || feeds.keys }
     sources["select"] = [select] if select
-    config = Struct.new(:sources, :min_length_seconds, :max_length_seconds).new(sources, min, max)
+    config = Struct.new(:sources, :min_length_seconds, :max_length_seconds, :excluded_urls_path)
+      .new(sources, min, max, excluded_path)
     hist = Struct.new(:all_urls, :all_episodes).new(Set.new(history.flat_map { |e| e["urls"] }), history)
     logger = LineLogger.new
     @fake_feeds = feeds
