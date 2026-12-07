@@ -1905,6 +1905,11 @@ class TestLanguagePipeline < Minitest::Test
     assert cut.absolute?
   end
 
+  def test_acquire_rss_dry_run_asks_the_source_not_to_persist_skips
+    assert_equal false, capture_fetch_next_kwargs(build_pipeline(options: {dry_run: true}))[:persist]
+    assert_equal true, capture_fetch_next_kwargs(build_pipeline)[:persist]
+  end
+
   def test_acquire_rss_ask_nothing_passes_no_duplicate_prompt
     pipeline = build_pipeline(options: {ask_nothing: true})
     assert_nil capture_fetch_next_kwargs(pipeline)[:duplicate_prompt]

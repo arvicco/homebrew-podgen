@@ -245,6 +245,29 @@ class TestEpisodeSource < Minitest::Test
     assert_equal [dup[:audio_url]], YAML.load_file(path)
   end
 
+  # P26-5 follow-up: a dry run writes nothing; the match is still skipped.
+  def test_fetch_next_persist_false_same_feed_match_skipped_without_writing
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dup = rss_ep("Il lupo e il pastore", "#{SPREAKER}/24548/x.wav")
+    nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24548/y.wav")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] }, excluded_path: path)
+
+    capture_io { assert_equal nxt, with_rss { s.fetch_next(persist: false) } }
+
+    refute File.exist?(path)
+  end
+
+  def test_fetch_next_persist_false_duplicate_answer_d_skipped_without_writing
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    dup = rss_ep("Il lupo e il pastore", "https://anchor.fm/s/abc/play/1.m4a")
+    nxt = rss_ep("La lepre e la tartaruga", "https://anchor.fm/s/abc/play/2.m4a")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] }, excluded_path: path)
+
+    capture_io { assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: ->(_e, _m) { "d" }, persist: false) } }
+
+    refute File.exist?(path)
+  end
+
   def test_fetch_next_unattended_other_feed_match_not_persisted
     path = File.join(@tmpdir, "excluded_urls.yml")
     dup = rss_ep("Il lupo e il pastore", "https://anchor.fm/s/abc/play/1.m4a")

@@ -85,9 +85,11 @@ class EpisodeSource
   # duplicate_prompt: nil (unattended) or a callable (episode, match) →
   # answer; "k" keeps a title match, "a" skips every title match of that
   # feed, nil (EOF) skips it for this run only, anything else skips it.
-  # Skipped matches are written to the exclusion file (P26-5).
-  def fetch_next(force: false, rss_filter: nil, duplicate_prompt: nil)
+  # Skipped matches are written to the exclusion file (P26-5); with
+  # persist: false (a dry run) they are skipped for this run only.
+  def fetch_next(force: false, rss_filter: nil, duplicate_prompt: nil, persist: true)
     @title_index = nil # built at most once per call (fetch_weighted tries several feeds)
+    @persist_skips = persist
     rss_feeds = @config.sources["rss"]
     unless rss_feeds.is_a?(Array) && rss_feeds.any?
       raise "Language pipeline requires RSS sources in guidelines.md (## Sources → - rss:)"
@@ -336,7 +338,7 @@ class EpisodeSource
     return false if excluded_this_run.include?(url)
 
     report_title_duplicate(match)
-    exclude_url!(url)
+    (@persist_skips == false) ? exclude_for_run!(url) : exclude_url!(url)
     false
   end
 

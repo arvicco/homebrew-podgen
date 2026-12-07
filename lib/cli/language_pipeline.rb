@@ -224,7 +224,7 @@ module PodgenCLI
       logger.phase_start("Fetch Episode")
       duplicate_prompt = @options[:ask_trim] ? method(:ask_duplicate_interactive) : nil
       @episode = @episode_source.fetch_next(force: @options[:force], rss_filter: @rss_filter,
-        duplicate_prompt: duplicate_prompt)
+        duplicate_prompt: duplicate_prompt, persist: !@dry_run)
       unless @episode
         logger.error("No new episodes found in RSS feeds")
         return 1
