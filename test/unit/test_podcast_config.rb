@@ -1112,27 +1112,6 @@ class TestPodcastConfig < Minitest::Test
     assert_equal 0, PodcastConfig.new("myshow").trim_review
   end
 
-  def test_trim_anchors_lists_feeds_with_an_anchor
-    write_guidelines(<<~MD)
-      ## Podcast
-      - name: X
-
-      ## Sources
-      - rss:
-        - https://a.example/feed starts_after: "here is your story" skip: 3
-        - https://b.example/feed
-        - https://c.example/feed ends_with: "good night"
-    MD
-
-    assert_equal [{url: "https://a.example/feed", starts_after: "here is your story"},
-      {url: "https://c.example/feed", ends_with: "good night"}], PodcastConfig.new("myshow").trim_anchors
-  end
-
-  def test_trim_anchors_empty_without_rss
-    write_guidelines("## Podcast\n- name: X\n")
-    assert_equal [], PodcastConfig.new("myshow").trim_anchors
-  end
-
   def test_cadence_days_defaults_to_nil
     write_guidelines("## Podcast\n- name: X\n")
     assert_nil PodcastConfig.new("myshow").cadence_days

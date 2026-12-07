@@ -209,18 +209,6 @@ class PodcastConfig
     parser.audio_section[:trim_review]
   end
 
-  # Per-feed story-trim anchors (P26-4): the RSS entries carrying
-  # `starts_after:` and/or `ends_with:`, as { url:, starts_after:, ends_with: }
-  # (only the keys given).
-  def trim_anchors
-    Array(sources["rss"]).filter_map do |entry|
-      next unless entry.is_a?(Hash)
-
-      anchors = entry.slice(:starts_after, :ends_with)
-      {url: entry[:url]}.merge(anchors) unless anchors.empty?
-    end
-  end
-
   def vocabulary_level
     parser.vocabulary_config&.dig(:level)
   end
