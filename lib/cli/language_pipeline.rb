@@ -34,6 +34,7 @@ require_relative File.join(root, "lib", "listening_archive")
 require_relative File.join(root, "lib", "language_names")
 require_relative File.join(root, "lib", "trim_planner")
 require_relative File.join(root, "lib", "trim_rating")
+require_relative File.join(root, "lib", "trim_feed_profile")
 require_relative File.join(root, "lib", "agents", "story_boundary_agent")
 
 module PodgenCLI
@@ -501,7 +502,7 @@ module PodgenCLI
       marking = @story[:marking]
       plan = @story[:plan]
       $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (under --ask-review #{review_threshold}): " \
-        "start #{rating[:start]}, end #{rating[:end]}"
+        "start #{rating[:start]}#{feed_input_text(:start)}, end #{rating[:end]}#{feed_input_text(:end)}"
       %i[start end].each do |side|
         agree = {true => ", markings agree", false => ", markings disagree"}[@story[:agree][side]]
         $stderr.puts "  #{side}: #{marking[:"#{side}_confidence"]} confidence#{agree} — #{marking[:"#{side}_note"]}"
@@ -536,7 +537,9 @@ module PodgenCLI
 
     # The one place the story-boundary marking and the rating are called
     # (P26-2): engine lines → marking × STORY_MARKINGS → reconcile → plan →
-    # rating. Per-feed examples, anchors and planner settings plug in here.
+    # rating. The feed's archived human-checked trims (TrimFeedProfile)
+    # give the marker its examples and the rating its range; the feed
+    # entry's anchors and the show's min_pause come from the config (P26-4).
     # Raises on any failure (engine, refusal, malformed answer, no lines).
     def plan_story_trim(duration)
       code = @config.transcription_language
@@ -544,20 +547,47 @@ module PodgenCLI
       lines = transcript[:lines]
       raise "the pre-pass transcript has no lines" if lines.nil? || lines.empty?
 
+      feed_key = EpisodeSource.feed_key(@episode[:audio_url])
+      history = story_feed_history(feed_key)
+      anchors = TrimFeedProfile.anchors_for(@config.sources["rss"], feed_key: feed_key, feed_url: @episode[:feed_url])
       agent = story_agent
       markings = Array.new(STORY_MARKINGS) do
         agent.mark(language: LANGUAGE_NAMES[code] || code, title: @episode[:title].to_s, duration: duration,
-          lines: lines, events: transcript[:events] || [], examples: [], anchors: nil)
+          lines: lines, events: transcript[:events] || [], examples: history[:examples], anchors: anchors)
       end
       reconciled = TrimPlanner.reconcile(markings)
       marking = reconciled[:marking]
       agree = reconciled[:agree]
-      plan = TrimPlanner.plan(lines: lines, marking: marking, duration: duration, min_pause: TrimPlanner::MIN_PAUSE)
+      plan = TrimPlanner.plan(lines: lines, marking: marking, duration: duration, min_pause: @config.min_pause)
+      feed_inputs = TrimRating.feed_inputs(lines: lines, plan: plan, duration: duration, profile: history[:profile],
+        anchors: anchors)
       rating = TrimRating.rate(**%i[start end].to_h do |side|
         [side, {confidence: marking[:"#{side}_confidence"], agree: agree[side], moved: plan[side][:moved],
-                fade: plan[side][:fade], tale: marking[:tale]}]
+                fade: plan[side][:fade], tale: marking[:tale], **feed_inputs[side]}]
       end)
-      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating}
+      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating, feed_inputs: feed_inputs}
+    end
+
+    # { profile:, examples: } of the episode's feed, leaving out any record
+    # of this same episode (a re-run must not grade itself). An archive
+    # that cannot be read gives no profile and no examples: logged, the
+    # plan goes on without them.
+    def story_feed_history(feed_key)
+      reader = TrimFeedProfile.new(archive_dir: listening_archive_dir)
+      own = reader.records.select { it[:record]["audio_url"] == @episode[:audio_url] }.map { it[:basename] }
+      reader.inputs(feed_key, exclude: own)
+    rescue => e # skippable: the plan is made without the feed's history
+      logger.log("Feed trim history unreadable (#{e.class}: #{e.message}); planning without it")
+      {profile: nil, examples: []}
+    end
+
+    # The feed inputs one edge's rating used, for the review's rating line.
+    def feed_input_text(side)
+      inputs = @story[:feed_inputs][side]
+      parts = []
+      parts << (inputs[:in_feed_range] ? "in feed range" : "out of feed range") unless inputs[:in_feed_range].nil?
+      parts << "anchor #{inputs[:anchor] ? "ok" : "missed"}" unless inputs[:anchor].nil?
+      parts.empty? ? "" : " (#{parts.join(", ")})"
     end
 
     def story_engine
@@ -822,11 +852,14 @@ module PodgenCLI
     end
 
     # Listening archive (P11-0): the owner's interactive decisions kept as
-    # labelled examples under output/<pod>/archive/ — written only under
-    # --ask-trim; read back only there, to offer a kept pair for reuse.
+    # labelled examples under output/<pod>/archive/ — written under the trim
+    # modes; read back under --ask-trim to offer a kept pair for reuse, and
+    # by the automatic trim for the feed's history (story_feed_history).
     def listening_archive
-      @listening_archive ||= ListeningArchive.new(root: File.join(File.dirname(@config.episodes_dir), "archive"))
+      @listening_archive ||= ListeningArchive.new(root: listening_archive_dir)
     end
+
+    def listening_archive_dir = File.join(File.dirname(@config.episodes_dir), "archive")
 
     # Ctrl-C inside the interactive window (download done, trim values not
     # yet entered) records the candidate as rejected, then hands the signal

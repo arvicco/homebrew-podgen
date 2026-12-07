@@ -12,6 +12,8 @@ require "json"
 require "subtitle_reconciler"
 require "agents/story_boundary_agent"
 require "trim_examples"
+require "trim_feed_profile"
+require "episode_source"
 
 # Minimal logger that captures messages without file I/O
 class StubLogger
@@ -1831,6 +1833,106 @@ class TestLanguagePipeline < Minitest::Test
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
     run_story_trim(pipeline)
     refute story_record.key?("feed_url"), "no feed_url key for a file or video source"
+  end
+
+  # --- feed history, anchors and config in the automatic trim (P26-4) ---
+
+  # A human-checked archive record of the LISTEN_URL feed: kept start 9.7,
+  # tail 96.5 (the plan's own cut over STORY_LINES at 300 s).
+  def write_feed_record(basename, method: "reviewed", start: 9.7, tail: 96.5, url: "https://cdn.ex.com/show/old.mp3")
+    FileUtils.mkdir_p(archive_root)
+    File.write(File.join(archive_root, "#{basename}.trim.yml"), {
+      "audio_url" => url, "title" => "Old #{basename}", "feed_key" => EpisodeSource.feed_key(url),
+      "source_duration" => 300.0, "kept_segments" => [[start, 300.0 - tail]], "method" => method,
+      "edges" => {"start" => {"tale_line" => "Once upon a time"}, "end" => {"tale_line" => "The end"}}
+    }.to_yaml)
+  end
+
+  def test_plan_story_trim_passes_feed_examples_and_anchors_to_both_markings
+    write_feed_record("old-2026-01-01")
+    config = build_config(rss_feeds: [{url: "https://ex.com/feed.xml", starts_after: "here comes your story"}])
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: config)
+
+    _result, seen = run_story_trim(pipeline)
+
+    marks = seen[:calls][:marks]
+    assert_equal 2, marks.length
+    marks.each do |mark|
+      assert_equal 1, mark[:examples].length
+      assert_includes mark[:examples].first, %(Old old-2026-01-01 (reviewed): the tale starts at "Once upon a time")
+      assert_equal({starts_after: "here comes your story"}, mark[:anchors])
+    end
+  end
+
+  def test_plan_story_trim_leaves_this_episode_own_record_out
+    write_feed_record("old-2026-01-01", url: LISTEN_URL)
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+
+    _result, seen = run_story_trim(pipeline)
+
+    assert_equal [], seen[:calls][:marks].first[:examples], "a re-run is not its own example"
+  end
+
+  def test_plan_story_trim_anchors_match_the_episode_feed_url
+    feeds = [{url: "https://ex.com/a.xml", ends_with: "nope"}, {url: "https://ex.com/b.xml", ends_with: "the end"}]
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(rss_feeds: feeds))
+    pipeline.instance_variable_get(:@episode)[:feed_url] = "https://ex.com/b.xml"
+
+    _result, seen = run_story_trim(pipeline)
+
+    assert_equal({ends_with: "the end"}, seen[:calls][:marks].first[:anchors])
+  end
+
+  def test_plan_story_trim_uses_the_show_min_pause
+    # The 4.0 s pause before the tale is under a 5 s min_pause; line 1 is
+    # soft but line 0 is hard, so the start stays at the tale with a fade.
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(min_pause_setting: 5.0))
+
+    run_story_trim(pipeline)
+
+    assert_equal true, story_record["edges"]["start"]["fade"]
+  end
+
+  def test_plan_story_trim_feed_range_and_anchor_rate_and_show_in_the_review
+    5.times { write_feed_record("old-2026-01-0#{it + 1}") }
+    write_feed_record("old-2026-01-06", method: "auto", start: 90.0) # no reference
+    config = build_config(rss_feeds: [{url: "https://ex.com/feed.xml", starts_after: "here comes your story"}])
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80}, config: config)
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
+
+    # end: low 30 + agree 10 + in range 5 = 45; start capped at 100.
+    assert_includes seen[:stderr], "Automatic trim rated 45 (under --ask-review 80): " \
+      "start 100 (in feed range, anchor ok), end 45 (in feed range)"
+    assert_equal 45, story_record["rating"]
+  end
+
+  def test_plan_story_trim_out_of_range_and_missed_anchor_lower_the_rating
+    5.times { write_feed_record("old-2026-01-0#{it + 1}", start: 40.0) }
+    config = build_config(rss_feeds: [{url: "https://ex.com/feed.xml", starts_after: "nothing like this"}])
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: config)
+
+    run_story_trim(pipeline)
+
+    # start: 100 - 20 (out of range) - 25 (anchor missed) = 55; end 100 + 5.
+    assert_equal 55, story_record["edges"]["start"]["rating"]
+    assert_equal 55, story_record["rating"]
+  end
+
+  def test_plan_story_trim_unreadable_feed_history_is_logged_not_counted
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+
+    result = seen = nil
+    TrimFeedProfile.stub(:new, ->(**) { raise Errno::EACCES, "archive" }) do
+      result, seen = run_story_trim(pipeline)
+    end
+
+    refute_equal :excluded, result
+    assert_in_delta 9.7, seen[:skip]
+    assert_equal [], seen[:calls][:marks].first[:examples]
+    assert_empty pipeline.warnings
+    assert @logger.messages.any? { it.include?("Feed trim history unreadable") }, @logger.messages.inspect
+    assert_equal 100, story_record["rating"]
   end
 
   def test_trim_source_audio_ask_nothing_low_rating_still_cuts_with_one_counted_warning
