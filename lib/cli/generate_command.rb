@@ -48,8 +48,15 @@ module PodgenCLI
 
     def run
       code = setup_pipeline
-      # Q-118: a refusal after the log opened ends it with RUN-OUTCOME too.
-      return @logger ? finish_run(code) : code if code
+      if code
+        # A refusal after the log opened ends it with RUN-OUTCOME too, and
+        # a refusal after the lock was taken releases it (P26-4).
+        begin
+          return @logger ? finish_run(code) : code
+        ensure
+          @lock_file.close if @lock_file && !@lock_file.closed?
+        end
+      end
 
       begin
         @logger.log("Podcast Agent started for '#{@podcast_name}'#{@dry_run ? ' (DRY RUN)' : ''}")
@@ -182,11 +189,22 @@ module PodgenCLI
           return refuse("--#{flag} and --no-#{flag} are mutually exclusive")
         end
       end
-      if @options[:ask_trim] && (@options[:skip] || @options[:no_skip] || @options[:cut] || @options[:no_cut])
-        return refuse("--ask-trim is mutually exclusive with --skip/--no-skip/--cut/--no-cut")
+      trim_modes = TRIM_MODES.filter_map { |key, flag| flag if @options[key] }
+      if trim_modes.length > 1
+        return refuse("#{trim_modes.join(" and ")} are mutually exclusive")
+      end
+      mode = trim_modes.first
+      if mode && (@options[:skip] || @options[:no_skip] || @options[:cut] || @options[:no_cut])
+        return refuse("#{mode} is mutually exclusive with --skip/--no-skip/--cut/--no-cut")
+      end
+      if mode && mode != "--ask-trim" && @options[:snip]
+        return refuse("--snip combines only with --ask-trim, not with #{mode}")
       end
       nil
     end
+
+    # The language pipeline's trim modes: at most one per run.
+    TRIM_MODES = {ask_trim: "--ask-trim", ask_nothing: "--ask-nothing", ask_review: "--ask-review"}.freeze
 
     # A setup refusal once the log is open: the stderr line as before, and
     # the reason named by the run's RUN-OUTCOME line (Q-118).

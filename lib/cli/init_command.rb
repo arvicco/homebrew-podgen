@@ -135,6 +135,9 @@ module PodgenCLI
         <!-- Research sources for the news pipeline. Remove if using language pipeline. -->
         <!-- Available: exa, hackernews, bluesky, x, claude_web, rss -->
         - exa
+        <!-- - rss:                    # language pipeline: one feed per line, options after the URL -->
+        <!--   - https://example.com/feed.xml starts_after: "here is your story" ends_with: "the end" -->
+        <!--     # story trim anchors: the tale begins right after a line holding the phrase / its last line holds it -->
 
         ## Audio
         <!-- Transcription and TTS settings for the language pipeline -->
@@ -145,6 +148,8 @@ module PodgenCLI
         <!-- - skip: 0               # Seconds to skip from start of source audio -->
         <!-- - cut: 0                # Seconds to cut from end of source audio -->
         <!-- - autotrim              # Auto-detect and trim silence/music -->
+        <!-- - min_pause: 0.6        # Shortest silence (s) a story trim cuts in -->
+        <!-- - trim_review: 80       # Story trims rated below this (0-100) go to review -->
 
         ## Topics
         <!-- Default topic rotation (override per-run with queue.yml) -->

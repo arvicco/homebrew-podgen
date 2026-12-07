@@ -322,6 +322,8 @@ Language pipeline only:
 | `--cut N`           | Seconds (relative) or `min:sec` (absolute) to cut from end                   |
 | `--snip INTERVALS`  | Remove interior segments — see [Snip format](#snip-format)                   |
 | `--ask-trim`        | Opens a QuickTime preview (frontmost, auto-playing — scrub to find boundaries) and prompts for skip/cut; `x` to exclude. Preview closes when the prompts finish |
+| `--ask-nothing`     | Cut at the automatic story boundaries and never prompt (unattended) — see [Automatic story trimming](#automatic-story-trimming) |
+| `--ask-review [N]`  | The same automatic cut; when it is rated under N (0-100; default: the show's `trim_review`, else 80), review it at one prompt with the preview open |
 | `--autotrim`        | Enable outro auto-detection from word timestamps                             |
 | `--no-skip`         | Disable skip even when configured                                            |
 | `--no-cut`          | Disable cut even when configured                                             |
@@ -602,7 +604,7 @@ CLI flags `--skip N` / `--cut N` override per-feed values. `skip`/`cut` in `## A
 
 #### Re-post guard
 
-Episode selection skips candidates whose audio URL is already in history, and also candidates whose *title* matches an earlier episode — sources re-post a story under a new URL with an extended title. Titles are compared case-, accent- and punctuation-folded, with any subtitle after `. `, ` — `, ` – `, ` - `, `: ` or ` | ` dropped; a match is an equal stem, one stem a prefix of the other (shorter ≥ 12 chars), or ≥ 80% overlap of words of 3+ letters — and never when the two titles carry different numbers (`Part 1` vs `Part 2`). A number on one side only is read as a re-post counter — and ignored — only when it is that title's last word (`Il lupo e il pastore 291` ↔ `Il lupo e il pastore`); anywhere else it keeps the titles apart (`Pinocchio. Capitolo 1` vs `Pinocchio. Introduzione`). A sequel without a number (`L'investigatore Poldo` → `… ha colpito ancora`) still matches; the `--ask-trim` prompt is the net for it. The check runs before the length filter and before any download. In unattended runs a match is skipped with `Already processed as <basename> (<date>): title match "<old title>"` on stderr and in the log, and the next candidate is tried. With `--ask-trim` every match prompts instead, naming whether it comes from the same feed — the candidate's feed key (audio host plus first path segment, read through redirectors such as podtrac's `redirect.mp3/<host>` and anchor.fm's `s/<show>`) equals one recorded on the matching history entry: `[d]uplicate skip / [k]eep (same feed — likely a re-post; earlier: <basename> "<old title>")` or `[d]uplicate skip / [k]eep (other feed — possibly a different telling; earlier: …)`. Anything but `k` (blank and EOF included) skips. `--force` bypasses the guard.
+Episode selection skips candidates whose audio URL is already in history, and also candidates whose *title* matches an earlier episode — sources re-post a story under a new URL with an extended title. Titles are compared case-, accent- and punctuation-folded, with any subtitle after `. `, ` — `, ` – `, ` - `, `: ` or ` | ` dropped; a match is an equal stem, one stem a prefix of the other (shorter ≥ 12 chars), or ≥ 80% overlap of words of 3+ letters — and never when the two titles carry different numbers (`Part 1` vs `Part 2`). A number on one side only is read as a re-post counter — and ignored — only when it is that title's last word (`Il lupo e il pastore 291` ↔ `Il lupo e il pastore`); anywhere else it keeps the titles apart (`Pinocchio. Capitolo 1` vs `Pinocchio. Introduzione`). A sequel without a number (`L'investigatore Poldo` → `… ha colpito ancora`) still matches; the `--ask-trim` prompt is the net for it. The check runs before the length filter and before any download. In unattended runs a match is skipped for this run only with `Already processed as <basename> (<date>): title match "<old title>"` on stderr and in the log, and the next candidate is tried; nothing is written to `excluded_urls.yml` — a title match is fuzzy, so only a human's answer makes a lasting exclusion. With `--ask-trim` every match prompts instead, naming whether it comes from the same feed — the candidate's feed key (audio host plus first path segment, read through redirectors such as podtrac's `redirect.mp3/<host>` and anchor.fm's `s/<show>`) equals one recorded on the matching history entry: `[d]uplicate skip / [a]ll duplicates of this feed / [k]eep (same feed — likely a re-post; earlier: <basename> "<old title>")` or `… (other feed — possibly a different telling; earlier: …)`. `k` keeps the candidate. `d` (and blank, or any other answer) skips it and writes its audio URL to `excluded_urls.yml`, so it is not offered again in this or a later run. `a` does the same for the candidate asked about and skips every other title-matched candidate of that feed in this run without further prompts, writing those to `excluded_urls.yml` only when their match is same-feed (an other-feed match is skipped for this run only). EOF (Ctrl-D) skips it for this run only and writes nothing. Under `--dry-run` every title match is skipped for that run only and nothing is written to `excluded_urls.yml`. `--force` bypasses the guard.
 
 #### Episode length filtering
 
@@ -636,9 +638,31 @@ podgen generate lahko_noc --file story.mp3 --ask-trim
 
 At either prompt, type `x` to exclude the episode — this adds its source URL to the excluded list and stops processing (same as `podgen exclude`). Useful when you hear during preview that an episode isn't worth processing. A value that is not a time (a typo such as `e43`) is asked for again, three attempts in all; after the third the candidate is excluded as if you had typed `x`.
 
+#### Automatic story trimming
+
+`--ask-nothing` finds the tale inside the download instead of asking: after the download and the length check it transcribes the untrimmed source once with ElevenLabs Scribe (word timestamps), asks Claude twice for the tale's first and last line (every other line labelled soft — the piece's own framing — or hard — packaging), cuts by the pause rule (at a pause of `min_pause`, default 0.6 s, or more, moving outward only across soft lines; with no pause in reach, at the tale's edge with a 0.15 s fade) and rates the cut 0-100. The marker and the rating use the show's [story trim keys](#story-trim-keys) and the feed's own history in the listening archive: up to 3 examples from the newest human-checked records of the episode's feed that carry edge lines, and, with 5 or more human-checked records, the feed's range of kept starts and tails (a record of the same episode is left out; `method: auto` records never count). An archive that cannot be read is logged and the plan is made without that history. The cut is always made and the run never prompts, opens no preview and reads nothing from stdin, so it runs unattended; the duplicate-title and out-of-range-length prompts of `--ask-trim` do not appear (those cases behave as in a flag-less run). A rating under 60 is a counted run warning naming the rating and both edge notes. A plan whose kept span is too short is never applied: when the planned cut is not after the planned skip, or keeps less than the show's `min_length` (when set) or less than 20 % of the source, the run uses the configured `skip`/`cut` with a counted warning naming the kept span and the reason, and archives nothing (a plan marked as no tale is only a low rating; this floor alone stops a cut). When the pre-pass or the marking fails (transcription error, refusal, an answer malformed twice, no speech found) nothing is guessed: the run uses the configured `skip`/`cut` of the feed or show, exactly as a flag-less run, with a counted warning naming the failure. The normal transcription after the cut is unchanged. Mutually exclusive with `--ask-trim`, `--ask-review`, `--skip`/`--no-skip`/`--cut`/`--no-cut` and `--snip`.
+
+`--ask-review [N]` (N an integer 0-100; without N, the show's `trim_review`, else 80) makes the same plan. N follows the flag directly (`--ask-review 70`), so put the show name first or use `--ask-review=70`. Rated N or more, the run goes on exactly as `--ask-nothing`. Rated under N, or with a plan under the `--ask-nothing` floor whatever its rating (the screen then says `review forced:` and why), it prints the rating with, per edge, the feed inputs it used (`in feed range` / `out of feed range`, `anchor ok` / `anchor missed`), both edges' confidence and note, and for each edge three transcript lines either side with their times, each marked `keep` or `drop` with its `soft`/`hard` label, and the planned cut times; it opens the QuickTime preview of the untrimmed source positioned 4 s before the start cut and asks once:
+
+- Enter — accept the plan (`method: reviewed`)
+- `s` / `e` — replay from 4 s before the start / end cut, then ask again
+- `skip cut` — two values: the skip in seconds or `min:sec`, the cut as the absolute `min:sec` point the screen shows (`0` for none; a bare number of seconds for the cut is refused and asked again), e.g. `0:12 4:05` — cut there instead (`method: corrected`, the plan kept beside the values)
+- `m` — the full `--ask-trim` skip/cut prompts (`method: manual`)
+- `x` — exclude the candidate, as `x` at the `--ask-trim` prompts (archived as rejected with `prompt: review`)
+
+Three unreadable answers exclude the candidate (`bad_input`), and Ctrl-C is archived as `interrupted`, as with `--ask-trim`. EOF (Ctrl-D, or no terminal on stdin) is no answer: the plan is cut as `--ask-nothing` would (`method: auto`, the rating-under-60 warning, and the floor's fallback for a plan that keeps too little). When the pre-pass or the marking fails, `--ask-review` says so in one line and asks the `--ask-trim` prompts. The duplicate-title and length prompts behave as in a flag-less run. Same exclusions as `--ask-nothing`.
+
+```bash
+podgen generate storyshow --ask-nothing
+podgen generate storyshow --ask-review 80
+podgen generate storyshow --ask-review     # the show's trim_review, else 80
+```
+
+Every automatic cut is archived like a manual one (below), with `method: auto`, `reviewed` or `corrected`.
+
 #### Listening archive
 
-Every `--ask-trim` run keeps what you decided while listening under `output/<podcast>/archive/` — owner data, never read by the feed, site, status or stats, and never written or read by unattended runs. A kept episode leaves a pair: `<basename>.source.<ext>` (the untrimmed download, byte for byte) and `<basename>.trim.yml` (`audio_url`, `title`, `feed_key`, `source_duration`, the `skip`/`cut`/`snip` you entered in seconds — blank is `nil`, and blank + blank still archives — `cut_absolute` (`true` for a `min:sec` point, `false` for seconds from the end), `cut_point` (where the cut starts, in seconds; `nil` when the cut was invalid and ignored), `kept_segments`, `final_duration`, `recorded_at`), both written before the trimmer runs. When the same episode (same basename and `audio_url`) is listened to again, its kept skip/cut is shown before the first prompt and `r` at the skip prompt reuses both. A `--snip` that by itself removes everything fails the run before the first prompt (nothing is excluded or archived — fix the `--snip` and run again). A pair a failed same-day run left for another candidate is moved aside to `<basename>.<n>.*`, never overwritten. A rejected candidate is copied to `rejected/<date>-<slug>.<ext>` with a row in `rejected.yml` (`audio_url`, `title`, `feed_key`, `duration`, `reason`, `prompt`, `file`, `recorded_at`); reasons are `listened` (`x` at skip/cut), `too_long`/`too_short` (`x` at the length prompt), `bad_input` (three unreadable values at one prompt, or three skip/cut pairs that leave nothing), `aborted` (`[a]bort`) and `interrupted` (Ctrl-C between the download and the entered values — the run still exits 130). `excluded_urls.yml` is unchanged: it stays the selection filter.
+Every `--ask-trim` run keeps what you decided while listening under `output/<podcast>/archive/` — owner data, never read by the feed or site, read (never written) by `stats --trim-replay` and by `status` (its count of corrected automatic trims), and never written or read by flag-less runs. A kept episode leaves a pair: `<basename>.source.<ext>` (the untrimmed download, byte for byte) and `<basename>.trim.yml` (`audio_url`, `title`, `feed_key`, `feed_url` — the configured RSS entry, for an RSS episode — `source_duration`, the `skip`/`cut`/`snip` you entered in seconds — blank is `nil`, and blank + blank still archives — `cut_absolute` (`true` for a `min:sec` point, `false` for seconds from the end), `cut_point` (where the cut starts, in seconds; `nil` when the cut was invalid and ignored), `kept_segments`, `final_duration`, `recorded_at`, and `method`: `manual` for `--ask-trim`), both written before the trimmer runs. An automatic cut (`--ask-nothing`, `--ask-review`) leaves the same pair with `method: auto`, `reviewed` or `corrected` (`manual` after `m`) and the plan beside it: `rating` (0-100), `plan` (the planned `skip` and `cut_point`), `edges` (per edge: `tale_line`, `confidence`, `note`, `rating`, `moved`, `fade`, `pause`) and `markings_agree` (per edge: whether the two markings named the same line). A `manual` record after `m` keeps only `plan` (what the model proposed): no `rating`, `edges` or `markings_agree`, which describe the model's cut, not yours. When the same episode (same basename and `audio_url`) is listened to again, its kept skip/cut is shown before the first prompt and `r` at the skip prompt reuses both. A `--snip` that by itself removes everything fails the run before the first prompt (nothing is excluded or archived — fix the `--snip` and run again). A pair a failed same-day run left for another candidate is moved aside to `<basename>.<n>.*`, never overwritten. A rejected candidate is copied to `rejected/<date>-<slug>.<ext>` with a row in `rejected.yml` (`audio_url`, `title`, `feed_key`, `duration`, `reason`, `prompt`, `file`, `recorded_at`); reasons are `listened` (`x` at skip/cut, or at the `--ask-review` prompt), `too_long`/`too_short` (`x` at the length prompt), `bad_input` (three unreadable values at one prompt, or three skip/cut pairs that leave nothing), `aborted` (`[a]bort`) and `interrupted` (Ctrl-C between the download and the entered values — the run still exits 130). `excluded_urls.yml` is unchanged: it stays the selection filter.
 
 #### Snip format
 
@@ -690,6 +714,27 @@ Outro music auto-detection trims trailing music/silence by mapping reconciled tr
 ```
 
 Requires 2+ transcription engines with `groq` included. Without `autotrim`, no outro detection runs even when engines support it.
+
+#### Story trim keys
+
+Automatic story trimming (the story-boundary marker, the pause-rule cut plan and its 0–100 rating) reads these keys:
+
+```markdown
+## Sources
+- rss:
+  - https://podcast.example.com/feed starts_after: "here is your story" ends_with: "the end"
+
+## Audio
+- min_pause: 0.6
+- trim_review: 80
+```
+
+- `starts_after: "<phrase>"` (per feed): the tale begins right after a line containing the phrase, or the phrase opens the tale's first kept line (a hand-over kept in the cut). `ends_with: "<phrase>"` (per feed): the tale's last line contains it. Phrases are compared case-, punctuation- and spacing-folded. Quote a phrase that holds a word followed by a colon (`"listen: here it is"`) or the word `autotrim`; an unquoted phrase runs to the next option. An empty phrase or an unbalanced quote is a `validate` warning and the option is ignored. A cut whose edge matches the configured phrase rates +10, one that does not −25.
+- `min_pause` (`## Audio`, seconds, default 0.6): the shortest silence the cut planner cuts in.
+- `trim_review` (`## Audio`, whole number 0–100): the threshold `--ask-review` uses when no N is given (80 when absent).
+- With 5 or more archived human-checked trims of a feed (`method: auto` records do not count), a cut inside the feed's observed range of kept starts / kept tails (widened by 3 s) rates +5, outside −20.
+
+Malformed `min_pause` / `trim_review` values are `validate` warnings; `min_pause` falls back to 0.6, `trim_review` is ignored.
 
 #### Local file import
 
@@ -1312,6 +1357,14 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   the last 7 days; a log with no marker yet reports nothing) adds one line
   per condition found, naming it only: `uploads_stderr.log: YouTube not authorized` /
   `uploads_stderr.log: YouTube upload quota exceeded`.
+- **WARN (story trims)** - for a show whose listening archive
+  (`output/<podcast>/archive/`) holds 5 or more trim records of automatic
+  cuts (`method` `auto`, `reviewed` or `corrected`), an OK-level note counts
+  the last 20: `trims: 17/20 accepted unchanged, 3 corrected (anchor.fm/s/abc 9/10)`
+  (accepted unchanged = `auto` + `reviewed`; per feed key for a feed with 5
+  or more such records, over its last 20). A feed whose last 10 hold more
+  than 30 % corrections is a WARN: `trims of anchor.fm/s/abc: 4 of the last 10 corrected`.
+  Fewer than 5 such records (or only `manual` ones): no line at all.
 - **OK (catching up)** - YouTube is behind by the rule above, but the
   batch uploaded videos for the podcast in the last 7 days (the sum of its
   `<pod>: yt-uploaded N` summary lines in `logs/uploads_stdout.log`, each
@@ -1548,6 +1601,21 @@ podgen stats fiabe --vocab-health [--last 10]    # census: repeat share, levels 
 podgen stats bajke --vocab-health --split 2026-10-29 [--seed 1]  # same census side by side: before / from the date / the N episodes just before it; seeded 10-entry samples
 ```
 
+### Story trim replay
+
+`--trim-replay` measures automatic story trimming against the trims you made by ear with `--ask-trim` (the listening archive, read only):
+
+```bash
+podgen stats storyshow --trim-replay --dry-run                 # list the archived episodes and the paid calls a run would make
+podgen stats storyshow --trim-replay --cache tmp/trim_cache --json tmp/trim.json
+podgen stats storyshow --trim-replay --only <basename>,<basename> --markings 1
+podgen stats storyshow --trim-replay --last 10
+```
+
+For each kept pair in `output/<podcast>/archive/` it transcribes the untrimmed source with ElevenLabs Scribe (word timestamps; `--cache DIR` keeps the lines so a re-run does not transcribe again), asks Claude `--markings N` times (default 2) for the tale's first and last line with every other line labelled soft (the piece's own framing: title, hand-over, moral, farewell) or hard (ads, idents, greetings, requests, credits, teasers, other voices), cuts by the pause rule (at a pause of 0.6 s or more, moving outward only across soft lines, otherwise at the tale's edge with a fade) and rates the cut 0-100. It prints the number of transcriptions and model calls first and asks nothing, so it runs unattended. One row per episode compares the plan with your recorded window (first kept second to last kept second; a line counts as kept when half of it lies inside): `same` per edge, or the differing lines tagged `soft`/`hard`/`tale` with who kept them, the time difference (plan − manual), the confidence, `moved N`, `fade`, `disagree`, and `PLAN DROPS TALE` / `MANUAL DROPS TALE` flags. Then a per-feed summary (by the record's full feed key; one over 40 characters is cut to host + two path segments), the totals, the differences by kind, the mean time difference where the lines agree, and a rating histogram against agreement. `--json FILE` writes the raw rows.
+
+The replay uses the show's [story trim keys](#story-trim-keys) leave-one-out: each episode is marked and rated with its own feed's history minus its own record — up to 3 examples from the newest `reviewed`/`corrected`/`manual` records that carry edge lines, and, with 5 or more earlier records, the feed's range of kept starts and tails — and with the `starts_after`/`ends_with` anchors of the RSS entry its record matches (by feed URL when recorded, else by feed key, else the show's only feed; an unmatched feed is listed as `anchors: <feed>: no configured feed matched`). `min_pause` from `## Audio` sets the pause rule. Only cuts a human made or checked are references: a record with `method: auto` (cut by `--ask-nothing`, or by `--ask-review` at or over N) is not replayed and gives no example or range; the replay prints `N auto record(s) skipped`. Rows add `out of feed range`, `anchor ok` / `anchor missed` per edge. The histogram adds a `plan-drops-tale` column, and one line per review threshold N of 60, 70, 80 and 90: `threshold N → reviewed X of Y, unreviewed with a difference Z` (X cuts rated under N would be reviewed; Z cuts at or above N differ from your cut on an edge).
+
 Two columns: `BODY` is the number of times the lemma (or any inflected form) appears across all transcript bodies; `VOCAB` is the number of episodes that listed the lemma in their `## Vocabulary` section.
 
 Inflected forms come from three sources:
@@ -1668,6 +1736,7 @@ podgen/
 │   │   ├── translation_agent.rb   # Script translation (Claude or OpenAI backend, glossary)
 │   │   ├── tts_agent.rb           # ElevenLabs TTS (pronunciation dictionaries, chunking)
 │   │   ├── description_agent.rb   # Title/description cleanup and generation
+│   │   ├── story_boundary_agent.rb # Marks a story's first/last transcript line, labels the rest soft/hard
 │   │   ├── transcription_agent.rb # Backward-compat shim → OpenAI engine
 │   │   ├── lingq_agent.rb         # LingQ lesson upload
 │   │   ├── twitter_agent.rb       # X announcements (OAuth 1.0a; 402 = credits depleted)
@@ -1687,7 +1756,8 @@ podgen/
 │   ├── transcription/
 │   │   ├── base_engine.rb         # Shared base class (retries, logging)
 │   │   ├── openai_engine.rb       # OpenAI Whisper / gpt-4o-transcribe (engine: "open")
-│   │   ├── elevenlabs_engine.rb   # ElevenLabs Scribe (engine: "elab")
+│   │   ├── elevenlabs_engine.rb   # ElevenLabs Scribe (engine: "elab"); transcribe_lines for boundary marking
+│   │   ├── spoken_lines.rb        # Word timestamps → sentence lines timed by spoken words + audio-event spans
 │   │   ├── groq_engine.rb         # Groq hosted Whisper + word timestamps (engine: "groq")
 │   │   ├── engine_manager.rb      # Single or parallel comparison mode
 │   │   └── transcript_merger.rb   # Claude merge of multi-engine transcripts
@@ -1695,6 +1765,11 @@ podgen/
 │   ├── title_match.rb        # Normalized-title match for the re-post guard
 │   ├── youtube_downloader.rb # yt-dlp wrapper (metadata, audio download, captions)
 │   ├── audio_trimmer.rb      # Trimming: skip/cut/snip, autotrim outro
+│   ├── trim_planner.rb       # Story-boundary marking → skip/cut by the pause rule (pure)
+│   ├── trim_rating.rb        # 0-100 trust rating for an automatic cut (pure)
+│   ├── trim_replay.rb        # stats --trim-replay: automatic vs archived manual trims
+│   ├── trim_feed_profile.rb  # A feed's archived trims: kept ranges, examples, anchors (read only)
+│   ├── trim_examples.rb      # Marker examples from checked archived trims (pure)
 │   ├── audio_assembler.rb    # ffmpeg wrapper (assembly, loudnorm, ID3)
 │   ├── voicer.rb             # Voice a script: TTS per segment + assembly
 │   ├── text_splitter.rb      # TTS chunking at natural boundaries

@@ -124,6 +124,20 @@ class TestInitCommand < Minitest::Test
     assert_includes guidelines, "## Audio"
   end
 
+  # P26-4: the story-trim keys appear as commented examples only.
+  def test_init_skeleton_shows_story_trim_keys_commented
+    capture_io { PodgenCLI::InitCommand.new(["brand_new"], {}).run }
+
+    guidelines = File.read(File.join(@tmpdir, "podcasts", "brand_new", "guidelines.md"))
+
+    assert_match(/^<!-- - min_pause: 0\.6 /, guidelines)
+    assert_match(/^<!-- - trim_review: 80 /, guidelines)
+    assert_match(/^<!--   - https:\/\/example\.com\/feed\.xml starts_after: "here is your story" ends_with: "the end"/, guidelines)
+    parser = GuidelinesParser.new(guidelines, podcast_dir: @tmpdir)
+    assert_equal({}, parser.audio_section)
+    assert_equal({"exa" => true}, parser.sources)
+  end
+
   def test_init_skeleton_creates_queue_yml
     capture_io { PodgenCLI::InitCommand.new(["brand_new"], {}).run }
 

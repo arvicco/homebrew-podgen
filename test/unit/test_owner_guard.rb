@@ -68,6 +68,13 @@ class TestOwnerGuard < Minitest::Test
     [{}, "generate", %w[pod --LIN=x], true],
     [{}, "generate", %w[pod --date nope -- --you], true],   # scan covers tokens after --
     [{}, "generate", %w[pod --help --youtube], true],
+    # --- generate: trim modes (P26-2/P26-3) never weaken the guard ---
+    [{}, "generate", %w[pod --ask-nothing], false],
+    [{}, "generate", %w[pod --ask-review 80], false],
+    [{}, "generate", %w[pod --ask-review 80 --youtube], true],
+    [{}, "generate", %w[pod --ask-review], false],            # N optional (P26-4)
+    [{}, "generate", %w[pod --ask-review --youtube], true],   # N omitted: --youtube parsed as itself
+    [{}, "generate", %w[pod --ask-review 101 --lingq], true], # out of range: token scan
     # --- generate: dry-run (global flag or generate's own --dry-run) ---
     [{dry_run: true}, "generate", %w[pod --youtube], false],
     [{}, "generate", %w[pod --dry-run --youtube], false],

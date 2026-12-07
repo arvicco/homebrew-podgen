@@ -144,7 +144,7 @@ class TestCharacterizationReconcilers < Minitest::Test
   def test_reconcile_transcription_engine_hash_returns_single_string
     reconciler, client = transcription_reconciler("Merged text.")
 
-    result = reconciler.reconcile({"open" => "a", "groq" => "b"})
+    result = reconciler.reconcile({"open" => "merged text", "groq" => "b"})
 
     assert_kind_of String, result
     assert_equal "Merged text.", result
@@ -156,13 +156,13 @@ class TestCharacterizationReconcilers < Minitest::Test
   def test_reconcile_transcription_joins_text_blocks_and_strips
     reconciler, = transcription_reconciler(["  part one", "part two  "])
 
-    assert_equal "part one\npart two", reconciler.cleanup("raw")
+    assert_equal "part one\npart two", reconciler.cleanup("part one part two")
   end
 
   def test_reconcile_transcription_retries_api_errors_up_to_max
     reconciler, client = transcription_reconciler("ok", fail_times: 2)
 
-    assert_equal "ok", reconciler.reconcile({"a" => "x", "b" => "y"})
+    assert_equal "ok", reconciler.reconcile({"a" => "ok", "b" => "y"})
     assert_equal 3, client.calls.length
   end
 
@@ -179,7 +179,7 @@ class TestCharacterizationReconcilers < Minitest::Test
   # is accepted (size >= 2) and returns a String. A swap of the two would
   # therefore fail silently downstream, which is why the shapes are pinned.
   def test_reconcile_transcription_given_segment_array_returns_string_not_segments
-    reconciler, client = transcription_reconciler("merged")
+    reconciler, client = transcription_reconciler("helo wrld how r u")
 
     result = reconciler.reconcile(SEGMENTS)
 
@@ -208,8 +208,8 @@ class TestCharacterizationReconcilers < Minitest::Test
     end
 
     reconciler, = transcription_reconciler(JSON.generate(SEGMENTS))
-    assert_equal JSON.generate(SEGMENTS), reconciler.cleanup(TRANSCRIPT),
-      "transcript merger returns whatever text comes back, unparsed"
+    assert_equal JSON.generate(SEGMENTS), reconciler.cleanup(TRANSCRIPT, captions: JSON.generate(SEGMENTS)),
+      "transcript merger returns the text that comes back unparsed (its words are in the inputs)"
   end
 
   private

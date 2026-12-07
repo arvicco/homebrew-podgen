@@ -14,6 +14,7 @@ require_relative File.join(root, "lib", "episode_naming")
 require_relative File.join(root, "lib", "history_maps")
 require_relative File.join(root, "lib", "word_stats")
 require_relative File.join(root, "lib", "vocab_health")
+require_relative File.join(root, "lib", "language_names")
 
 module PodgenCLI
   class StatsCommand
@@ -36,7 +37,7 @@ module PodgenCLI
         opts.on("--top N", Integer, "Limit --words to top N rows (default 50, 0 = all)") { |n| @top = n }
         opts.on("--sort COL", %w[body vocab], "Sort --words by 'body' (default) or 'vocab' frequency") { |s| @sort = s }
         opts.on("--vocab-health", "Vocabulary census: repeats, levels, key-term misses, drift") { @vocab_health = true }
-        opts.on("--last N", Integer, "Limit --vocab-health to the latest N transcripts") do |n|
+        opts.on("--last N", Integer, "Limit --vocab-health / --trim-replay to the latest N") do |n|
           raise OptionParser::InvalidArgument, "--last #{n} (must be positive)" unless n.positive?
           @last = n
         end
@@ -47,6 +48,17 @@ module PodgenCLI
           raise OptionParser::InvalidArgument, "--split #{d} (expected YYYY-MM-DD)"
         end
         opts.on("--seed N", Integer, "Sample seed for --split (default 1)") { |n| @seed = n }
+        opts.on("--trim-replay", "Replay automatic story trimming over the listening archive (paid API calls)") do
+          @trim_replay = true
+        end
+        opts.on("--only LIST", Array, "Limit --trim-replay to these basenames (comma-separated)") { |l| @only = l }
+        opts.on("--cache DIR", "Transcript cache for --trim-replay") { |d| @cache = d }
+        opts.on("--json FILE", "Write --trim-replay rows as JSON") { |f| @json = f }
+        opts.on("--markings N", Integer, "Independent markings per episode for --trim-replay (default 2)") do |n|
+          raise OptionParser::InvalidArgument, "--markings #{n} (must be positive)" unless n.positive?
+          @markings = n
+        end
+        opts.on("--dry-run", "With --trim-replay: list episodes and call counts, make no calls") { @dry_run = true }
       end.parse!(args)
       @podcast_name = args.shift
       unless args.empty?
@@ -55,7 +67,9 @@ module PodgenCLI
     end
 
     def run
-      if @vocab_health
+      if @trim_replay
+        return run_trim_replay
+      elsif @vocab_health
         return run_vocab_health
       elsif @words
         return run_words
@@ -139,6 +153,44 @@ module PodgenCLI
         lines.each { |line| puts line }
       end
       0
+    end
+
+    # P26-1: automatic story trimming replayed against the manual trims in
+    # output/<show>/archive/ (read only). Paid calls; no prompt, so it runs
+    # unattended; --dry-run lists what it would do.
+    def run_trim_replay
+      unless @podcast_name
+        $stderr.puts "Usage: podgen stats <podcast> --trim-replay [--only a,b] [--last N] [--cache DIR] " \
+          "[--json FILE] [--markings N] [--dry-run]"
+        return 2
+      end
+
+      config = PodcastConfig.new(@podcast_name)
+      code = config.transcription_language
+      unless code
+        $stderr.puts "stats: --trim-replay needs a transcription language (## Audio language:) for #{@podcast_name}"
+        return 2
+      end
+      config.load_env!
+
+      require_relative "../trim_replay"
+      replay = TrimReplay.new(archive_dir: File.join(File.dirname(config.episodes_dir), "archive"),
+        language: LANGUAGE_NAMES[code] || code,
+        engine: (trim_replay_engine(code) unless @dry_run), agent: (trim_replay_agent unless @dry_run),
+        markings: @markings || 2, cache_dir: @cache, only: @only, last: @last,
+        feeds: config.sources["rss"], plan_options: {min_pause: config.min_pause})
+      replay.run(json_path: @json, dry_run: @dry_run)
+      0
+    end
+
+    def trim_replay_engine(code)
+      require_relative "../transcription/elevenlabs_engine"
+      Transcription::ElevenlabsEngine.new(language: code)
+    end
+
+    def trim_replay_agent
+      require_relative "../agents/story_boundary_agent"
+      StoryBoundaryAgent.new
     end
 
     def truncate(str, width)

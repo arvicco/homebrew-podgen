@@ -672,6 +672,97 @@ class TestGenerateCommand < Minitest::Test
       refusal_log_last_line(config))
   end
 
+  # --- trim modes (P26-2/P26-3) ---
+
+  # One pod per refusal (a refusal releases its run lock: see
+  # test_run_refusal_twice_for_the_same_pod_releases_the_run_lock).
+  def trim_mode_refusal(argv)
+    name = "trimopt#{@trim_pods = (@trim_pods || 0) + 1}"
+    setup_refusal_pod(name, guidelines: "## Podcast\n- type: news\n## Format\nf\n## Tone\nt\n")
+    code = nil
+    _, err = capture_io { code = PodgenCLI::GenerateCommand.new([name, *argv], {verbosity: :quiet}).run }
+    [code, err]
+  end
+
+  def test_initialize_ask_nothing_sets_the_option
+    assert PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-nothing])[:ask_nothing]
+  end
+
+  def test_run_ask_nothing_with_a_skip_cut_flag_or_ask_trim_is_refused
+    {
+      %w[--ask-nothing --skip 10] => "--ask-nothing is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-nothing --no-cut] => "--ask-nothing is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-nothing --ask-trim] => "--ask-trim and --ask-nothing are mutually exclusive",
+      %w[--ask-nothing --snip 1:00-1:10] => "--snip combines only with --ask-trim, not with --ask-nothing"
+    }.each do |argv, message|
+      code, err = trim_mode_refusal(argv)
+      assert_equal 1, code, argv.join(" ")
+      assert_includes err, "Error: #{message}", argv.join(" ")
+    end
+  end
+
+  def test_initialize_ask_review_takes_an_integer_from_0_to_100
+    assert_equal 80, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 80])[:ask_review]
+    assert_equal 0, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 0])[:ask_review]
+    assert_equal 100, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 100])[:ask_review]
+    [
+      %w[pod --ask-review 101], %w[pod --ask-review -1], %w[pod --ask-review high], %w[pod --ask-review 7.5]
+    ].each do |argv|
+      assert_nil PodgenCLI::GenerateOptions.dry_parse(argv), argv.join(" ")
+    end
+  end
+
+  def test_initialize_ask_review_without_n_sets_the_mode_with_the_show_default
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review])[:ask_review]
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review --force])[:ask_review]
+  end
+
+  def test_run_ask_review_without_n_and_another_mode_is_refused
+    code, err = trim_mode_refusal(%w[--ask-nothing --ask-review])
+    assert_equal 1, code
+    assert_includes err, "Error: --ask-nothing and --ask-review are mutually exclusive"
+  end
+
+  def test_initialize_ask_review_out_of_range_is_a_usage_error
+    error = assert_raises(OptionParser::InvalidArgument) do
+      PodgenCLI::GenerateCommand.new(%w[pod --ask-review 101], {})
+    end
+    assert_includes error.message, "--ask-review 101 (an integer 0-100)"
+  end
+
+  def test_run_ask_review_with_another_mode_or_a_trim_flag_is_refused
+    {
+      %w[--ask-review 80 --ask-nothing] => "--ask-nothing and --ask-review are mutually exclusive",
+      %w[--ask-trim --ask-review 80] => "--ask-trim and --ask-review are mutually exclusive",
+      %w[--ask-review 80 --skip 10] => "--ask-review is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-review 0 --no-skip] => "--ask-review is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-review 80 --snip 1:00-1:10] => "--snip combines only with --ask-trim, not with --ask-review"
+    }.each do |argv, message|
+      code, err = trim_mode_refusal(argv)
+      assert_equal 1, code, argv.join(" ")
+      assert_includes err, "Error: #{message}", argv.join(" ")
+    end
+  end
+
+  def test_run_refusal_twice_for_the_same_pod_releases_the_run_lock
+    setup_refusal_pod("relock", guidelines: "## Podcast\n- type: news\n## Format\nf\n## Tone\nt\n")
+    2.times do |i|
+      code = nil
+      _, err = capture_io do
+        code = PodgenCLI::GenerateCommand.new(%w[relock --ask-nothing --skip 10], {verbosity: :quiet}).run
+      end
+      assert_equal 1, code, "refusal #{i + 1}"
+      assert_includes err, "Error: --ask-nothing is mutually exclusive", "refusal #{i + 1}"
+      refute_includes err, "Another instance is already running", "refusal #{i + 1}"
+    end
+  end
+
+  def test_run_ask_trim_refusal_message_is_unchanged
+    code, err = trim_mode_refusal(%w[--ask-trim --cut 10])
+    assert_equal 1, code
+    assert_includes err, "Error: --ask-trim is mutually exclusive with --skip/--no-skip/--cut/--no-cut"
+  end
+
   # Q-140 (P19-4): the commit writes history.yml strictly; a corrupt file
   # stops the run before any paid step, not after the episode is produced
   # and moved into place (today: the run proceeds and reads it as empty).

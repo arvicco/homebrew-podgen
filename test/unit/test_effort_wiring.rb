@@ -15,6 +15,7 @@ require "image_ranker"
 require "sources/claude_web_source"
 require "tell/translator"
 require "tell/glosser"
+require "agents/story_boundary_agent"
 
 # P6-0 (Q-55): a CLAUDE_EFFORT_<ROLE> override reaches every Claude call
 # site, and structured-output callers keep their output_config[:format].
@@ -102,6 +103,11 @@ class TestEffortWiring < Minitest::Test
       glosser = Tell::Glosser.new("k")
       glosser.instance_variable_set(:@client, c)
       glosser.send(:ask, "prompt")
+    }],
+    story_boundary: [nil, ->(c) {
+      agent = StoryBoundaryAgent.new
+      agent.instance_variable_set(:@client, c)
+      agent.mark(language: "English", title: "T", duration: 2.0, lines: [{index: 0, text: "Hi.", start: 0.0, end: 1.0}])
     }]
   }.freeze
 

@@ -2,6 +2,7 @@
 
 require "tmpdir"
 require "fileutils"
+require "securerandom"
 require "uri"
 
 root = File.expand_path("../..", __dir__)
@@ -30,6 +31,11 @@ require_relative File.join(root, "lib", "auto_cover_resolver")
 require_relative File.join(root, "lib", "episode_cover_resolver")
 require_relative File.join(root, "lib", "post_pipeline_uploads")
 require_relative File.join(root, "lib", "listening_archive")
+require_relative File.join(root, "lib", "language_names")
+require_relative File.join(root, "lib", "trim_planner")
+require_relative File.join(root, "lib", "trim_rating")
+require_relative File.join(root, "lib", "trim_feed_profile")
+require_relative File.join(root, "lib", "agents", "story_boundary_agent")
 
 module PodgenCLI
   class LanguagePipeline
@@ -219,7 +225,7 @@ module PodgenCLI
       logger.phase_start("Fetch Episode")
       duplicate_prompt = @options[:ask_trim] ? method(:ask_duplicate_interactive) : nil
       @episode = @episode_source.fetch_next(force: @options[:force], rss_filter: @rss_filter,
-        duplicate_prompt: duplicate_prompt)
+        duplicate_prompt: duplicate_prompt, persist: !@dry_run)
       unless @episode
         logger.error("No new episodes found in RSS feeds")
         return 1
@@ -342,19 +348,356 @@ module PodgenCLI
 
       if @options[:ask_trim]
         result = listening_window("trim") { ask_trim_interactive }
-        if result == :exclude
-          archive_rejection(@trim_reject_reason, @listening_prompt)
-          exclude_current_episode!
-          return :excluded
-        end
-        skip, cut = result
-      else
-        skip = @options[:no_skip] ? nil : (@options[:skip] || @episode[:skip] || @config.skip)
-        cut = @options[:no_cut] ? nil : (@options[:cut] || @episode[:cut] || @config.cut)
+        @trim_method = "manual"
+      elsif @options[:ask_nothing] || @options[:ask_review]
+        result = story_trim
       end
+      if result == :exclude
+        archive_rejection(@trim_reject_reason, @listening_prompt)
+        exclude_current_episode!
+        return :excluded
+      end
+      skip, cut = result || configured_trim
       snip = @options[:snip]
-      archive_kept_pair(skip, cut, snip) if @options[:ask_trim]
+      archive_kept_pair(skip, cut, snip) if @trim_method
       @source_audio_path = @trimmer.apply_trim(@source_audio_path, skip: skip, cut: cut, snip: snip)
+      fade_story_edges
+    end
+
+    # The skip/cut a flag-less run uses: CLI, then per-feed, then show config.
+    def configured_trim
+      skip = @options[:no_skip] ? nil : (@options[:skip] || @episode[:skip] || @config.skip)
+      cut = @options[:no_cut] ? nil : (@options[:cut] || @episode[:cut] || @config.cut)
+      [skip, cut]
+    end
+
+    # Story trim (P26-2): one pre-pass transcription of the untrimmed
+    # source, STORY_MARKINGS markings, the pause-rule plan and its rating.
+    STORY_MARKINGS = 2
+    # A cut rated under this is still made, as a counted warning.
+    LOW_RATING = 60
+
+    # --ask-nothing: [skip, cut] of the plan, whatever its rating; nil when
+    # the pre-pass or the marker failed (the caller then uses the configured
+    # trim, as a flag-less run would), and nil too for a plan under the
+    # floor (story_floor). --ask-review N: the same at a rating of N or
+    # more; under N, under the floor, or after a failure, the answer of the
+    # review (P26-3) or of the manual prompts ([skip, cut] or :exclude).
+    def story_trim
+      begin
+        duration = AudioAssembler.new(logger: logger).probe_duration(@source_audio_path)
+        @source_duration = duration
+        @story = plan_story_trim(duration)
+      rescue => e # skippable: the configured skip/cut (or, attended, the manual prompts) stands in
+        return story_trim_failed(e)
+      end
+      rating = @story[:rating]
+      logger.log("Automatic story trim rated #{rating[:cut]} (start #{rating[:start]}, end #{rating[:end]}): " \
+        "#{format_clock(@story[:plan][:skip])}–#{format_clock(@story[:plan][:cut_point])}")
+      @story_floor = story_floor(@story[:plan], duration)
+      if @options[:ask_review] && (@story_floor || rating[:cut] < review_threshold)
+        return listening_window("review", attended: true) { review_story_trim(duration) }
+      end
+      unreviewed_story_cut(duration)
+    end
+
+    # The plan applied with nobody reviewing it (--ask-nothing, a rating
+    # at or over N, or EOF at the review prompt): the floor's fallback, or
+    # the plan with the low-rating warning.
+    def unreviewed_story_cut(duration)
+      return story_floor_fallback if @story_floor
+
+      rating = @story[:rating]
+      if rating[:cut] < LOW_RATING
+        warn!("Automatic story trim rated #{rating[:cut]} (under #{LOW_RATING}); cut anyway — " \
+          "start: #{@story[:marking][:start_note]}; end: #{@story[:marking][:end_note]}")
+      end
+      @trim_method = "auto"
+      plan_pair(@story[:plan], duration)
+    end
+
+    # A plan keeping less than this share of the source is never applied
+    # unattended (P26-6).
+    MIN_KEPT_SHARE = 0.2
+
+    # Why the plan's kept span is too short to apply unreviewed, or nil:
+    # the cut not after the skip, under the show's min_length, or under
+    # MIN_KEPT_SHARE of the source.
+    def story_floor(plan, duration)
+      kept = plan[:cut_point] - plan[:skip]
+      if kept <= 0
+        return "the cut at #{format_clock(plan[:cut_point])} is not after the skip #{format_clock(plan[:skip])}"
+      end
+
+      min_s = @config.min_length_seconds
+      return "keeps #{format_clock(kept)}, under the show's min_length #{format_clock(min_s)}" if min_s && kept < min_s
+      return unless kept < MIN_KEPT_SHARE * duration
+
+      "keeps #{format_clock(kept)}, under #{(MIN_KEPT_SHARE * 100).round} % of the #{format_clock(duration)} source"
+    end
+
+    # The plan is under the floor and no human reviews it: a counted
+    # warning and the configured trim (nil), like a marker failure.
+    def story_floor_fallback
+      warn!("Automatic story trim not applied (#{@story_floor}); used the configured skip/cut")
+      nil
+    end
+
+    # Without a typed threshold, --ask-review uses the show's trim_review.
+    DEFAULT_REVIEW_THRESHOLD = 80
+
+    def review_threshold
+      threshold = @options[:ask_review]
+      threshold.is_a?(Integer) ? threshold : (@config.trim_review || DEFAULT_REVIEW_THRESHOLD)
+    end
+
+    # Unattended: a counted warning and the configured trim (nil). Under
+    # --ask-review the human is there: one line, then the manual prompts.
+    def story_trim_failed(error)
+      failure = "Automatic story trim failed (#{error.class}: #{error.message})"
+      unless @options[:ask_review]
+        warn!("#{failure}; used the configured skip/cut")
+        return nil
+      end
+
+      logger.log("#{failure}; asking for skip/cut")
+      $stderr.puts "#{failure} — enter skip/cut by hand"
+      @trim_method = "manual"
+      listening_window("trim", attended: true) { ask_trim_interactive }
+    end
+
+    # Lines shown either side of each planned edge; the preview starts this
+    # many seconds before a cut.
+    REVIEW_CONTEXT = 3
+    REVIEW_LEAD = 4.0
+
+    # --ask-review under N: the plan printed, the source previewed from just
+    # before the start cut, one prompt. Enter accepts (reviewed), `skip cut`
+    # corrects (corrected), m asks the manual prompts, x excludes; s / e
+    # replay from just before the start / end cut. EOF answers nothing: the
+    # plan stands unreviewed (unreviewed_story_cut).
+    def review_story_trim(duration)
+      plan = @story[:plan]
+      print_story_review(duration)
+      $stderr.puts "Opening QuickTime preview #{REVIEW_LEAD.to_i} s before the start cut " \
+        "(#{format_clock(review_point(plan[:skip]))}); prompt is ready now:"
+      start_preview(@source_audio_path)
+      preview_seek(review_point(plan[:skip]))
+      bad = 0
+      loop do
+        @listening_prompt = "review"
+        $stderr.print "Enter to accept, s/e to replay the start/end cut, `skip cut` to correct " \
+          "(skip in seconds or min:sec, cut at min:sec), m for manual, x to exclude: "
+        input = $stdin.gets&.strip
+        case input&.downcase
+        when nil # EOF: nobody reviewed it
+          logger.log("No answer at the review prompt (EOF); the plan stands unreviewed")
+          return unreviewed_story_cut(duration)
+        when ""
+          @trim_method = "reviewed"
+          return plan_pair(plan, duration)
+        when "s" then preview_seek(review_point(plan[:skip]))
+        when "e" then preview_seek(review_point(plan[:cut_point]))
+        when "x" then return trim_exclusion(:exclude)
+        when "m"
+          stop_preview
+          @trim_method = "manual"
+          return ask_trim_interactive
+        else
+          pair = review_correction(input, duration)
+          if pair
+            @trim_method = "corrected"
+            return pair
+          end
+          bad += 1
+          if bad >= TRIM_ATTEMPTS
+            logger.log("No valid review answer after #{TRIM_ATTEMPTS} attempts; excluding the candidate")
+            return trim_exclusion(:bad_input)
+          end
+        end
+      end
+    ensure
+      stop_preview
+    end
+
+    def review_point(seconds) = [seconds - REVIEW_LEAD, 0.0].max.round(3)
+
+    # A typed `skip cut` pair (each in ask_time_value's formats, the cut a
+    # min:sec point or 0), or nil after saying what is wrong with it.
+    def review_correction(input, duration)
+      parts = input.split
+      unless parts.length == 2
+        $stderr.puts "Two values: skip and cut (e.g. 0:12 4:05; 0 for none)"
+        return nil
+      end
+      skip, cut = parts.map { TimeValue.parse(it) }
+      # The screen shows absolute cut times; a bare number would be read
+      # as seconds from the end (0 stays "no cut").
+      if cut.positive? && !cut.absolute?
+        $stderr.puts "Enter the cut as min:sec, the point it starts at (e.g. 4:05); 0 for none"
+        return nil
+      end
+      return [skip, cut] if AudioTrimmer.keep_segments(duration, skip: skip, cut: cut, snip: nil).any?
+
+      $stderr.puts "#{trim_pair_text(skip, cut)} leave nothing of #{duration.round(1)}s"
+      nil
+    rescue ArgumentError
+      $stderr.puts "Not a time value: #{input.inspect} (seconds like 30, or min:sec like 1:20)"
+      nil
+    end
+
+    def print_story_review(duration)
+      rating = @story[:rating]
+      marking = @story[:marking]
+      plan = @story[:plan]
+      why = @story_floor ? "review forced: #{@story_floor}" : "under --ask-review #{review_threshold}"
+      $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (#{why}): " \
+        "start #{rating[:start]}#{feed_input_text(:start)}, end #{rating[:end]}#{feed_input_text(:end)}"
+      %i[start end].each do |side|
+        agree = {true => ", markings agree", false => ", markings disagree"}[@story[:agree][side]]
+        $stderr.puts "  #{side}: #{marking[:"#{side}_confidence"]} confidence#{agree} — #{marking[:"#{side}_note"]}"
+      end
+      kept = plan[:kept]
+      {start: [kept[:first], plan[:skip]], end: [kept[:last], plan[:cut_point]]}.each do |side, (edge, at)|
+        $stderr.puts "#{side.to_s.capitalize} cut at #{format_clock(at)}#{" (fade)" if plan[side][:fade]}: " \
+          "#{plan[side][:reason]}"
+        from = (side == :start) ? edge - REVIEW_CONTEXT : edge - REVIEW_CONTEXT + 1
+        (from...(from + 2 * REVIEW_CONTEXT)).each do |i|
+          next unless i.between?(0, @story[:lines].length - 1)
+
+          $stderr.puts review_line(i, kept, marking[:labels])
+        end
+      end
+      $stderr.puts "Planned: skip #{format_clock(plan[:skip])}, cut at #{format_clock(plan[:cut_point])} " \
+        "(keeps #{format_clock(plan[:cut_point] - plan[:skip])} of #{format_clock(duration)})"
+    end
+
+    # One transcript line: kept / dropped, a dropped (or a kept framing)
+    # line's soft/hard label.
+    def review_line(index, kept, labels)
+      line = @story[:lines][index]
+      label = labels[index]
+      state = if index.between?(kept[:first], kept[:last])
+        label ? "keep #{label}" : "keep"
+      else
+        "drop #{label || "hard"}"
+      end
+      format("  [%d] %s-%s  %-9s %s", index, format_clock(line[:start]), format_clock(line[:end]), state, line[:text])
+    end
+
+    # The one place the story-boundary marking and the rating are called
+    # (P26-2): engine lines → marking × STORY_MARKINGS → reconcile → plan →
+    # rating. The feed's archived human-checked trims (TrimFeedProfile)
+    # give the marker its examples and the rating its range; the feed
+    # entry's anchors and the show's min_pause come from the config (P26-4).
+    # Raises on any failure (engine, refusal, malformed answer, no lines).
+    def plan_story_trim(duration)
+      code = @config.transcription_language
+      transcript = story_engine.transcribe_lines(@source_audio_path)
+      lines = transcript[:lines]
+      raise "the pre-pass transcript has no lines" if lines.nil? || lines.empty?
+
+      feed_key = EpisodeSource.feed_key(@episode[:audio_url])
+      history = story_feed_history(feed_key)
+      anchors = TrimFeedProfile.anchors_for(@config.sources["rss"], feed_key: feed_key, feed_url: @episode[:feed_url])
+      agent = story_agent
+      markings = Array.new(STORY_MARKINGS) do
+        agent.mark(language: LANGUAGE_NAMES[code] || code, title: @episode[:title].to_s, duration: duration,
+          lines: lines, events: transcript[:events] || [], examples: history[:examples], anchors: anchors)
+      end
+      reconciled = TrimPlanner.reconcile(markings)
+      marking = reconciled[:marking]
+      agree = reconciled[:agree]
+      plan = TrimPlanner.plan(lines: lines, marking: marking, duration: duration, min_pause: @config.min_pause)
+      feed_inputs = TrimRating.feed_inputs(lines: lines, plan: plan, duration: duration, profile: history[:profile],
+        anchors: anchors)
+      rating = TrimRating.rate(**%i[start end].to_h do |side|
+        [side, {confidence: marking[:"#{side}_confidence"], agree: agree[side], moved: plan[side][:moved],
+                fade: plan[side][:fade], tale: marking[:tale], **feed_inputs[side]}]
+      end)
+      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating, feed_inputs: feed_inputs}
+    end
+
+    # { profile:, examples: } of the episode's feed, leaving out any record
+    # of this same episode (a re-run must not grade itself). An archive
+    # that cannot be read gives no profile and no examples: logged, the
+    # plan goes on without them.
+    def story_feed_history(feed_key)
+      reader = TrimFeedProfile.new(archive_dir: listening_archive_dir)
+      own = reader.records.select { it[:record]["audio_url"] == @episode[:audio_url] }.map { it[:basename] }
+      reader.inputs(feed_key, exclude: own)
+    rescue => e # skippable: the plan is made without the feed's history
+      logger.log("Feed trim history unreadable (#{e.class}: #{e.message}); planning without it")
+      {profile: nil, examples: []}
+    end
+
+    # The feed inputs one edge's rating used, for the review's rating line.
+    def feed_input_text(side)
+      inputs = @story[:feed_inputs][side]
+      parts = []
+      parts << (inputs[:in_feed_range] ? "in feed range" : "out of feed range") unless inputs[:in_feed_range].nil?
+      parts << "anchor #{inputs[:anchor] ? "ok" : "missed"}" unless inputs[:anchor].nil?
+      parts.empty? ? "" : " (#{parts.join(", ")})"
+    end
+
+    def story_engine
+      require_relative File.join(File.expand_path("../..", __dir__), "lib", "transcription", "elevenlabs_engine")
+      Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger)
+    end
+
+    def story_agent
+      StoryBoundaryAgent.new(logger: logger)
+    end
+
+    # The plan as the trimmer's values: skip from the start, the cut an
+    # absolute point (none at the file's end).
+    def plan_pair(plan, duration)
+      skip = plan[:skip].positive? ? TimeValue.new(plan[:skip]) : nil
+      cut = plan[:cut_point] < duration ? TimeValue.new(plan[:cut_point], absolute: true) : nil
+      [skip, cut]
+    end
+
+    # A planned edge with no pause gets a short fade; a typed correction
+    # or a manual trim gets none.
+    def fade_story_edges
+      return unless @story && %w[auto reviewed].include?(@trim_method)
+
+      fade_in = @story[:plan][:start][:fade]
+      fade_out = @story[:plan][:end][:fade]
+      return unless fade_in || fade_out
+
+      faded = File.join(Dir.tmpdir, "podgen_faded_#{Process.pid}_#{SecureRandom.hex(4)}.mp3")
+      @temp_files << faded
+      @source_audio_path = AudioAssembler.new(logger: logger)
+        .fade_edges(@source_audio_path, faded, fade_in: fade_in, fade_out: fade_out)
+    end
+
+    # The automatic plan beside the values that were cut (P26-2): string
+    # keys all the way down, so the sidecar stays plain YAML.
+    # A manual trim after a review (m) keeps only the plan: the model's
+    # edges, rating and agreement do not describe the human's cut.
+    def story_record
+      return {method: @trim_method} unless @story
+
+      marking = @story[:marking]
+      plan = @story[:plan]
+      proposed = {"skip" => plan[:skip], "cut_point" => plan[:cut_point]}
+      return {method: @trim_method, plan: proposed} if @trim_method == "manual"
+
+      edges = %w[start end].to_h do |side|
+        edge = plan[side.to_sym]
+        tale_line = @story[:lines][marking[(side == "start") ? :first : :last]]
+        [side, {"tale_line" => tale_line[:text], "confidence" => marking[:"#{side}_confidence"],
+                "note" => marking[:"#{side}_note"], "rating" => @story[:rating][side.to_sym],
+                "moved" => edge[:moved], "fade" => edge[:fade], "pause" => edge[:pause]}]
+      end
+      {method: @trim_method, rating: @story[:rating][:cut],
+       plan: proposed, edges: edges,
+       markings_agree: @story[:agree].transform_keys(&:to_s)}
+    end
+
+    def format_clock(secs)
+      format("%d:%04.1f", (secs / 60).to_i, secs % 60)
     end
 
     def exclude_current_episode!
@@ -371,14 +714,16 @@ module PodgenCLI
     # only on the document for our file — another open document is never
     # played or closed. QuickTime documents expose `file` (no `whose`
     # filter on it), and its POSIX path is the resolved one (/private/...).
-    def preview_play_script(path)
+    # +at+ (seconds): position the document there before playing (P26-3).
+    def preview_play_script(path, at: nil)
+      position = at ? "set current time of d to #{at}\n#{" " * 18}" : ""
       <<~APPLESCRIPT
         tell application "QuickTime Player"
           repeat 25 times
             repeat with d in documents
               try
                 if POSIX path of ((file of d) as alias) is #{applescript_string(preview_document_path(path))} then
-                  play d
+                  #{position}play d
                   return
                 end if
               end try
@@ -432,6 +777,16 @@ module PodgenCLI
       @preview_started = false # no osascript/open — prompts still work
     end
 
+    # Re-positions the open preview (backgrounded, like the autoplay).
+    def preview_seek(seconds)
+      return unless @preview_started
+
+      pid = spawn("osascript", "-e", preview_play_script(@preview_path, at: seconds), [:out, :err] => "/dev/null")
+      Process.detach(pid)
+    rescue Errno::ENOENT
+      nil # no osascript: the printed min:sec still says where to scrub
+    end
+
     def stop_preview
       return unless @preview_started
       system("osascript", "-e", preview_close_script(@preview_path), [:out, :err] => "/dev/null")
@@ -443,7 +798,7 @@ module PodgenCLI
     def ask_duplicate_interactive(episode, match)
       kind = match[:same_feed] ? "same feed — likely a re-post" : "other feed — possibly a different telling"
       $stderr.puts "\nCandidate \"#{episode[:title]}\" matches an earlier episode by title."
-      $stderr.print "[d]uplicate skip / [k]eep (#{kind}; earlier: #{match[:basename]} \"#{match[:title]}\"): "
+      $stderr.print "[d]uplicate skip / [a]ll duplicates of this feed / [k]eep (#{kind}; earlier: #{match[:basename]} \"#{match[:title]}\"): "
       $stdin.gets&.strip
     end
 
@@ -552,18 +907,21 @@ module PodgenCLI
     end
 
     # Listening archive (P11-0): the owner's interactive decisions kept as
-    # labelled examples under output/<pod>/archive/ — written only under
-    # --ask-trim; read back only there, to offer a kept pair for reuse.
+    # labelled examples under output/<pod>/archive/ — written under the trim
+    # modes; read back under --ask-trim to offer a kept pair for reuse, and
+    # by the automatic trim for the feed's history (story_feed_history).
     def listening_archive
-      @listening_archive ||= ListeningArchive.new(root: File.join(File.dirname(@config.episodes_dir), "archive"))
+      @listening_archive ||= ListeningArchive.new(root: listening_archive_dir)
     end
+
+    def listening_archive_dir = File.join(File.dirname(@config.episodes_dir), "archive")
 
     # Ctrl-C inside the interactive window (download done, trim values not
     # yet entered) records the candidate as rejected, then hands the signal
     # to the previous handler (bin/podgen's trap: exit 130) or, with none,
     # re-raises Interrupt. Unattended runs: a plain yield, trap untouched.
-    def listening_window(prompt)
-      return yield unless @options[:ask_trim]
+    def listening_window(prompt, attended: @options[:ask_trim])
+      return yield unless attended
 
       @listening_prompt = prompt
       previous = Signal.trap("INT") { raise Interrupt }
@@ -594,13 +952,13 @@ module PodgenCLI
         cut_point: (point if point && point > 0 && point < total),
         snip: snip&.intervals&.map { [it.from, it.to] }, kept_segments: keeps,
         final_duration: keeps.empty? ? total : keeps.sum { |from, to| to - from }.round(3)
-      ))
+      ).merge(story_record))
     rescue => e # skippable: the archive is a side record; the episode proceeds without it
       archive_failed(e)
     end
 
     def archive_rejection(reason, prompt)
-      return unless @options[:ask_trim]
+      return unless @options[:ask_trim] || @options[:ask_review]
 
       listening_archive.reject(@source_audio_path, date: @today,
         record: listening_record.merge(duration: @source_duration&.to_f, reason: reason, prompt: prompt))
@@ -610,7 +968,8 @@ module PodgenCLI
 
     def listening_record
       url = @episode[:audio_url]
-      { audio_url: url, title: @episode[:title], feed_key: EpisodeSource.feed_key(url) }
+      record = { audio_url: url, title: @episode[:title], feed_key: EpisodeSource.feed_key(url) }
+      @episode[:feed_url] ? record.merge(feed_url: @episode[:feed_url]) : record
     end
 
     def archive_failed(error, action: "write")

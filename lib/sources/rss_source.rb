@@ -67,8 +67,8 @@ class RSSSource
   end
 
   # Fetches episode metadata with audio enclosures from configured feeds.
-  # Returns: [{ title:, description:, audio_url:, pub_date:, link: }]
-  # Sorted newest-first. Excludes URLs in exclude_urls set.
+  # Returns: [{ title:, description:, audio_url:, pub_date:, link:, feed_url: }]
+  # (feed_url: the configured entry's URL). Sorted newest-first. Excludes URLs in exclude_urls set.
   def fetch_episodes(exclude_urls: Set.new)
     episodes = []
     # Compared cleaned on both sides: tracking parameters on an enclosure
@@ -86,6 +86,7 @@ class RSSSource
       items = fetch_feed_episodes(feed_url, tag: feed_opts[:tag])
       items.each do |item|
         next if excluded.include?(UrlCleaner.clean(item[:audio_url]))
+        item[:feed_url] = feed_url # the entry the episode came from (story-trim anchors, P26-4)
         item[:skip] = feed_opts[:skip] if feed_opts[:skip]
         item[:cut] = feed_opts[:cut] if feed_opts[:cut]
         item[:autotrim] = feed_opts[:autotrim] if feed_opts[:autotrim]

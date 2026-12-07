@@ -198,6 +198,15 @@ class TestAnthropicClient < Minitest::Test
     assert_includes err.message, "max_tokens"
   end
 
+  # A refusal is named, and stays a NoTextBlockError for existing rescues (P26-5).
+  def test_text_of_refusal_without_text_raises_refusal_error
+    message = Struct.new(:content, :stop_reason).new([], "refusal")
+
+    err = assert_raises(AnthropicClient::RefusalError) { AnthropicClient.text_of(message) }
+    assert_kind_of NoTextBlockError, err
+    assert_includes err.message, "refusal"
+  end
+
   def test_require_parsed_output_accepts_duck_typed_objects
     mock = Struct.new(:title).new("Duck")
     message = stub_message(parsed: mock)

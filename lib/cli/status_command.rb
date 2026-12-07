@@ -15,6 +15,7 @@ require_relative File.join(root, "lib", "served_feed")
 require_relative File.join(root, "lib", "youtube_consent")
 require_relative File.join(root, "lib", "production_run")
 require_relative File.join(root, "lib", "tell", "hunspell")
+require_relative File.join(root, "lib", "trim_feed_profile")
 
 module PodgenCLI
   # Read-only content-progress surface (Q-27, P1-14): one verdict per podcast.
@@ -41,6 +42,9 @@ module PodgenCLI
   #          noted "dormant — no cadence" (P3-4); YouTube behind but uploading
   #          in the batch log's window is noted "catching up", an unscheduled
   #          show's served-feed lag "owner-paced" (P10-3)
+  #   Story trims (P26-4): an OK note counting the last 20 automatic trims
+  #          accepted vs corrected; WARN when a feed's last 10 hold more than
+  #          30 % corrections
   # Exit 0 when every podcast is OK, DORMANT or UNPUBLISHED, 1 otherwise, so a
   # scheduled run can alert.
   class StatusCommand
@@ -94,6 +98,12 @@ module PodgenCLI
     UPLOAD_REFUSED_RE = /\Auploads: another uploads batch is running\b/ # stderr, before and since exit=3
     QUOTA_CONDITION = "YouTube upload quota exceeded"
     CONSENT_WARN_DAYS = 6 # a testing-status OAuth app's refresh token dies on day 7
+    # Automatic story trims (P26-4, trim_findings).
+    TRIM_METHODS = %w[auto reviewed corrected].freeze
+    TRIM_MIN = 5
+    TRIM_WINDOW = 20
+    TRIM_RECENT = 10
+    TRIM_CORRECTED_MAX = 0.3r # share of the last TRIM_RECENT; more is WARN
     UPLOAD_CONDITIONS = {
       /not authorized/i => "YouTube not authorized",
       /uploadLimitExceeded|quotaExceeded/ => QUOTA_CONDITION,
@@ -229,6 +239,7 @@ module PodgenCLI
       escalate.call("WARN", consent) if consent
       dictionary = dictionary_finding(config)
       escalate.call("WARN", dictionary) if dictionary
+      trim_findings(config, inform).each { |reason| escalate.call("WARN", reason) }
       served_feed_findings(config, inform, escalate).each { |reason| escalate.call("WARN", reason) }
       if QUIET_VERDICTS.include?(verdict) && newest
         reasons << "newest #{newest} (#{age.negative? ? "scheduled +#{-age}d" : "#{age}d old"}#{"; #{note}" if note})"
@@ -250,6 +261,30 @@ module PodgenCLI
       return nil unless config.type == "language" && config.vocabulary_level && lang
 
       Tell::Hunspell.missing_message(lang)
+    end
+
+    # Automatic story trims (P26-4): with TRIM_MIN or more archive records
+    # whose method is auto, reviewed or corrected, an OK-level note counts
+    # the last TRIM_WINDOW as accepted unchanged (auto + reviewed) vs
+    # corrected, show-wide and per feed holding TRIM_MIN or more. Returns a
+    # WARN reason per such feed whose last TRIM_RECENT hold more than
+    # TRIM_CORRECTED_MAX corrections. Nothing at all below TRIM_MIN.
+    def trim_findings(config, inform)
+      records = TrimFeedProfile.new(archive_dir: File.join(File.dirname(config.episodes_dir), "archive")).records
+        .map { it[:record] }.select { TRIM_METHODS.include?(it["method"]) }
+      return [] if records.length < TRIM_MIN
+
+      share = ->(group) { "#{group.count { it["method"] != "corrected" }}/#{group.length}" }
+      recent = records.last(TRIM_WINDOW)
+      feeds = records.group_by { TrimFeedProfile.feed_label(it["feed_key"]) }.select { |_, group| group.length >= TRIM_MIN }
+      per_feed = feeds.map { |feed, group| "#{feed} #{share.call(group.last(TRIM_WINDOW))}" }
+      inform.call("trims: #{share.call(recent)} accepted unchanged, #{recent.count { it["method"] == "corrected" }} " \
+        "corrected#{" (#{per_feed.join(", ")})" unless per_feed.empty?}")
+      feeds.filter_map do |feed, group|
+        last = group.last(TRIM_RECENT)
+        corrected = last.count { it["method"] == "corrected" }
+        "trims of #{feed}: #{corrected} of the last #{last.length} corrected" if corrected > last.length * TRIM_CORRECTED_MAX
+      end
     end
 
     # Delegates the staleness rule to Validators::FreshnessValidator.

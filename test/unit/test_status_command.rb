@@ -840,6 +840,68 @@ class TestStatusCommand < Minitest::Test
     refute_match(/dictionary/, out)
   end
 
+  # --- P26-4: how often automatic story trims were corrected ---
+
+  # methods oldest first, one archive record each, per feed
+  def write_trims(name, feeds)
+    archive = File.join(@tmpdir, "output", name, "archive")
+    FileUtils.mkdir_p(archive)
+    n = 0
+    feeds.each do |feed, methods|
+      methods.each do |method|
+        n += 1
+        record = {"feed_key" => feed, "source_duration" => 100.0, "kept_segments" => [[1.0, 99.0]],
+                  "recorded_at" => format("2026-09-%02dT00:00:00Z", n)}
+        record["method"] = method if method
+        File.write(File.join(archive, format("#{name}-2026-09-%02d.trim.yml", n)), record.to_yaml)
+      end
+    end
+  end
+
+  def test_board_trim_line_counts_accepted_and_corrected_per_feed
+    make_pod("alpha", dates: fresh_dates)
+    write_trims("alpha", "host.example/a" => %w[auto reviewed auto corrected auto auto],
+      "host.example/b" => %w[auto reviewed], "host.example/c" => %w[manual manual manual manual manual])
+    out, code = run_status
+
+    assert_equal 0, code, out
+    assert_match(/alpha\s+OK\s+.*trims: 7\/8 accepted unchanged, 1 corrected \(host\.example\/a 5\/6\)/, out)
+  end
+
+  def test_board_trim_line_warns_when_a_feed_is_corrected_too_often
+    make_pod("alpha", dates: fresh_dates)
+    # the last 10 of feed a hold 4 corrections (40 %); 14 older ones are clean
+    write_trims("alpha", "host.example/a" => %w[auto] * 14 + %w[corrected auto corrected auto corrected auto auto
+      corrected auto auto])
+    out, code = run_status
+
+    assert_equal 1, code
+    assert_match(/alpha\s+WARN\s+.*trims of host\.example\/a: 4 of the last 10 corrected/, out)
+    assert_match(/trims: 16\/20 accepted unchanged, 4 corrected/, out)
+  end
+
+  def test_board_trim_line_three_corrections_in_ten_do_not_warn
+    make_pod("alpha", dates: fresh_dates)
+    write_trims("alpha", "host.example/a" => %w[corrected auto corrected auto corrected auto auto auto auto auto])
+    out, code = run_status
+
+    assert_equal 0, code, out
+    assert_match(/trims: 7\/10 accepted unchanged, 3 corrected \(host\.example\/a 7\/10\)/, out)
+  end
+
+  def test_board_no_trim_line_without_enough_automatic_records
+    make_pod("alpha", dates: fresh_dates)
+    write_trims("alpha", "host.example/a" => %w[auto auto corrected auto] + [nil, nil, "manual"])
+    out, code = run_status
+
+    assert_equal 0, code, out
+    refute_match(/trims/, out)
+
+    make_pod("beta", dates: fresh_dates)
+    out, = run_status("beta")
+    refute_match(/trims/, out)
+  end
+
   # --- YouTube consent age (Q-102, P11-2) ---
 
   CONSENT_WARN = "youtube consent 6 d old — the token expires on day 7 while the OAuth app is in testing; " \

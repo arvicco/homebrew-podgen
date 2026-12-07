@@ -1239,6 +1239,90 @@ class TestGuidelinesParser < Minitest::Test
     assert_equal({ url: "https://example.com/feed", tag: "cortes", weight: 3 }, result)
   end
 
+  # --- story-trim anchors and audio keys (P26-4) ---
+
+  def test_parse_source_item_quoted_anchor_phrases_keep_spaces_and_colons
+    parser = build_parser("")
+    result = parser.send(:parse_source_item, "rss",
+      'https://example.com/feed skip: 3 starts_after: "listen: here is your story" ends_with: "the end" tag: t')
+
+    assert_equal({url: "https://example.com/feed", skip: 3.0, starts_after: "listen: here is your story",
+                  ends_with: "the end", tag: "t"}, result)
+    assert_empty parser.warnings
+  end
+
+  def test_parse_source_item_unquoted_anchor_phrase_runs_to_the_next_option
+    parser = build_parser("")
+    result = parser.send(:parse_source_item, "rss", "https://example.com/feed starts_after: once upon a time cut: 4")
+
+    assert_equal({url: "https://example.com/feed", starts_after: "once upon a time", cut: 4.0}, result)
+  end
+
+  def test_parse_source_item_quoted_phrase_hides_option_words
+    parser = build_parser("")
+    result = parser.send(:parse_source_item, "rss", 'https://example.com/feed ends_with: "sleep autotrim tag: no"')
+
+    assert_equal({url: "https://example.com/feed", ends_with: "sleep autotrim tag: no"}, result)
+  end
+
+  def test_parse_source_item_empty_anchor_phrase_warns_and_is_ignored
+    parser = build_parser("")
+    result = parser.send(:parse_source_item, "rss", 'https://example.com/feed starts_after: "" skip: 2')
+
+    assert_equal({url: "https://example.com/feed", skip: 2.0}, result)
+    assert_equal ["Sources: rss option starts_after needs a phrase (starts_after: \"<phrase>\"); ignored"],
+      parser.instance_variable_get(:@warnings)
+  end
+
+  def test_parse_source_item_unbalanced_quote_warns_and_splits_as_before
+    parser = build_parser("")
+    result = parser.send(:parse_source_item, "rss", 'https://example.com/feed starts_after: "here is skip: 2')
+
+    assert_equal "https://example.com/feed", result[:url]
+    assert_equal 2.0, result[:skip]
+    refute result.key?(:starts_after)
+    assert_equal 1, parser.instance_variable_get(:@warnings).count { it.include?("unbalanced quote") }
+  end
+
+  def test_parses_rss_anchor_options_in_sources_section
+    parser = build_parser(<<~MD)
+      ## Sources
+      - rss:
+        - https://example.com/feed starts_after: "here is your story" ends_with: "good night, children"
+    MD
+
+    entry = parser.sources["rss"][0]
+    assert_equal "here is your story", entry[:starts_after]
+    assert_equal "good night, children", entry[:ends_with]
+  end
+
+  def test_parses_audio_min_pause_and_trim_review
+    parser = build_parser("## Audio\n- min_pause: 0.8\n- trim_review: 70\n")
+
+    assert_equal({min_pause: 0.8, trim_review: 70}, parser.audio_section)
+    assert_empty parser.warnings
+  end
+
+  def test_audio_min_pause_and_trim_review_malformed_warn_and_are_dropped
+    ["0", "-1", "soon"].each do |value|
+      parser = build_parser("## Audio\n- min_pause: #{value}\n")
+      assert_equal({}, parser.audio_section, value)
+      assert_equal ["Audio: min_pause '#{value}' is not a positive number of seconds; using the default 0.6"],
+        parser.warnings, value
+    end
+    ["101", "-1", "7.5", "high"].each do |value|
+      parser = build_parser("## Audio\n- trim_review: #{value}\n")
+      assert_equal({}, parser.audio_section, value)
+      assert_equal ["Audio: trim_review '#{value}' is not a whole number from 0 to 100; ignored"],
+        parser.warnings, value
+    end
+  end
+
+  def test_default_min_pause_matches_the_planner
+    require "trim_planner"
+    assert_equal TrimPlanner::MIN_PAUSE, GuidelinesParser::DEFAULT_MIN_PAUSE
+  end
+
   # --- sanitize_css (characterization, private) ---
 
   def test_sanitize_css_strips_semicolons_and_braces

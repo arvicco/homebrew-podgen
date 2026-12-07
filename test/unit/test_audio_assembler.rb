@@ -206,6 +206,22 @@ class TestAudioAssembler < Minitest::Test
     assert_includes args.each_cons(2).to_a, ["-map_metadata", "-1"]
   end
 
+  # P26-2: a short fade at an automatic cut that found no pause.
+  def test_fade_edges_fades_only_the_asked_edges
+    assembler = RecordingAssembler.new
+    assembler.define_singleton_method(:probe_duration) { |_p| 100.0 }
+
+    assert_equal "out.mp3", assembler.fade_edges("in.mp3", "out.mp3", fade_in: true, fade_out: true)
+    filter = assembler.calls.last[assembler.calls.last.index("-af") + 1]
+    assert_includes filter, "afade=t=in:st=0:d=0.15"
+    assert_includes filter, "afade=t=out:st=99.85:d=0.15"
+
+    assembler.fade_edges("in.mp3", "out.mp3", fade_in: false, fade_out: true)
+    filter = assembler.calls.last[assembler.calls.last.index("-af") + 1]
+    refute_includes filter, "t=in"
+    assert_includes filter, "t=out"
+  end
+
   def test_concatenate_drops_source_metadata
     assembler = RecordingAssembler.new
     assembler.send(:concatenate, ["a.mp3", "b.mp3"], "out.mp3", intro: nil, outro: nil)

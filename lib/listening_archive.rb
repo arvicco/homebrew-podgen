@@ -5,13 +5,15 @@ require "time"
 require_relative "atomic_writer"
 require_relative "yaml_loader"
 
-# Listening archive (P11-0, Q-104): writes what the owner's interactive
+# Listening archive (P11-0): writes what the owner's interactive
 # listening decided, as labelled examples for later automation.
 #   kept:     <root>/<basename>.source<ext> + <root>/<basename>.trim.yml
 #   rejected: <root>/rejected/<date>-<slug><ext> + a row in <root>/rejected.yml
-# Owner data: the only reader is --ask-trim, which offers a kept pair's
-# skip/cut for reuse when the same episode comes round again; nothing in
-# the feed, site, status or stats reads it. Files are copied, never moved
+# Owner data: --ask-trim offers a kept pair's skip/cut for reuse when the
+# same episode comes round again, and `stats --trim-replay` (TrimReplay)
+# reads the kept pairs to measure automatic trimming, `status` counts the
+# trim records' method (TrimFeedProfile); nothing in the feed or site
+# reads it. Files are copied, never moved
 # — the caller's file (a temp download or the owner's own local file)
 # stays where it was.
 class ListeningArchive

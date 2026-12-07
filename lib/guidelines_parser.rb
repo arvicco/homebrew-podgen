@@ -6,6 +6,7 @@ require_relative "time_value"
 # Extracted from PodcastConfig to isolate parsing logic.
 class GuidelinesParser
   DEFAULT_FRESHNESS_LEAD_DAYS = 3 # PodcastConfig#freshness_lead_days
+  DEFAULT_MIN_PAUSE = 0.6 # PodcastConfig#min_pause; TrimPlanner::MIN_PAUSE
 
   def initialize(text, podcast_dir:)
     @text = text.gsub(/<!--.*?-->/m, "")
@@ -293,6 +294,17 @@ class GuidelinesParser
         config[:cut] = TimeValue.parse(item.value)
       when "autotrim"
         config[:autotrim] = true
+      when "min_pause"
+        seconds = Float(item.value, exception: false)
+        next config[:min_pause] = seconds if seconds&.positive?
+
+        @warnings << "Audio: min_pause '#{item.value}' is not a positive number of seconds; " \
+          "using the default #{DEFAULT_MIN_PAUSE}"
+      when "trim_review"
+        threshold = Integer(item.value, 10, exception: false)
+        next config[:trim_review] = threshold if threshold&.between?(0, 100)
+
+        @warnings << "Audio: trim_review '#{item.value}' is not a whole number from 0 to 100; ignored"
       else
         config[item.key.to_sym] = item.value
       end
@@ -575,7 +587,10 @@ class GuidelinesParser
     # Check for inline options: "URL key: val ..." or "URL flag ..."
     # Split on whitespace before "key:" or known bare flags (autotrim)
     # Use [a-z_] to avoid matching min:sec timestamps like "1:20"
-    parts = value.split(/\s+(?=[a-z_]\w*:|\bautotrim\b)/, -1)
+    # A double-quoted value ("a phrase: with colons") is never split; with
+    # an odd number of quotes the split ignores them.
+    split = value.count('"').even? ? RSS_OPTION_SPLIT_QUOTED : RSS_OPTION_SPLIT
+    parts = value.split(split, -1)
     return value if parts.length == 1
 
     url = parts.shift
@@ -598,6 +613,7 @@ class GuidelinesParser
       when "image" then options[:image] = v
       when "tag" then options[:tag] = v
       when "weight" then options[:weight] = v.to_i
+      when "starts_after", "ends_with" then anchor_phrase(k, v)&.then { options[k.to_sym] = it }
       else overlay_option(k, v)&.then { |o| options.merge!(o) }
       end
     end
@@ -605,5 +621,25 @@ class GuidelinesParser
     return url if options.empty?
 
     { url: url }.merge(options)
+  end
+
+  RSS_OPTION_SPLIT = /\s+(?=[a-z_]\w*:|\bautotrim\b)/
+  # The same split, only where an even number of quotes follows.
+  RSS_OPTION_SPLIT_QUOTED = /\s+(?=[a-z_]\w*:|\bautotrim\b)(?=(?:[^"]*"[^"]*")*[^"]*\z)/
+
+  # Story-trim anchor phrase (P26-4) of an RSS entry: `starts_after:` /
+  # `ends_with:`, quoted when it holds spaces next to option-like words.
+  # nil (with a warning) when empty or unbalanced.
+  def anchor_phrase(key, value)
+    phrase = value.match(/\A"(.*)"\z/m)&.[](1) || value
+    if phrase.include?('"')
+      @warnings << "Sources: rss option #{key} has an unbalanced quote (#{key}: #{value}); ignored"
+      return nil
+    end
+    phrase = phrase.strip
+    return phrase unless phrase.empty?
+
+    @warnings << "Sources: rss option #{key} needs a phrase (#{key}: \"<phrase>\"); ignored"
+    nil
   end
 end

@@ -195,6 +195,20 @@ class PodcastConfig
     @autotrim ||= parser.audio_section[:autotrim]
   end
 
+  DEFAULT_MIN_PAUSE = GuidelinesParser::DEFAULT_MIN_PAUSE
+
+  # `- min_pause: S` in ## Audio (P26-4): the shortest silence the story
+  # trim planner cuts in (TrimPlanner min_pause); default 0.6 s.
+  def min_pause
+    parser.audio_section[:min_pause] || DEFAULT_MIN_PAUSE
+  end
+
+  # `- trim_review: N` in ## Audio (P26-4): the show's default review
+  # threshold (0-100) for automatic story trims; nil when absent.
+  def trim_review
+    parser.audio_section[:trim_review]
+  end
+
   def vocabulary_level
     parser.vocabulary_config&.dig(:level)
   end
