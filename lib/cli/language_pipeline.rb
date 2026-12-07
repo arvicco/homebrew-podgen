@@ -398,7 +398,16 @@ module PodgenCLI
       if @options[:ask_review] && (@story_floor || rating[:cut] < review_threshold)
         return listening_window("review", attended: true) { review_story_trim(duration) }
       end
+      unreviewed_story_cut(duration)
+    end
+
+    # The plan applied with nobody reviewing it (--ask-nothing, a rating
+    # at or over N, or EOF at the review prompt): the floor's fallback, or
+    # the plan with the low-rating warning.
+    def unreviewed_story_cut(duration)
       return story_floor_fallback if @story_floor
+
+      rating = @story[:rating]
       if rating[:cut] < LOW_RATING
         warn!("Automatic story trim rated #{rating[:cut]} (under #{LOW_RATING}); cut anyway — " \
           "start: #{@story[:marking][:start_note]}; end: #{@story[:marking][:end_note]}")
@@ -465,7 +474,8 @@ module PodgenCLI
     # --ask-review under N: the plan printed, the source previewed from just
     # before the start cut, one prompt. Enter accepts (reviewed), `skip cut`
     # corrects (corrected), m asks the manual prompts, x excludes; s / e
-    # replay from just before the start / end cut.
+    # replay from just before the start / end cut. EOF answers nothing: the
+    # plan stands unreviewed (unreviewed_story_cut).
     def review_story_trim(duration)
       plan = @story[:plan]
       print_story_review(duration)
@@ -480,7 +490,10 @@ module PodgenCLI
           "(seconds or min:sec), m for manual, x to exclude: "
         input = $stdin.gets&.strip
         case input&.downcase
-        when nil, ""
+        when nil # EOF: nobody reviewed it
+          logger.log("No answer at the review prompt (EOF); the plan stands unreviewed")
+          return unreviewed_story_cut(duration)
+        when ""
           @trim_method = "reviewed"
           return plan_pair(plan, duration)
         when "s" then preview_seek(review_point(plan[:skip]))

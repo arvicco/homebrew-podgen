@@ -2174,6 +2174,39 @@ class TestLanguagePipeline < Minitest::Test
     assert_empty pipeline.warnings, "a reviewed cut is no warning"
   end
 
+  def test_trim_source_audio_ask_review_eof_keeps_the_plan_as_auto_with_the_low_rating_warning
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline, inputs: [nil], marking: low_marking)
+
+    assert_in_delta 9.7, seen[:skip]
+    assert_in_delta 203.5, seen[:cut]
+    assert_equal "auto", story_record["method"], "nobody answered: not a reviewed cut"
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "under #{PodgenCLI::LanguagePipeline::LOW_RATING}"
+  end
+
+  def test_trim_source_audio_ask_review_eof_over_the_low_rating_limit_is_no_warning
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
+
+    run_story_trim(pipeline, inputs: [nil], marking: story_marking(end_confidence: "medium"))
+
+    assert_equal "auto", story_record["method"]
+    assert_empty pipeline.warnings
+  end
+
+  def test_trim_source_audio_ask_review_eof_under_the_floor_uses_the_configured_trim
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 0}, config: build_config(skip: 38.0))
+
+    _result, seen = run_story_trim(pipeline, inputs: [nil], marking: short_story_marking,
+      lines: SHORT_STORY_LINES, duration: 420.0)
+
+    assert_equal 38.0, seen[:skip]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "configured skip/cut"
+    refute File.exist?(File.join(archive_root, "test-2026-03-10.trim.yml"))
+  end
+
   # The record the pipeline writes is the record the marker's examples
   # read (one edge key, tale_line).
   def test_story_record_as_written_feeds_trim_examples

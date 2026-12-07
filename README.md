@@ -650,7 +650,7 @@ At either prompt, type `x` to exclude the episode — this adds its source URL t
 - `m` — the full `--ask-trim` skip/cut prompts (`method: manual`)
 - `x` — exclude the candidate, as `x` at the `--ask-trim` prompts (archived as rejected with `prompt: review`)
 
-Three unreadable answers exclude the candidate (`bad_input`), and Ctrl-C is archived as `interrupted`, as with `--ask-trim`. When the pre-pass or the marking fails, `--ask-review` says so in one line and asks the `--ask-trim` prompts. The duplicate-title and length prompts behave as in a flag-less run. Same exclusions as `--ask-nothing`.
+Three unreadable answers exclude the candidate (`bad_input`), and Ctrl-C is archived as `interrupted`, as with `--ask-trim`. EOF (Ctrl-D, or no terminal on stdin) is no answer: the plan is cut as `--ask-nothing` would (`method: auto`, the rating-under-60 warning, and the floor's fallback for a plan that keeps too little). When the pre-pass or the marking fails, `--ask-review` says so in one line and asks the `--ask-trim` prompts. The duplicate-title and length prompts behave as in a flag-less run. Same exclusions as `--ask-nothing`.
 
 ```bash
 podgen generate storyshow --ask-nothing
