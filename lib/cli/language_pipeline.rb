@@ -392,7 +392,7 @@ module PodgenCLI
       rating = @story[:rating]
       logger.log("Automatic story trim rated #{rating[:cut]} (start #{rating[:start]}, end #{rating[:end]}): " \
         "#{format_clock(@story[:plan][:skip])}–#{format_clock(@story[:plan][:cut_point])}")
-      if @options[:ask_review] && rating[:cut] < @options[:ask_review]
+      if @options[:ask_review] && rating[:cut] < review_threshold
         return listening_window("review", attended: true) { review_story_trim(duration) }
       end
       if rating[:cut] < LOW_RATING
@@ -401,6 +401,14 @@ module PodgenCLI
       end
       @trim_method = "auto"
       plan_pair(@story[:plan], duration)
+    end
+
+    # Without a typed threshold, --ask-review uses the show's trim_review.
+    DEFAULT_REVIEW_THRESHOLD = 80
+
+    def review_threshold
+      threshold = @options[:ask_review]
+      threshold.is_a?(Integer) ? threshold : (@config.trim_review || DEFAULT_REVIEW_THRESHOLD)
     end
 
     # Unattended: a counted warning and the configured trim (nil). Under
@@ -492,7 +500,7 @@ module PodgenCLI
       rating = @story[:rating]
       marking = @story[:marking]
       plan = @story[:plan]
-      $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (under --ask-review #{@options[:ask_review]}): " \
+      $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (under --ask-review #{review_threshold}): " \
         "start #{rating[:start]}, end #{rating[:end]}"
       %i[start end].each do |side|
         agree = {true => ", markings agree", false => ", markings disagree"}[@story[:agree][side]]

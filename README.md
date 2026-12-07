@@ -323,7 +323,7 @@ Language pipeline only:
 | `--snip INTERVALS`  | Remove interior segments — see [Snip format](#snip-format)                   |
 | `--ask-trim`        | Opens a QuickTime preview (frontmost, auto-playing — scrub to find boundaries) and prompts for skip/cut; `x` to exclude. Preview closes when the prompts finish |
 | `--ask-nothing`     | Cut at the automatic story boundaries and never prompt (unattended) — see [Automatic story trimming](#automatic-story-trimming) |
-| `--ask-review N`    | The same automatic cut; when it is rated under N (0-100), review it at one prompt with the preview open |
+| `--ask-review [N]`  | The same automatic cut; when it is rated under N (0-100; default: the show's `trim_review`, else 80), review it at one prompt with the preview open |
 | `--autotrim`        | Enable outro auto-detection from word timestamps                             |
 | `--no-skip`         | Disable skip even when configured                                            |
 | `--no-cut`          | Disable cut even when configured                                             |
@@ -642,7 +642,7 @@ At either prompt, type `x` to exclude the episode — this adds its source URL t
 
 `--ask-nothing` finds the tale inside the download instead of asking: after the download and the length check it transcribes the untrimmed source once with ElevenLabs Scribe (word timestamps), asks Claude twice for the tale's first and last line (every other line labelled soft — the piece's own framing — or hard — packaging), cuts by the pause rule (at a pause of 0.6 s or more, moving outward only across soft lines; with no pause in reach, at the tale's edge with a 0.15 s fade) and rates the cut 0-100. The cut is always made and the run never prompts, opens no preview and reads nothing from stdin, so it runs unattended; the duplicate-title and out-of-range-length prompts of `--ask-trim` do not appear (those cases behave as in a flag-less run). A rating under 60 is a counted run warning naming the rating and both edge notes. When the pre-pass or the marking fails (transcription error, refusal, an answer malformed twice, no speech found) nothing is guessed: the run uses the configured `skip`/`cut` of the feed or show, exactly as a flag-less run, with a counted warning naming the failure. The normal transcription after the cut is unchanged. Mutually exclusive with `--ask-trim`, `--ask-review`, `--skip`/`--no-skip`/`--cut`/`--no-cut` and `--snip`.
 
-`--ask-review N` (N an integer 0-100) makes the same plan. Rated N or more, the run goes on exactly as `--ask-nothing`. Rated under N, it prints the rating, both edges' confidence and note, and for each edge three transcript lines either side with their times, each marked `keep` or `drop` with its `soft`/`hard` label, and the planned cut times; it opens the QuickTime preview of the untrimmed source positioned 4 s before the start cut and asks once:
+`--ask-review [N]` (N an integer 0-100; without N, the show's `trim_review`, else 80) makes the same plan. N follows the flag directly (`--ask-review 70`), so put the show name first or use `--ask-review=70`. Rated N or more, the run goes on exactly as `--ask-nothing`. Rated under N, it prints the rating, both edges' confidence and note, and for each edge three transcript lines either side with their times, each marked `keep` or `drop` with its `soft`/`hard` label, and the planned cut times; it opens the QuickTime preview of the untrimmed source positioned 4 s before the start cut and asks once:
 
 - Enter — accept the plan (`method: reviewed`)
 - `s` / `e` — replay from 4 s before the start / end cut, then ask again
@@ -655,6 +655,7 @@ Three unreadable answers exclude the candidate (`bad_input`), and Ctrl-C is arch
 ```bash
 podgen generate storyshow --ask-nothing
 podgen generate storyshow --ask-review 80
+podgen generate storyshow --ask-review     # the show's trim_review, else 80
 ```
 
 Every automatic cut is archived like a manual one (below), with `method: auto`, `reviewed` or `corrected`.
@@ -730,7 +731,7 @@ Automatic story trimming (the story-boundary marker, the pause-rule cut plan and
 
 - `starts_after: "<phrase>"` (per feed): the tale begins right after a line containing the phrase, or the phrase opens the tale's first kept line (a hand-over kept in the cut). `ends_with: "<phrase>"` (per feed): the tale's last line contains it. Phrases are compared case-, punctuation- and spacing-folded. Quote a phrase that holds a word followed by a colon (`"listen: here it is"`) or the word `autotrim`; an unquoted phrase runs to the next option. An empty phrase or an unbalanced quote is a `validate` warning and the option is ignored. A cut whose edge matches the configured phrase rates +10, one that does not −25.
 - `min_pause` (`## Audio`, seconds, default 0.6): the shortest silence the cut planner cuts in.
-- `trim_review` (`## Audio`, whole number 0–100): the show's default review threshold for automatic trims. It is parsed and validated; nothing reads it yet.
+- `trim_review` (`## Audio`, whole number 0–100): the threshold `--ask-review` uses when no N is given (80 when absent).
 - With 5 or more archived trims of a feed, a cut inside the feed's observed range of kept starts / kept tails (widened by 3 s) rates +5, outside −20.
 
 Malformed `min_pause` / `trim_review` values are `validate` warnings; `min_pause` falls back to 0.6, `trim_review` is ignored.

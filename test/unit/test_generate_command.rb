@@ -706,11 +706,21 @@ class TestGenerateCommand < Minitest::Test
     assert_equal 0, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 0])[:ask_review]
     assert_equal 100, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 100])[:ask_review]
     [
-      %w[pod --ask-review 101], %w[pod --ask-review -1], %w[pod --ask-review high], %w[pod --ask-review 7.5],
-      %w[pod --ask-review]
+      %w[pod --ask-review 101], %w[pod --ask-review -1], %w[pod --ask-review high], %w[pod --ask-review 7.5]
     ].each do |argv|
       assert_nil PodgenCLI::GenerateOptions.dry_parse(argv), argv.join(" ")
     end
+  end
+
+  def test_initialize_ask_review_without_n_sets_the_mode_with_the_show_default
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review])[:ask_review]
+    assert_equal true, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review --force])[:ask_review]
+  end
+
+  def test_run_ask_review_without_n_and_another_mode_is_refused
+    code, err = trim_mode_refusal(%w[--ask-nothing --ask-review])
+    assert_equal 1, code
+    assert_includes err, "Error: --ask-nothing and --ask-review are mutually exclusive"
   end
 
   def test_initialize_ask_review_out_of_range_is_a_usage_error

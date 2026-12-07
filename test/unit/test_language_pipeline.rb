@@ -34,8 +34,11 @@ StubConfig = Struct.new(
   :lingq_config, :lingq_enabled, :transcription_language,
   :transcription_engines, :target_language,
   :skip, :cut, :autotrim, :name,
+  :min_pause_setting, :trim_review, :rss_feeds,
   keyword_init: true
 ) do
+  def min_pause = min_pause_setting || 0.6
+  def sources = {"rss" => rss_feeds || []}
   def cover_generation_enabled? = cover_generation_enabled
   def lingq_enabled? = lingq_enabled
   def episode_basename(_date) = "test-2026-03-10"
@@ -1943,6 +1946,24 @@ class TestLanguagePipeline < Minitest::Test
     assert_in_delta 203.5, seen[:cut]
     assert_empty seen[:previews]
     assert_equal "auto", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_review_without_n_uses_the_show_trim_review
+    pipeline, _source = build_listening_pipeline(options: {ask_review: true}, config: build_config(trim_review: 30))
+
+    _result, seen = run_story_trim(pipeline, marking: low_marking)
+
+    assert_empty seen[:previews], "rated 40, at or over the show's 30: no review"
+    assert_equal "auto", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_review_without_n_or_show_setting_defaults_to_80
+    pipeline, _source = build_listening_pipeline(options: {ask_review: true})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
+
+    assert_includes seen[:stderr], "rated 40 (under --ask-review 80)"
+    assert_equal "reviewed", story_record["method"]
   end
 
   def test_trim_source_audio_ask_review_under_n_prints_the_review_and_enter_accepts

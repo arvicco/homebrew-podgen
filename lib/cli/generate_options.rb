@@ -38,9 +38,10 @@ module PodgenCLI
       opts.on("--no-skip", "Disable skip even if configured") { options[:no_skip] = true }
       opts.on("--ask-trim", "--ask-skip", "Download audio, play it, then prompt for skip and cut values") { options[:ask_trim] = true }
       opts.on("--ask-nothing", "Cut at the automatic story boundaries; never prompts (unattended)") { options[:ask_nothing] = true }
-      opts.on("--ask-review N", Integer, "Automatic story trim; review it at a prompt when rated under N (0-100)") do |n|
-        raise OptionParser::InvalidArgument, "--ask-review #{n} (an integer 0-100)" unless n.between?(0, 100)
-        options[:ask_review] = n
+      opts.on("--ask-review [N]", Integer, "Automatic story trim; review it at a prompt when rated under N " \
+        "(0-100; default: the show's trim_review, else 80)") do |n|
+        raise OptionParser::InvalidArgument, "--ask-review #{n} (an integer 0-100)" unless n.nil? || n.between?(0, 100)
+        options[:ask_review] = n || true # true: the show default
       end
       opts.on("--no-cut", "Disable cut even if configured") { options[:no_cut] = true }
       opts.on("--force", "Process even if already in history (skip dedup check)") { options[:force] = true }

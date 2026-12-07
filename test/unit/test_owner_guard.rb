@@ -72,7 +72,8 @@ class TestOwnerGuard < Minitest::Test
     [{}, "generate", %w[pod --ask-nothing], false],
     [{}, "generate", %w[pod --ask-review 80], false],
     [{}, "generate", %w[pod --ask-review 80 --youtube], true],
-    [{}, "generate", %w[pod --ask-review --youtube], true],   # swallowed, not an integer: token scan
+    [{}, "generate", %w[pod --ask-review], false],            # N optional (P26-4)
+    [{}, "generate", %w[pod --ask-review --youtube], true],   # N omitted: --youtube parsed as itself
     [{}, "generate", %w[pod --ask-review 101 --lingq], true], # out of range: token scan
     # --- generate: dry-run (global flag or generate's own --dry-run) ---
     [{dry_run: true}, "generate", %w[pod --youtube], false],
