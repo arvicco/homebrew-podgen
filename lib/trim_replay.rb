@@ -27,6 +27,9 @@ require_relative "trim_feed_profile"
 # entry the record matches (TrimFeedProfile.anchors_for over +feeds+, the
 # show's RSS entries).
 #
+# Only human-checked records are replayed (TrimFeedProfile#human_checked?):
+# a method auto record is no reference and is counted as skipped.
+#
 # The archive is only read; writes go to cache_dir and the json file.
 class TrimReplay
   BUCKETS = [[0, 39], [40, 59], [60, 79], [80, 100]].freeze
@@ -82,12 +85,20 @@ class TrimReplay
       (@only - names).each { @out.puts "#{it}: no trim record, skipped" }
       names &= @only
     end
+    auto = 0
     names.filter_map do |name|
+      record = YamlLoader.load(File.join(@archive_dir, "#{name}.trim.yml"), default: {})
+      unless @history.human_checked?(record)
+        auto += 1
+        next
+      end
+
       source = Dir.glob(File.join(@archive_dir, "#{name}.source.*")).first
       next @out.puts("#{name}: no source file, skipped") unless source
 
-      {basename: name, source: source, record: YamlLoader.load(File.join(@archive_dir, "#{name}.trim.yml"), default: {})}
-    end.then { @last ? it.last(@last) : it }
+      {basename: name, source: source, record: record}
+    end.tap { @out.puts "#{auto} auto record(s) skipped (cut without a human check)" if auto.positive? }
+      .then { @last ? it.last(@last) : it }
   end
 
   def replay(rec)

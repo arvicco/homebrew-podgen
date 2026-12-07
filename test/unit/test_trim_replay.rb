@@ -291,6 +291,19 @@ class TestTrimReplay < Minitest::Test
     assert_includes out.string, "errors: 1"
   end
 
+  # P26-4: an auto cut is no reference; only human-checked records are
+  # compared, and the skipped auto records are counted.
+  def test_run_auto_records_are_skipped_and_counted
+    write_record("demo-2026-01-03", title: "Owl", feed_key: "host.example/storyshow", duration: 26.0, kept: [[3.6, 20.45]])
+    path = File.join(@archive, "demo-2026-01-03.trim.yml")
+    File.write(path, YAML.load_file(path).merge("method" => "auto").to_yaml)
+    replay, out = build_replay
+
+    assert_equal %w[demo-2026-01-01 demo-2026-01-02], replay.run.map { it[:basename] }
+    assert_includes out.string, "1 auto record(s) skipped (cut without a human check)"
+    assert_includes out.string, "2 episode(s): 2 transcription(s)"
+  end
+
   def test_run_record_without_source_is_skipped
     File.delete(File.join(@archive, "demo-2026-01-01.source.mp3"))
     replay, out = build_replay

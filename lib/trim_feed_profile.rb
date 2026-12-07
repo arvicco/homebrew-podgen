@@ -11,14 +11,17 @@ require_relative "trim_examples"
 #   reader.records   # [{ basename:, record: }] readable records, oldest first
 #   reader.unreadable # count of files that did not parse to a Hash
 #   reader.profile(feed_key, exclude: nil)
-#   # => { feed_key:, records:, skipped:,
+#   # => { feed_key:, records:, skipped:, auto:,
 #   #      start: { min:, max:, median: } | nil,  kept start (s)
 #   #      tail:  { min:, max:, median: } | nil,  duration - kept end (s)
 #   #      stable_start: }
 #
-# A record counts when it has a positive source_duration and kept_segments
-# as a list of [from, to] pairs (an empty list keeps the whole source);
-# other records of the feed are skipped and counted. stable_start is true
+# Only human-checked cuts are references (HUMAN_METHODS: method absent —
+# records older than the automatic trim — manual, reviewed or corrected);
+# method auto records are counted as auto: and used for nothing else. A
+# human-checked record counts when it has a positive source_duration and
+# kept_segments as a list of [from, to] pairs (an empty list keeps the
+# whole source); other records of the feed are skipped and counted. stable_start is true
 # with MIN_RECORDS or more records whose middle MIDDLE_SHARE of starts lie
 # within STABLE_SPREAD seconds. exclude (a basename or a list) leaves
 # records out — leave-one-out replays exclude the episode under test.
@@ -26,6 +29,7 @@ class TrimFeedProfile
   MIN_RECORDS = 5
   STABLE_SPREAD = 4.0
   MIDDLE_SHARE = 0.8r # exact, so 10 records drop exactly one at each end
+  HUMAN_METHODS = [nil, "manual", "reviewed", "corrected"].freeze
 
   # The story-trim anchors ({ starts_after:, ends_with: }, only the keys
   # given) of the RSS entry an episode came from, or nil. +feeds+ are the
@@ -96,18 +100,25 @@ class TrimFeedProfile
   end
 
   def profile(feed_key, exclude: nil)
-    usable = feed_records(feed_key, exclude: exclude).map { kept_edges(it[:record]) }
-    kept = usable.compact
+    all = feed_records(feed_key, exclude: exclude).map { it[:record] }
+    auto = all.count { it["method"] == "auto" }
+    kept = all.select { human_checked?(it) }.filter_map { kept_edges(it) }
     starts = kept.map(&:first)
-    {feed_key: feed_key, records: kept.length, skipped: usable.length - kept.length,
+    {feed_key: feed_key, records: kept.length, skipped: all.length - auto - kept.length, auto: auto,
      start: spread(starts), tail: spread(kept.map(&:last)), stable_start: stable?(starts)}
   end
 
   # Up to +limit+ marker examples from the feed's human-checked records,
   # newest first (TrimExamples).
   def examples(feed_key, exclude: nil, limit: TrimExamples::LIMIT)
-    TrimExamples.build(feed_records(feed_key, exclude: exclude).map { it[:record] }, limit: limit)
+    checked = feed_records(feed_key, exclude: exclude).map { it[:record] }.select { human_checked?(it) }
+    TrimExamples.build(checked, limit: limit)
   end
+
+  # A cut a human made or checked: no method (records older than the
+  # automatic trim), manual, reviewed or corrected. An auto cut is no
+  # reference for another.
+  def human_checked?(record) = HUMAN_METHODS.include?(record["method"])
 
   # The feed history an automatic story trim of one episode takes:
   # { profile: (for TrimRating.feed_inputs), examples: (for

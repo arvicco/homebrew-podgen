@@ -79,8 +79,35 @@ class TestTrimFeedProfile < Minitest::Test
     assert_equal({min: 0.0, max: 0.0, median: 0.0}, profile[:tail])
   end
 
+  def test_profile_auto_records_are_counted_apart_and_left_out_of_the_ranges
+    write_kept("demo-2026-01-01", 10.0, 1.0) # an older manual record: no method
+    write_kept("demo-2026-01-02", 12.0, 2.0, "method" => "manual")
+    write_kept("demo-2026-01-03", 13.0, 3.0, "method" => "reviewed")
+    write_kept("demo-2026-01-04", 14.0, 4.0, "method" => "corrected")
+    write_kept("demo-2026-01-05", 90.0, 9.0, "method" => "auto")
+    write_kept("demo-2026-01-06", 91.0, 9.5, "method" => "auto")
+
+    result = profile
+
+    assert_equal 4, result[:records]
+    assert_equal 2, result[:auto]
+    assert_equal 0, result[:skipped]
+    assert_equal({min: 10.0, max: 14.0, median: 12.5}, result[:start])
+    assert_equal({min: 1.0, max: 4.0, median: 2.5}, result[:tail])
+  end
+
+  def test_examples_leave_auto_records_out
+    edges = {"start" => {"tale_line" => "Once."}, "end" => {"tale_line" => "The end."}}
+    write_kept("demo-2026-01-01", 10.0, 1.0, "title" => "Checked", "method" => "reviewed", "edges" => edges)
+    write_kept("demo-2026-01-02", 10.0, 1.0, "title" => "Unchecked", "method" => "auto", "edges" => edges)
+
+    examples = TrimFeedProfile.new(archive_dir: @dir).examples(FEED)
+
+    assert_equal ["Checked"], examples.map { it[/\A\w+/] }
+  end
+
   def test_profile_unusable_and_unreadable_records_are_skipped_and_counted
-    write_kept("demo-2026-01-01", 10.0, 1.0, "method" => "auto", "edges" => {"start" => {"tale_line" => "x"}})
+    write_kept("demo-2026-01-01", 10.0, 1.0, "method" => "manual", "edges" => {"start" => {"tale_line" => "x"}})
     write("demo-2026-01-02", {"feed_key" => FEED, "kept_segments" => [[1.0, 2.0]]}) # no duration
     write("demo-2026-01-03", {"feed_key" => FEED, "source_duration" => 9.0, "kept_segments" => "bogus"})
     File.write(File.join(@dir, "demo-2026-01-04.trim.yml"), "feed_key: [unclosed")
@@ -97,7 +124,7 @@ class TestTrimFeedProfile < Minitest::Test
   def test_profile_no_records_has_no_ranges
     result = profile
 
-    assert_equal({feed_key: FEED, records: 0, skipped: 0, start: nil, tail: nil, stable_start: false}, result)
+    assert_equal({feed_key: FEED, records: 0, skipped: 0, auto: 0, start: nil, tail: nil, stable_start: false}, result)
   end
 
   def test_records_are_ordered_by_recorded_at_then_basename
