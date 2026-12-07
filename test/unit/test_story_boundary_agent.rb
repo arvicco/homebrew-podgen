@@ -166,7 +166,7 @@ class TestStoryBoundaryAgent < Minitest::Test
   end
 
   # P26-4: a narrative lead-in in the storytelling voice is tale; the
-  # framing outside it is listed by kind, symmetric at both ends.
+  # framing outside it at the start is listed by kind.
   def test_mark_system_prompt_pins_the_tale_definition
     agent, client = build([GOOD.to_json])
 
@@ -194,7 +194,7 @@ class TestStoryBoundaryAgent < Minitest::Test
       "in the storytelling voice, a proverb or the author's moral that closes the text"
     assert_includes system, "Outside the tale at the end is only what steps OUT of the story: words addressed " \
       "to the listeners or children, talk about the story as a story or about the episode or the podcast, " \
-      "wishes of good night, invitations to sleep, quizzes, anything in another voice"
+      "wishes of good night, invitations to sleep, quizzes, a host or announcer speaking outside the story"
     assert_includes system, "When you cannot tell whether a closing line belongs to the story, it does: " \
       "keep it inside the tale and lower end_confidence"
     refute_includes system, "a moral, a closing reflection"

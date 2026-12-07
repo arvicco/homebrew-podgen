@@ -155,9 +155,9 @@ class StoryBoundaryAgent
       at the end is only what steps OUT of the story: words addressed to the
       listeners or children, talk about the story as a story or about the
       episode or the podcast, wishes of good night, invitations to sleep,
-      quizzes, anything in another voice. When you cannot tell whether a
-      closing line belongs to the story, it does: keep it inside the tale
-      and lower end_confidence.
+      quizzes, a host or announcer speaking outside the story. When you
+      cannot tell whether a closing line belongs to the story, it does: keep
+      it inside the tale and lower end_confidence.
 
       Also outside the tale anywhere: ads, promos, idents, requests, teasers.
 
