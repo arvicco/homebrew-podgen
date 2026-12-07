@@ -315,7 +315,7 @@ class EpisodeSource
         log("Keeping \"#{ep[:title]}\" (earlier: #{match[:basename]})")
         next true
       when nil # interrupted prompt: skipped for this run, nothing written
-        exclude_for_run!(ep[:audio_url])
+        exclude_for_run!(UrlCleaner.clean(ep[:audio_url]))
         report_title_duplicate(match)
       when "a"
         duplicate_feeds << feed

@@ -469,11 +469,11 @@ class TestLanguagePipeline < Minitest::Test
     $stdin.stub :gets, "k\n" do
       _, err = capture_io do
         answer = prompt.call({ title: "Il lupo e il pastore. Esopo" },
-                             { basename: "fiabe-2026-04-28", date: "2026-04-28", title: "Il lupo e il pastore", same_feed: false })
+                             { basename: "my_show-2026-04-28", date: "2026-04-28", title: "Il lupo e il pastore", same_feed: false })
       end
     end
     assert_equal "k", answer
-    assert_includes err, '[d]uplicate skip / [a]ll duplicates of this feed / [k]eep (other feed — possibly a different telling; earlier: fiabe-2026-04-28 "Il lupo e il pastore")'
+    assert_includes err, '[d]uplicate skip / [a]ll duplicates of this feed / [k]eep (other feed — possibly a different telling; earlier: my_show-2026-04-28 "Il lupo e il pastore")'
   end
 
   def test_duplicate_prompt_names_a_same_feed_match_as_a_likely_repost
@@ -484,10 +484,10 @@ class TestLanguagePipeline < Minitest::Test
     $stdin.stub :gets, nil do
       _, err = capture_io do
         prompt.call({ title: "Il lupo e il pastore" },
-                    { basename: "fiabe-2026-04-28", date: "2026-04-28", title: "Il lupo e il pastore", same_feed: true })
+                    { basename: "my_show-2026-04-28", date: "2026-04-28", title: "Il lupo e il pastore", same_feed: true })
       end
     end
-    assert_includes err, '[d]uplicate skip / [a]ll duplicates of this feed / [k]eep (same feed — likely a re-post; earlier: fiabe-2026-04-28 "Il lupo e il pastore")'
+    assert_includes err, '[d]uplicate skip / [a]ll duplicates of this feed / [k]eep (same feed — likely a re-post; earlier: my_show-2026-04-28 "Il lupo e il pastore")'
   end
 
   def test_acquire_rss_without_ask_trim_passes_no_duplicate_prompt
