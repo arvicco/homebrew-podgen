@@ -5,7 +5,7 @@ require "time"
 require_relative "atomic_writer"
 require_relative "yaml_loader"
 
-# Listening archive (P11-0, Q-104): writes what the owner's interactive
+# Listening archive (P11-0): writes what the owner's interactive
 # listening decided, as labelled examples for later automation.
 #   kept:     <root>/<basename>.source<ext> + <root>/<basename>.trim.yml
 #   rejected: <root>/rejected/<date>-<slug><ext> + a row in <root>/rejected.yml

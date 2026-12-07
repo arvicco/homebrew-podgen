@@ -27,6 +27,25 @@ class TrimFeedProfile
   STABLE_SPREAD = 4.0
   MIDDLE_SHARE = 0.8r # exact, so 10 records drop exactly one at each end
 
+  # The story-trim anchors ({ starts_after:, ends_with: }, only the keys
+  # given) of the RSS entry an episode came from, or nil. +feeds+ are the
+  # show's RSS entries (PodcastConfig#sources["rss"]: URL strings or option
+  # hashes). The entry matches by its URL when feed_url is known, else by
+  # EpisodeSource.feed_key of its URL; with no match and a single
+  # configured entry, that entry. A feed whose audio is served from another
+  # host than its RSS matches only through feed_url or the single-entry rule.
+  def self.anchors_for(feeds, feed_key:, feed_url: nil)
+    require_relative "episode_source"
+    entries = Array(feeds)
+    entry = (feed_url && entries.find { url_of(it) == feed_url }) ||
+      (feed_key && entries.find { EpisodeSource.feed_key(url_of(it)) == feed_key }) ||
+      ((entries.length == 1) ? entries.first : nil)
+    anchors = entry.is_a?(Hash) ? entry.slice(:starts_after, :ends_with) : {}
+    anchors unless anchors.empty?
+  end
+
+  def self.url_of(entry) = entry.is_a?(Hash) ? entry[:url] : entry
+
   def initialize(archive_dir:)
     @archive_dir = archive_dir
     @unreadable = 0

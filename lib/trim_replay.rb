@@ -6,6 +6,7 @@ require_relative "atomic_writer"
 require_relative "yaml_loader"
 require_relative "trim_planner"
 require_relative "trim_rating"
+require_relative "trim_feed_profile"
 
 # Replays automatic story-boundary trimming over the listening archive's
 # kept pairs (<basename>.source.<ext> + <basename>.trim.yml, see
@@ -20,15 +21,26 @@ require_relative "trim_rating"
 # manually kept when at least half of its spoken duration lies inside
 # that window.
 #
+# Feed inputs (P26-4), leave-one-out: the marker gets the examples and the
+# rating the feed profile of the episode's feed (TrimFeedProfile#inputs)
+# with the episode's own record left out, and the anchors of the feed
+# entry the record matches (TrimFeedProfile.anchors_for over +feeds+, the
+# show's RSS entries).
+#
 # The archive is only read; writes go to cache_dir and the json file.
 class TrimReplay
   BUCKETS = [[0, 39], [40, 59], [60, 79], [80, 100]].freeze
+  THRESHOLDS = [60, 70, 80, 90].freeze
+  FEED_LABEL_MAX = 40
   KINDS = ["soft kept by manual", "hard kept by manual", "tale dropped by manual", "tale dropped by plan",
     "soft kept by plan", "hard kept by plan"].freeze
 
   def initialize(archive_dir:, language:, engine:, agent:, markings: 2, cache_dir: nil, only: nil, last: nil,
-    out: $stdout, plan_options: {})
+    out: $stdout, plan_options: {}, feeds: [])
     @archive_dir = archive_dir
+    @feeds = Array(feeds)
+    @history = TrimFeedProfile.new(archive_dir: archive_dir)
+    @unmatched = []
     @language = language
     @engine = engine
     @agent = agent
@@ -82,28 +94,42 @@ class TrimReplay
   def replay(rec)
     record = rec[:record]
     duration = record["source_duration"].to_f
+    history = @history.inputs(record["feed_key"], exclude: rec[:basename])
+    anchors = anchors_for(record)
     transcript = transcribe(rec)
     lines = transcript[:lines]
     markings = Array.new(@markings) do
       @agent.mark(language: @language, title: record["title"].to_s, duration: duration, lines: lines,
-        events: transcript[:events] || [])
+        events: transcript[:events] || [], examples: history[:examples], anchors: anchors)
     end
-    compare(rec, lines, markings, duration)
+    compare(rec, lines, markings, duration, history[:profile], anchors)
   rescue => e # skippable: one episode's failure is its row; the replay goes on
     {basename: rec[:basename], feed: feed(record["feed_key"]), error: "#{e.class}: #{e.message}"}
   end
 
-  def compare(rec, lines, markings, duration)
+  # The matched feed entry's anchors; nil when none. A record with
+  # anchors configured somewhere but no matching entry is listed once.
+  def anchors_for(record)
+    anchors = TrimFeedProfile.anchors_for(@feeds, feed_key: record["feed_key"], feed_url: record["feed_url"])
+    if anchors.nil? && @feeds.any? { it.is_a?(Hash) && (it[:starts_after] || it[:ends_with]) }
+      @unmatched |= [feed(record["feed_key"])]
+    end
+    anchors
+  end
+
+  def compare(rec, lines, markings, duration, profile, anchors)
     record = rec[:record]
     reconciled = TrimPlanner.reconcile(markings)
     marking = reconciled[:marking]
     agree = reconciled[:agree]
     plan = TrimPlanner.plan(lines: lines, marking: marking, duration: duration, **@plan_options)
+    feed_inputs = TrimRating.feed_inputs(lines: lines, plan: plan, duration: duration, profile: profile,
+      anchors: anchors)
     rating = TrimRating.rate(
       start: {confidence: marking[:start_confidence], agree: agree[:start], moved: plan[:start][:moved],
-              fade: plan[:start][:fade], tale: marking[:tale]},
+              fade: plan[:start][:fade], tale: marking[:tale], **feed_inputs[:start]},
       end: {confidence: marking[:end_confidence], agree: agree[:end], moved: plan[:end][:moved],
-            fade: plan[:end][:fade], tale: marking[:tale]}
+            fade: plan[:end][:fade], tale: marking[:tale], **feed_inputs[:end]}
     )
     manual = manual_window(record, duration, lines)
     raise "the manual window holds no line" unless manual[:first]
@@ -119,7 +145,7 @@ class TrimReplay
      plan_drops_tale: lines.each_index.any? { !it.between?(kept[:first], kept[:last]) && inside_any.call(it) },
      manual_drops_tale: lines.each_index.any? { !manual[:kept].include?(it) && inside_all.call(it) },
      rating: rating, confidence: {start: marking[:start_confidence], end: marking[:end_confidence]},
-     tale: marking[:tale]}
+     tale: marking[:tale], feed_inputs: feed_inputs, feed_records: profile[:records]}
   end
 
   # Manual window and the lines it keeps (>= half the spoken duration in).
@@ -166,9 +192,13 @@ class TrimReplay
     @cache_dir && File.exist?(File.join(@cache_dir, "#{basename}.lines.json"))
   end
 
-  # feed_key truncated to host + first path segment.
+  # The record's feed_key; a key over FEED_LABEL_MAX characters is cut to
+  # host + the first two path segments.
   def feed(key)
-    key.to_s.empty? ? "(no feed)" : key.to_s.split("/").first(2).join("/")
+    key = key.to_s
+    return "(no feed)" if key.empty?
+
+    (key.length <= FEED_LABEL_MAX) ? key : key.split("/").first(3).join("/")
   end
 
   def print_row(row)
@@ -191,6 +221,9 @@ class TrimReplay
     detail << "moved #{row[:plan][side][:moved]}" if row[:plan][side][:moved].positive?
     detail << "fade" if row[:plan][side][:fade]
     detail << "disagree" if row[:agree][side] == false
+    inputs = row[:feed_inputs][side]
+    detail << "out of feed range" if inputs[:in_feed_range] == false
+    detail << "anchor #{inputs[:anchor] ? "ok" : "missed"}" unless inputs[:anchor].nil?
     "#{lines} (#{detail.join(" ")})"
   end
 
@@ -223,11 +256,21 @@ class TrimReplay
     @out.puts "mean |time diff| where lines agree: #{mean} over #{agreeing.length} edge(s)"
 
     @out.puts
-    @out.puts "rating   episodes both-same"
+    @out.puts "rating   episodes both-same plan-drops-tale"
     BUCKETS.each do |lo, hi|
       group = ok.select { it[:rating][:cut].between?(lo, hi) }
-      @out.puts format("%-8s %8d %9d", "#{lo}-#{hi}", group.length, group.count { both_same?(it) })
+      @out.puts format("%-8s %8d %9d %15d", "#{lo}-#{hi}", group.length, group.count { both_same?(it) },
+        group.count { it[:plan_drops_tale] })
     end
+    # A cut rated below the threshold goes to review; one at or above it is
+    # kept unreviewed, and "with a difference" when its lines differ from
+    # the manual cut on either edge.
+    THRESHOLDS.each do |n|
+      reviewed = ok.count { it[:rating][:cut] < n }
+      missed = ok.count { it[:rating][:cut] >= n && !both_same?(it) }
+      @out.puts "threshold #{n} → reviewed #{reviewed} of #{ok.length}, unreviewed with a difference #{missed}"
+    end
+    @unmatched.each { @out.puts "anchors: #{it}: no configured feed matched; none applied" }
   end
 
   # A tale line kept by one side is a tale line the other side dropped.

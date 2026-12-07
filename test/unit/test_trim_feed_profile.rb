@@ -110,6 +110,29 @@ class TestTrimFeedProfile < Minitest::Test
     assert_equal %w[demo-2026-01-03 demo-2026-01-02 demo-2026-01-01], names
   end
 
+  ANCHORED = {url: "https://host.example/storyshow/rss", starts_after: "here is your story", skip: 3.0}.freeze
+  OTHER = {url: "https://feeds.example/other.xml", ends_with: "good night"}.freeze
+
+  # [feeds, feed_key, feed_url, expected]
+  ANCHOR_TABLE = [
+    [[ANCHORED, OTHER], "host.example/storyshow", nil, {starts_after: "here is your story"}],
+    [[ANCHORED, OTHER], "cdn.example/media", "https://feeds.example/other.xml", {ends_with: "good night"}],
+    [[ANCHORED, OTHER], "cdn.example/media", nil, nil],
+    [[OTHER], "cdn.example/media", nil, {ends_with: "good night"}],
+    [["https://host.example/storyshow/rss", OTHER], "host.example/storyshow", nil, nil],
+    [[{url: "https://host.example/storyshow/rss", tag: "t"}], "host.example/storyshow", nil, nil],
+    [[], "host.example/storyshow", nil, nil],
+    [nil, nil, nil, nil]
+  ].freeze
+
+  ANCHOR_TABLE.each_with_index do |(feeds, key, url, expected), i|
+    define_method(:"test_anchors_for_row_#{i}_matches_table") do
+      result = TrimFeedProfile.anchors_for(feeds, feed_key: key, feed_url: url)
+
+      expected.nil? ? assert_nil(result) : assert_equal(expected, result)
+    end
+  end
+
   def test_profile_missing_archive_dir_is_empty
     reader = TrimFeedProfile.new(archive_dir: File.join(@dir, "none"))
 

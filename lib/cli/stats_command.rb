@@ -177,7 +177,8 @@ module PodgenCLI
       replay = TrimReplay.new(archive_dir: File.join(File.dirname(config.episodes_dir), "archive"),
         language: LANGUAGE_NAMES[code] || code,
         engine: (trim_replay_engine(code) unless @dry_run), agent: (trim_replay_agent unless @dry_run),
-        markings: @markings || 2, cache_dir: @cache, only: @only, last: @last)
+        markings: @markings || 2, cache_dir: @cache, only: @only, last: @last,
+        feeds: config.sources["rss"], plan_options: {min_pause: config.min_pause})
       replay.run(json_path: @json, dry_run: @dry_run)
       0
     end

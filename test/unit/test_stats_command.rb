@@ -311,6 +311,40 @@ class TestStatsCommand < Minitest::Test
     old ? ENV["PODGEN_ROOT"] = old : ENV.delete("PODGEN_ROOT")
   end
 
+  # P26-4: the show's feed anchors and min_pause reach the marker and plan.
+  def test_trim_replay_passes_config_anchors_and_min_pause
+    root = trim_root
+    File.write(File.join(root, "podcasts", "demo", "guidelines.md"),
+      "# Demo\n\n## Format\n- short\n\n## Sources\n- rss:\n  - https://host.example/demo/rss starts_after: \"hi\"\n" \
+      "\n## Audio\n- language: sl\n- min_pause: 5\n")
+    lines = [{index: 0, text: "Hi.", start: 0.5, end: 1.0}, {index: 1, text: "Tale.", start: 2.0, end: 8.0}]
+    engine = Object.new
+    engine.define_singleton_method(:transcribe_lines) { |_| {lines: lines, events: []} }
+    seen = []
+    agent = Object.new
+    agent.define_singleton_method(:mark) do |**kw|
+      seen << kw
+      {first: 1, last: 1, labels: {0 => "hard"}, start_confidence: "high", end_confidence: "high",
+       start_note: "", end_note: "", tale: true}
+    end
+    old = ENV["PODGEN_ROOT"]
+    ENV["PODGEN_ROOT"] = root
+    cmd = PodgenCLI::StatsCommand.new(["demo", "--trim-replay", "--markings", "1"], {})
+    cmd.define_singleton_method(:trim_replay_engine) { |_code| engine }
+    cmd.define_singleton_method(:trim_replay_agent) { agent }
+    code = nil
+    out, = capture_io { code = cmd.run }
+
+    assert_equal 0, code
+    assert_equal({starts_after: "hi"}, seen.first[:anchors])
+    assert_equal [], seen.first[:examples]
+    # The 1.0 s pause before the tale is under min_pause 5 and line 0 is
+    # hard: the start fades (-25) and its anchor holds (+10).
+    assert_match(/^demo-2026-01-01\s+75\s+start same \(\S+ high fade anchor ok\)/, out)
+  ensure
+    old ? ENV["PODGEN_ROOT"] = old : ENV.delete("PODGEN_ROOT")
+  end
+
   def test_trim_replay_without_pod_is_usage_error
     _, code = run_stats(trim_root, ["--trim-replay"])
 

@@ -111,16 +111,126 @@ class TestTrimReplay < Minitest::Test
 
     assert_includes text, "2 episode(s): 2 transcription(s), 4 model call(s)"
     assert_match(/^host\.example\/storyshow\s+1\s+1\s+1\s+1$/, text)
-    assert_match(/^other\.example\/feed\s+1\s+0\s+0\s+0$/, text)
+    assert_match(/^other\.example\/feed\/extra\s+1\s+0\s+0\s+0$/, text)
     assert_match(/^TOTAL\s+2\s+1\s+1\s+1$/, text)
     assert_match(/hard kept by manual:\s+1$/, text)
     assert_match(/soft kept by manual:\s+0$/, text)
     assert_match(/tale dropped by manual:\s+1$/, text)
     assert_match(/tale dropped by plan:\s+0$/, text)
     assert_match(/mean \|time diff\| where lines agree: 0\.25s over 2 edge\(s\)/, text)
-    assert_match(/^\s*40-59\s+1\s+0$/, text)
-    assert_match(/^\s*60-79\s+1\s+1$/, text)
-    assert_match(/^\s*0-39\s+0\s+0$/, text)
+    assert_match(/^\s*40-59\s+1\s+0\s+0$/, text)
+    assert_match(/^\s*60-79\s+1\s+1\s+0$/, text)
+    assert_match(/^\s*0-39\s+0\s+0\s+0$/, text)
+  end
+
+  # P26-4: per band, the cuts that drop a tale line; per review threshold,
+  # what a review would have caught and what it would have let through.
+  def test_run_prints_plan_drops_tale_per_band_and_threshold_lines
+    # Bear marked twice the same, all high: rated 75 although its start
+    # differs from the manual cut.
+    bear = MARK_B1.merge(start_confidence: "high")
+    @agent = FakeAgent.new("Fox" => [MARK_A, MARK_A], "Bear" => [bear, bear])
+    rows, text = build_replay.then { |replay, out| [replay.run, out.string] }
+
+    assert_equal [75, 75], rows.map { it[:rating][:cut] }
+    refute rows[1][:start][:lines] == "same"
+    assert_match(/^rating\s+episodes both-same plan-drops-tale$/, text)
+    assert_match(/^\s*60-79\s+2\s+1\s+0$/, text)
+    assert_includes text, "threshold 60 → reviewed 0 of 2, unreviewed with a difference 1\n"
+    assert_includes text, "threshold 70 → reviewed 0 of 2, unreviewed with a difference 1\n"
+    assert_includes text, "threshold 80 → reviewed 2 of 2, unreviewed with a difference 0\n"
+    assert_includes text, "threshold 90 → reviewed 2 of 2, unreviewed with a difference 0\n"
+  end
+
+  def test_run_long_feed_key_is_cut_to_host_and_two_segments
+    key = "very-long-host-name.example.org/aaaa/bbbb/cccc"
+    File.write(File.join(@archive, "demo-2026-01-02.trim.yml"),
+      YAML.load_file(File.join(@archive, "demo-2026-01-02.trim.yml")).merge("feed_key" => key).to_yaml)
+    rows, text = build_replay.then { |replay, out| [replay.run, out.string] }
+
+    assert_equal "very-long-host-name.example.org/aaaa/bbbb", rows[1][:feed]
+    assert_match(%r{^very-long-host-name\.example\.org/aaaa/bbbb\s+1\s+0\s+0\s+0$}, text)
+  end
+
+  # Earlier records of Fox's feed, without sources (only the profile and
+  # the examples read them): kept starts 3..4 s, tails 5.5..6.5 s.
+  def write_history(count)
+    count.times do |i|
+      name = "demo-2025-12-#{format("%02d", i + 1)}"
+      File.write(File.join(@archive, "#{name}.trim.yml"), {
+        "title" => "Earlier #{i + 1}", "feed_key" => "host.example/storyshow", "source_duration" => 30.0,
+        "kept_segments" => [[3.0 + i * 0.25, 30.0 - 5.5 - i * 0.25]], "method" => "reviewed",
+        "recorded_at" => "2025-12-#{format("%02d", i + 1)}T00:00:00Z",
+        "edges" => {"start" => {"text" => "start #{i + 1}"}, "end" => {"text" => "end #{i + 1}"}}
+      }.to_yaml)
+    end
+  end
+
+  def test_run_feed_profile_and_examples_leave_the_episode_out
+    write_history(5)
+    mark_fox(method: "reviewed")
+    replay, = build_replay(only: ["demo-2026-01-01"])
+    row = replay.run.first
+
+    # Fox's own record would make it 6; the profile counts the 5 others.
+    assert_equal 5, row[:feed_records]
+    assert_equal({in_feed_range: true, anchor: nil}, row[:feed_inputs][:start])
+    assert_equal({in_feed_range: true, anchor: nil}, row[:feed_inputs][:end])
+    assert_equal({start: 95, end: 80, cut: 80}, row[:rating])
+    examples = @agent.calls.first[:examples]
+    assert_equal 3, examples.length
+    assert_match(/\AEarlier 5 \(reviewed\)/, examples.first)
+    refute(examples.any? { it.include?("Fox") })
+  end
+
+  def test_run_too_little_feed_history_leaves_the_rating_unchanged
+    write_history(4)
+    mark_fox(method: "reviewed")
+    row = build_replay(only: ["demo-2026-01-01"]).first.run.first
+
+    assert_equal 4, row[:feed_records]
+    assert_nil row[:feed_inputs][:start][:in_feed_range]
+    assert_equal({start: 90, end: 75, cut: 75}, row[:rating])
+  end
+
+  def test_run_out_of_range_cut_is_marked_and_penalised
+    write_history(5)
+    File.write(File.join(@archive, "demo-2026-01-01.trim.yml"),
+      YAML.load_file(File.join(@archive, "demo-2026-01-01.trim.yml")).merge("source_duration" => 60.0).to_yaml)
+    rows, text = build_replay(only: ["demo-2026-01-01"]).then { |replay, out| [replay.run, out.string] }
+
+    # duration 60: the planned tail is ~40 s, far outside 5.5..6.5 (+3)
+    assert_equal false, rows.first[:feed_inputs][:end][:in_feed_range]
+    assert_equal 55, rows.first[:rating][:end]
+    assert_match(/end same \([^)]*out of feed range\)/, text)
+  end
+
+  def test_run_passes_matched_feed_anchors_to_marker_and_rating
+    feeds = [{url: "https://host.example/storyshow/rss", starts_after: "line 0", ends_with: "LINE 3."},
+      {url: "https://feeds.example/other.xml", tag: "o"}]
+    rows, text = build_replay(feeds: feeds).then { |replay, out| [replay.run, out.string] }
+
+    fox_calls = @agent.calls.select { it[:title] == "Fox" }
+    assert_equal [{starts_after: "line 0", ends_with: "LINE 3."}] * 2, fox_calls.map { it[:anchors] }
+    assert_equal({start: 100, end: 85, cut: 85}, rows[0][:rating])
+    assert_match(/start same \([^)]*anchor ok\)\s+end same \([^)]*anchor ok\)/, text)
+    assert_nil @agent.calls.find { it[:title] == "Bear" }[:anchors]
+    assert_equal({start: 45, end: 55, cut: 45}, rows[1][:rating])
+    assert_includes text, "anchors: other.example/feed/extra: no configured feed matched; none applied"
+  end
+
+  def test_run_missed_anchor_is_penalised
+    feeds = [{url: "https://host.example/storyshow/rss", starts_after: "nowhere said"}]
+    rows, text = build_replay(only: ["demo-2026-01-01"], feeds: feeds).then { |replay, out| [replay.run, out.string] }
+
+    assert_equal({start: 65, end: 75, cut: 65}, rows[0][:rating])
+    assert_match(/start same \([^)]*anchor missed\)/, text)
+  end
+
+  def mark_fox(**extra)
+    path = File.join(@archive, "demo-2026-01-01.trim.yml")
+    File.write(path, YAML.load_file(path).merge("recorded_at" => "2026-01-01T00:00:00Z",
+      "edges" => {"start" => {"text" => "Fox start"}, "end" => {"text" => "Fox end"}}, **extra.transform_keys(&:to_s)).to_yaml)
   end
 
   def test_run_writes_json_rows
