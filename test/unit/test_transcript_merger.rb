@@ -175,12 +175,41 @@ class TestTranscriptMerger < Minitest::Test
     assert_equal 1, client.calls.size
   end
 
-  def test_cleanup_all_commentary_twice_raises_empty_response
+  def test_cleanup_all_paragraphs_flagged_returns_the_answer_unfiltered_with_a_warning
     merger = build_reconciler
-    seq_client(merger, [COMMENTARY] * 2)
+    logger = WarnLogger.new
+    merger.instance_variable_set(:@logger, logger)
+    client = seq_client(merger, [COMMENTARY] * 2)
 
-    err = assert_raises(RuntimeError) { merger.cleanup(ENGINE_A) }
-    assert_includes err.message, "Empty response"
+    result = merger.cleanup(ENGINE_A)
+
+    assert_equal COMMENTARY, result
+    assert_equal 2, client.calls.size
+    assert_equal 1, logger.warnings.size
+    assert_match(/every paragraph/, logger.warnings.first)
+  end
+
+  def test_commentary_edges_short_paragraph_absent_from_the_inputs_is_kept
+    merger = build_reconciler
+
+    assert_equal [0, 0], merger.send(:commentary_edges, "Zlatolaska\n\n#{STORY}", [ENGINE_A, ENGINE_B])
+    assert_equal [0, 0], merger.send(:commentary_edges, "#{STORY}\n\nKonec in adijo za danes", [ENGINE_A])
+  end
+
+  # No spaces between words: the regularised punctuation splits the
+  # answer into tokens the inputs never had.
+  JA_SOURCE = "むかしむかしあるところにおじいさんとおばあさんがすんでいましたおじいさんはやまへしばかりにおばあさんはかわへせんたくにいきました"
+  JA_ANSWER = "むかしむかし、あるところに、おじいさんと、おばあさんが、すんでいました。\n\n" \
+    "おじいさんは、やまへ、しばかりに、おばあさんは、かわへ、せんたくに、いきました。"
+
+  def test_cleanup_unspaced_language_skips_the_guard_with_one_call
+    %w[Japanese ja zh-CN].each do |language|
+      merger = build_reconciler(language: language)
+      client = seq_client(merger, [JA_ANSWER])
+
+      assert_equal JA_ANSWER, merger.cleanup(JA_SOURCE), language
+      assert_equal 1, client.calls.size, language
+    end
   end
 
   private

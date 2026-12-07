@@ -4,6 +4,8 @@ require_relative "../anthropic_client"
 require_relative "../loggable"
 require_relative "../retryable"
 require_relative "../usage_logger"
+require_relative "../timestamp_persister"
+require_relative "../language_names"
 
 module Transcription
   class TranscriptMerger
@@ -16,6 +18,9 @@ module Transcription
     # A leading/trailing paragraph whose words are less than this share
     # present in the input transcripts is the model's own commentary (P26-5).
     COMMENTARY_OVERLAP = 0.5
+    # A paragraph of fewer words (a title, a closing line) is never
+    # commentary: too few to measure (P26-6).
+    COMMENTARY_MIN_WORDS = 6
     COMMENTARY_REASK = "\n\nYour previous answer contained commentary about the transcript. " \
       "Output only the transcript text."
 
@@ -51,8 +56,13 @@ module Transcription
     # The prompt asks for the transcript only, but a model can still open or
     # close with its own reasoning. Commentary at the edges gets one re-ask;
     # if it persists, those paragraphs are dropped and the drop is counted.
+    # Never raises: an answer that would lose every paragraph is returned
+    # whole, counted. Skipped for languages written without spaces, whose
+    # words cannot be compared token by token.
     def guarded_call(system, user_content, sources)
       text = call_api(system, user_content)
+      return text if unspaced_language?
+
       lead, trail = commentary_edges(text, sources)
       return text if lead.zero? && trail.zero?
 
@@ -63,7 +73,10 @@ module Transcription
 
       paragraphs = split_paragraphs(text)
       kept = paragraphs[lead...(paragraphs.size - trail)]
-      raise "Empty response from reconciler (only commentary)" if kept.empty?
+      if kept.empty?
+        log_warning("every paragraph of the transcript answer read as commentary; kept it unfiltered")
+        return text
+      end
 
       log_warning("dropped #{lead + trail} commentary paragraph(s) from the transcript answer")
       kept.join("\n\n")
@@ -82,9 +95,15 @@ module Transcription
 
     def commentary?(paragraph, vocab)
       words = normalized_words(paragraph)
-      return false if words.empty?
+      return false if words.size < COMMENTARY_MIN_WORDS
 
       words.count { |w| vocab.include?(w) }.fdiv(words.size) < COMMENTARY_OVERLAP
+    end
+
+    # @language is a code (ja, zh-CN) or a name (Japanese).
+    def unspaced_language?
+      code = @language.to_s.downcase.split(/[-_]/).first
+      TimestampPersister::UNSPACED_LANGUAGES.any? { it == code || LANGUAGE_NAMES[it]&.downcase == code }
     end
 
     def normalized_words(text)
