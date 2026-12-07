@@ -178,10 +178,27 @@ class TestStoryBoundaryAgent < Minitest::Test
       "that flows into the plot is part of the tale"
     assert_includes system, "greetings (\"good evening, children\"), the spoken title, author or source lines, " \
       "hand-over formulas (\"it begins like this\", \"here is your story\"), dedications"
-    assert_includes system, "morals addressed to the listeners, wishes of good night, invitations to sleep, " \
-      "reflections and quizzes"
-    assert_includes system, "a closing narrative sentence that still belongs to the plot is tale; " \
-      "a bedtime wish is not"
+  end
+
+  # P27-1: the tale's own conclusion (a moral in the storytelling voice, a
+  # character's motive) is tale; only what steps out of the story is
+  # outside, and a doubt at the end keeps the line.
+  def test_mark_system_prompt_keeps_the_tales_own_conclusion
+    agent, client = build([GOOD.to_json])
+
+    mark(agent)
+    system = client.calls.first[:system].gsub(/\s+/, " ")
+
+    assert_includes system, "The tale's own conclusion is part of the tale, however much it sounds like a lesson"
+    assert_includes system, "a character's closing words or motive, the narrator's concluding remark or moral " \
+      "in the storytelling voice, a proverb or the author's moral that closes the text"
+    assert_includes system, "Outside the tale at the end is only what steps OUT of the story: words addressed " \
+      "to the listeners or children, talk about the story as a story or about the episode or the podcast, " \
+      "wishes of good night, invitations to sleep, quizzes, anything in another voice"
+    assert_includes system, "When you cannot tell whether a closing line belongs to the story, it does: " \
+      "keep it inside the tale and lower end_confidence"
+    refute_includes system, "a moral, a closing reflection"
+    assert_includes system, "a host's moral or reflection addressed to the listeners"
   end
 
   def test_mark_prompt_includes_examples_and_anchors_when_given
