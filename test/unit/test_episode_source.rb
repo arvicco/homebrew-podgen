@@ -232,17 +232,37 @@ class TestEpisodeSource < Minitest::Test
     capture_io { assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: ->(ep, _m) { (asked << ep[:title]) && "a" }) } }
 
     assert_equal 1, asked.size
-    assert_equal [*dups, later_dup].map { it[:audio_url] }.sort, YAML.load_file(path).sort
+    # Every match here is other-feed: only the one the human answered is
+    # written; the rest are skipped for this run.
+    assert_equal [dups.first[:audio_url]], YAML.load_file(path)
+    capture_io { assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: ->(_e, _m) { flunk "asked again" }) } }
   end
 
-  def test_fetch_next_unattended_same_feed_match_persisted
+  def test_fetch_next_duplicate_answer_a_persists_only_same_feed_matches
+    path = File.join(@tmpdir, "excluded_urls.yml")
+    volpe = {"date" => "2026-05-02", "title" => "La volpe e il corvo", "basename" => "fiabe-2026-05-02",
+             "urls" => ["https://anchor.fm/s/abc/play/0.m4a"]}
+    asked_one = rss_ep("Il lupo e il pastore (parte 1)", "https://anchor.fm/s/abc/play/1.m4a")
+    same = rss_ep("La volpe e il corvo, di nuovo", "https://anchor.fm/s/abc/play/2.m4a")
+    other = rss_ep("Il lupo e il pastore (parte 2)", "https://anchor.fm/s/abc/play/3.m4a")
+    nxt = rss_ep("La lepre e la tartaruga", "https://anchor.fm/s/abc/play/9.m4a")
+    s, = guard_source(history: [LUPO_ENTRY, volpe], feeds: { "f" => [asked_one, same, other, nxt] }, excluded_path: path)
+
+    capture_io { assert_equal nxt, with_rss { s.fetch_next(duplicate_prompt: ->(_e, _m) { "a" }) } }
+
+    assert_equal [asked_one, same].map { it[:audio_url] }.sort, YAML.load_file(path).sort
+  end
+
+  # P26-6: the fuzzy title match makes no permanent exclusion unattended.
+  def test_fetch_next_unattended_same_feed_match_skipped_for_the_run_without_writing
     path = File.join(@tmpdir, "excluded_urls.yml")
     dup = rss_ep("Il lupo e il pastore", "#{SPREAKER}/24548/x.wav")
-    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup] }, excluded_path: path)
+    nxt = rss_ep("La lepre e la tartaruga", "#{SPREAKER}/24548/y.wav")
+    s, = guard_source(history: [LUPO_ENTRY], feeds: { "f" => [dup, nxt] }, excluded_path: path)
 
-    capture_io { assert_nil with_rss { s.fetch_next } }
+    capture_io { assert_equal nxt, with_rss { s.fetch_next } }
 
-    assert_equal [dup[:audio_url]], YAML.load_file(path)
+    refute File.exist?(path)
   end
 
   # P26-5 follow-up: a dry run writes nothing; the match is still skipped.
