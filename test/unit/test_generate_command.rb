@@ -674,8 +674,8 @@ class TestGenerateCommand < Minitest::Test
 
   # --- trim modes (P26-2/P26-3) ---
 
-  # A refused command keeps its run lock until the process exits: one pod
-  # per refusal.
+  # One pod per refusal (a refusal releases its run lock: see
+  # test_run_refusal_twice_for_the_same_pod_releases_the_run_lock).
   def trim_mode_refusal(argv)
     name = "trimopt#{@trim_pods = (@trim_pods || 0) + 1}"
     setup_refusal_pod(name, guidelines: "## Podcast\n- type: news\n## Format\nf\n## Tone\nt\n")
@@ -731,6 +731,19 @@ class TestGenerateCommand < Minitest::Test
       code, err = trim_mode_refusal(argv)
       assert_equal 1, code, argv.join(" ")
       assert_includes err, "Error: #{message}", argv.join(" ")
+    end
+  end
+
+  def test_run_refusal_twice_for_the_same_pod_releases_the_run_lock
+    setup_refusal_pod("relock", guidelines: "## Podcast\n- type: news\n## Format\nf\n## Tone\nt\n")
+    2.times do |i|
+      code = nil
+      _, err = capture_io do
+        code = PodgenCLI::GenerateCommand.new(%w[relock --ask-nothing --skip 10], {verbosity: :quiet}).run
+      end
+      assert_equal 1, code, "refusal #{i + 1}"
+      assert_includes err, "Error: --ask-nothing is mutually exclusive", "refusal #{i + 1}"
+      refute_includes err, "Another instance is already running", "refusal #{i + 1}"
     end
   end
 

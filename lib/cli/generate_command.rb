@@ -48,8 +48,15 @@ module PodgenCLI
 
     def run
       code = setup_pipeline
-      # Q-118: a refusal after the log opened ends it with RUN-OUTCOME too.
-      return @logger ? finish_run(code) : code if code
+      if code
+        # A refusal after the log opened ends it with RUN-OUTCOME too, and
+        # a refusal after the lock was taken releases it (P26-4).
+        begin
+          return @logger ? finish_run(code) : code
+        ensure
+          @lock_file.close if @lock_file && !@lock_file.closed?
+        end
+      end
 
       begin
         @logger.log("Podcast Agent started for '#{@podcast_name}'#{@dry_run ? ' (DRY RUN)' : ''}")
