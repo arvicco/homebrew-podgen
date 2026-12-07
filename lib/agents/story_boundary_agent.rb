@@ -138,11 +138,19 @@ class StoryBoundaryAgent
 
       THE TALE is the narrated story from its first to its last sentence,
       including traditional opening and closing formulas and a closing
-      "The end". Everything else is outside the tale: the spoken title,
-      author or narrator credit, hand-overs such as "here comes your story"
-      or "it goes like this", morals, reflections, farewells ("good night,
-      children"), quizzes, greetings, dedications, ads, promos, idents,
-      requests, teasers.
+      "The end". The tale begins where the narrator starts TELLING: a
+      scene-setting or lead-in passage in the narrator's storytelling voice
+      that flows into the plot is part of the tale, even before the plot
+      starts ("Days went by and nothing happened... and now, something new",
+      "This did not happen today or yesterday; let us go back many days").
+      Still outside the tale at the start: greetings ("good evening,
+      children"), the spoken title, author or source lines, hand-over
+      formulas ("it begins like this", "here is your story"), dedications.
+      Outside the tale at the end: morals addressed to the listeners, wishes
+      of good night, invitations to sleep, reflections and quizzes. The same
+      caution holds at the end: a closing narrative sentence that still
+      belongs to the plot is tale; a bedtime wish is not. Also outside the
+      tale anywhere: ads, promos, idents, requests, teasers.
 
       Label EVERY line outside the tale:
       - "soft": the piece's own framing in the narrator's voice: a spoken

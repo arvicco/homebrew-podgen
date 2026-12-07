@@ -165,6 +165,25 @@ class TestStoryBoundaryAgent < Minitest::Test
     assert_match(/soft/i, client.calls.first[:system])
   end
 
+  # P26-4: a narrative lead-in in the storytelling voice is tale; the
+  # framing outside it is listed by kind, symmetric at both ends.
+  def test_mark_system_prompt_pins_the_tale_definition
+    agent, client = build([GOOD.to_json])
+
+    mark(agent)
+    system = client.calls.first[:system].gsub(/\s+/, " ")
+
+    assert_includes system, "The tale begins where the narrator starts TELLING"
+    assert_includes system, "a scene-setting or lead-in passage in the narrator's storytelling voice " \
+      "that flows into the plot is part of the tale"
+    assert_includes system, "greetings (\"good evening, children\"), the spoken title, author or source lines, " \
+      "hand-over formulas (\"it begins like this\", \"here is your story\"), dedications"
+    assert_includes system, "morals addressed to the listeners, wishes of good night, invitations to sleep, " \
+      "reflections and quizzes"
+    assert_includes system, "a closing narrative sentence that still belongs to the plot is tale; " \
+      "a bedtime wish is not"
+  end
+
   def test_mark_prompt_includes_examples_and_anchors_when_given
     agent, client = build([GOOD.to_json])
 
