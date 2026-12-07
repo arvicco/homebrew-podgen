@@ -112,6 +112,28 @@ class AudioAssembler
     output_path
   end
 
+  EDGE_FADE = 0.15
+
+  # A short fade-in at the start and/or fade-out at the end (P26-2: an
+  # automatic story cut that found no pause at that edge). Resamples to
+  # mono 44100 Hz like the other trim steps.
+  def fade_edges(input_path, output_path, fade_in:, fade_out:)
+    fades = []
+    fades << "afade=t=in:st=0:d=#{EDGE_FADE}" if fade_in
+    fades << "afade=t=out:st=#{[probe_duration(input_path) - EDGE_FADE, 0].max.round(3)}:d=#{EDGE_FADE}" if fade_out
+    args = [
+      "-i", input_path,
+      "-af", [*fades, "aresample=#{SAMPLE_RATE}", "aformat=sample_fmts=fltp:channel_layouts=mono"].join(","),
+      "-map_metadata", "-1",
+      "-c:a", "libmp3lame", "-b:a", BITRATE,
+      "-ar", SAMPLE_RATE.to_s,
+      "-y", output_path
+    ]
+    log("Fading #{[("in" if fade_in), ("out" if fade_out)].compact.join(" and ")} (#{EDGE_FADE}s)")
+    run_ffmpeg(args, "fade")
+    output_path
+  end
+
   # Removes interior segments from audio via atrim + concat filter_complex.
   # keep_segments: array of SnipInterval::Interval (or anything responding to .from/.to)
   # Each segment defines a time range to KEEP from the original audio.

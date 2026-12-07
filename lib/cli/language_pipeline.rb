@@ -2,6 +2,7 @@
 
 require "tmpdir"
 require "fileutils"
+require "securerandom"
 require "uri"
 
 root = File.expand_path("../..", __dir__)
@@ -30,6 +31,10 @@ require_relative File.join(root, "lib", "auto_cover_resolver")
 require_relative File.join(root, "lib", "episode_cover_resolver")
 require_relative File.join(root, "lib", "post_pipeline_uploads")
 require_relative File.join(root, "lib", "listening_archive")
+require_relative File.join(root, "lib", "language_names")
+require_relative File.join(root, "lib", "trim_planner")
+require_relative File.join(root, "lib", "trim_rating")
+require_relative File.join(root, "lib", "agents", "story_boundary_agent")
 
 module PodgenCLI
   class LanguagePipeline
@@ -342,19 +347,137 @@ module PodgenCLI
 
       if @options[:ask_trim]
         result = listening_window("trim") { ask_trim_interactive }
-        if result == :exclude
-          archive_rejection(@trim_reject_reason, @listening_prompt)
-          exclude_current_episode!
-          return :excluded
-        end
-        skip, cut = result
-      else
-        skip = @options[:no_skip] ? nil : (@options[:skip] || @episode[:skip] || @config.skip)
-        cut = @options[:no_cut] ? nil : (@options[:cut] || @episode[:cut] || @config.cut)
+        @trim_method = "manual"
+      elsif @options[:ask_nothing]
+        result = story_trim
       end
+      if result == :exclude
+        archive_rejection(@trim_reject_reason, @listening_prompt)
+        exclude_current_episode!
+        return :excluded
+      end
+      skip, cut = result || configured_trim
       snip = @options[:snip]
-      archive_kept_pair(skip, cut, snip) if @options[:ask_trim]
+      archive_kept_pair(skip, cut, snip) if @trim_method
       @source_audio_path = @trimmer.apply_trim(@source_audio_path, skip: skip, cut: cut, snip: snip)
+      fade_story_edges
+    end
+
+    # The skip/cut a flag-less run uses: CLI, then per-feed, then show config.
+    def configured_trim
+      skip = @options[:no_skip] ? nil : (@options[:skip] || @episode[:skip] || @config.skip)
+      cut = @options[:no_cut] ? nil : (@options[:cut] || @episode[:cut] || @config.cut)
+      [skip, cut]
+    end
+
+    # Story trim (P26-2): one pre-pass transcription of the untrimmed
+    # source, STORY_MARKINGS markings, the pause-rule plan and its rating.
+    STORY_MARKINGS = 2
+    # A cut rated under this is still made, as a counted warning.
+    LOW_RATING = 60
+
+    # --ask-nothing: [skip, cut] of the plan, whatever its rating; nil when
+    # the pre-pass or the marker failed (the caller then uses the configured
+    # trim, as a flag-less run would).
+    def story_trim
+      duration = AudioAssembler.new(logger: logger).probe_duration(@source_audio_path)
+      @source_duration = duration
+      begin
+        @story = plan_story_trim(duration)
+      rescue => e # skippable: the configured skip/cut stands in, as in a flag-less run
+        warn!("Automatic story trim failed (#{e.class}: #{e.message}); used the configured skip/cut")
+        return nil
+      end
+      rating = @story[:rating]
+      logger.log("Automatic story trim rated #{rating[:cut]} (start #{rating[:start]}, end #{rating[:end]}): " \
+        "#{format_clock(@story[:plan][:skip])}–#{format_clock(@story[:plan][:cut_point])}")
+      if rating[:cut] < LOW_RATING
+        warn!("Automatic story trim rated #{rating[:cut]} (under #{LOW_RATING}); cut anyway — " \
+          "start: #{@story[:marking][:start_note]}; end: #{@story[:marking][:end_note]}")
+      end
+      @trim_method = "auto"
+      plan_pair(@story[:plan], duration)
+    end
+
+    # The one place the story-boundary marking and the rating are called
+    # (P26-2): engine lines → marking × STORY_MARKINGS → reconcile → plan →
+    # rating. Per-feed examples, anchors and planner settings plug in here.
+    # Raises on any failure (engine, refusal, malformed answer, no lines).
+    def plan_story_trim(duration)
+      code = @config.transcription_language
+      transcript = story_engine.transcribe_lines(@source_audio_path)
+      lines = transcript[:lines]
+      raise "the pre-pass transcript has no lines" if lines.nil? || lines.empty?
+
+      agent = story_agent
+      markings = Array.new(STORY_MARKINGS) do
+        agent.mark(language: LANGUAGE_NAMES[code] || code, title: @episode[:title].to_s, duration: duration,
+          lines: lines, events: transcript[:events] || [], examples: [], anchors: nil)
+      end
+      reconciled = TrimPlanner.reconcile(markings)
+      marking = reconciled[:marking]
+      agree = reconciled[:agree]
+      plan = TrimPlanner.plan(lines: lines, marking: marking, duration: duration, min_pause: TrimPlanner::MIN_PAUSE)
+      rating = TrimRating.rate(**%i[start end].to_h do |side|
+        [side, {confidence: marking[:"#{side}_confidence"], agree: agree[side], moved: plan[side][:moved],
+                fade: plan[side][:fade], tale: marking[:tale]}]
+      end)
+      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating}
+    end
+
+    def story_engine
+      require_relative File.join(File.expand_path("../..", __dir__), "lib", "transcription", "elevenlabs_engine")
+      Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger)
+    end
+
+    def story_agent
+      StoryBoundaryAgent.new(logger: logger)
+    end
+
+    # The plan as the trimmer's values: skip from the start, the cut an
+    # absolute point (none at the file's end).
+    def plan_pair(plan, duration)
+      skip = plan[:skip].positive? ? TimeValue.new(plan[:skip]) : nil
+      cut = plan[:cut_point] < duration ? TimeValue.new(plan[:cut_point], absolute: true) : nil
+      [skip, cut]
+    end
+
+    # A planned edge with no pause gets a short fade; a typed correction
+    # or a manual trim gets none.
+    def fade_story_edges
+      return unless @story && %w[auto reviewed].include?(@trim_method)
+
+      fade_in = @story[:plan][:start][:fade]
+      fade_out = @story[:plan][:end][:fade]
+      return unless fade_in || fade_out
+
+      faded = File.join(Dir.tmpdir, "podgen_faded_#{Process.pid}_#{SecureRandom.hex(4)}.mp3")
+      @temp_files << faded
+      @source_audio_path = AudioAssembler.new(logger: logger)
+        .fade_edges(@source_audio_path, faded, fade_in: fade_in, fade_out: fade_out)
+    end
+
+    # The automatic plan beside the values that were cut (P26-2): string
+    # keys all the way down, so the sidecar stays plain YAML.
+    def story_record
+      return {method: @trim_method} unless @story
+
+      marking = @story[:marking]
+      plan = @story[:plan]
+      edges = %w[start end].to_h do |side|
+        edge = plan[side.to_sym]
+        tale_line = @story[:lines][marking[(side == "start") ? :first : :last]]
+        [side, {"tale_line" => tale_line[:text], "confidence" => marking[:"#{side}_confidence"],
+                "note" => marking[:"#{side}_note"], "rating" => @story[:rating][side.to_sym],
+                "moved" => edge[:moved], "fade" => edge[:fade], "pause" => edge[:pause]}]
+      end
+      {method: @trim_method, rating: @story[:rating][:cut],
+       plan: {"skip" => plan[:skip], "cut_point" => plan[:cut_point]}, edges: edges,
+       markings_agree: @story[:agree].transform_keys(&:to_s)}
+    end
+
+    def format_clock(secs)
+      format("%d:%04.1f", (secs / 60).to_i, secs % 60)
     end
 
     def exclude_current_episode!
@@ -594,7 +717,7 @@ module PodgenCLI
         cut_point: (point if point && point > 0 && point < total),
         snip: snip&.intervals&.map { [it.from, it.to] }, kept_segments: keeps,
         final_duration: keeps.empty? ? total : keeps.sum { |from, to| to - from }.round(3)
-      ))
+      ).merge(story_record))
     rescue => e # skippable: the archive is a side record; the episode proceeds without it
       archive_failed(e)
     end

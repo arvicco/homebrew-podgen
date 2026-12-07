@@ -10,6 +10,7 @@ require "cli/language_pipeline"
 require "time_value"
 require "json"
 require "subtitle_reconciler"
+require "agents/story_boundary_agent"
 
 # Minimal logger that captures messages without file I/O
 class StubLogger
@@ -1686,6 +1687,241 @@ class TestLanguagePipeline < Minitest::Test
     _result, seen = run_listening_trim(pipeline, ["700\n", "\n"] * 3, duration: 302.0)
 
     assert_includes seen[:stderr], "+ snip 0-1:00 leave nothing"
+  end
+
+  # --- automatic story trim: --ask-nothing (P26-2) ---
+
+  # A 300 s source: packaging (0-1), the tale (2-4), a request (5). The
+  # pauses at both tale edges are long, so the plan cuts at the tale:
+  # skip 10.0 - 0.3 = 9.7, cut point 203.0 + 0.5 = 203.5.
+  STORY_LINES = [
+    {index: 0, text: "Station ident", start: 0.5, end: 3.0},
+    {index: 1, text: "Here comes your story", start: 4.0, end: 6.0},
+    {index: 2, text: "Once upon a time", start: 10.0, end: 14.0},
+    {index: 3, text: "And so it went on", start: 14.8, end: 200.0},
+    {index: 4, text: "The end", start: 201.0, end: 203.0},
+    {index: 5, text: "Write to us", start: 210.0, end: 215.0}
+  ].freeze
+
+  def story_marking(start_confidence: "high", end_confidence: "high")
+    {first: 2, last: 4, labels: {0 => "hard", 1 => "soft", 5 => "hard"},
+     start_confidence: start_confidence, end_confidence: end_confidence,
+     start_note: "opens with the formula", end_note: "closes with the end", tale: true}
+  end
+
+  # Engine and agent doubles; an answer that is a Proc is called (to raise).
+  def story_doubles(marking: story_marking, lines: STORY_LINES)
+    calls = {lines: 0, marks: []}
+    engine = Object.new
+    engine.define_singleton_method(:transcribe_lines) do |_path|
+      calls[:lines] += 1
+      lines.respond_to?(:call) ? lines.call : {text: "", lines: lines, events: []}
+    end
+    agent = Object.new
+    agent.define_singleton_method(:mark) do |**kw|
+      calls[:marks] << kw
+      marking.respond_to?(:call) ? marking.call : marking
+    end
+    [engine, agent, calls]
+  end
+
+  # Runs trim_source_audio with the story doubles, scripted stdin (an
+  # empty script flunks on any read), a stubbed preview and a trimmer and
+  # assembler that record what they saw.
+  def run_story_trim(pipeline, inputs: [], marking: story_marking, lines: STORY_LINES, duration: 300.0)
+    engine, agent, calls = story_doubles(marking: marking, lines: lines)
+    queue = inputs.dup
+    fake_gets = -> {
+      flunk "no prompt may be read" if queue.empty?
+      v = queue.shift
+      v.respond_to?(:call) ? v.call : v
+    }
+    seen = {calls: calls, previews: [], seeks: [], fades: []}
+    fake_assembler = Object.new
+    fake_assembler.define_singleton_method(:probe_duration) { |_p| duration }
+    fake_assembler.define_singleton_method(:fade_edges) do |path, out, fade_in:, fade_out:|
+      seen[:fades] << {path: path, fade_in: fade_in, fade_out: fade_out}
+      out
+    end
+    fake_trimmer = Object.new
+    fake_trimmer.define_singleton_method(:apply_trim) do |path, skip:, cut:, snip:|
+      seen[:skip] = skip
+      seen[:cut] = cut
+      seen[:snip] = snip
+      path
+    end
+    fake_trimmer.define_singleton_method(:temp_files) { [] }
+    pipeline.define_singleton_method(:story_engine) { engine }
+    pipeline.define_singleton_method(:story_agent) { agent }
+    pipeline.define_singleton_method(:start_preview) { |path| seen[:previews] << path }
+    pipeline.define_singleton_method(:preview_seek) { |secs| seen[:seeks] << secs }
+    result = nil
+    AudioAssembler.stub(:new, fake_assembler) do
+      AudioTrimmer.stub(:new, fake_trimmer) do
+        $stdin.stub(:gets, fake_gets) do
+          _, seen[:stderr] = capture_io { result = pipeline.send(:trim_source_audio) }
+        end
+      end
+    end
+    [result, seen]
+  end
+
+  def story_record = YAML.load_file(File.join(archive_root, "test-2026-03-10.trim.yml"))
+
+  def test_trim_source_audio_ask_nothing_high_rating_cuts_at_the_plan_without_a_prompt
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+
+    result, seen = run_story_trim(pipeline)
+
+    refute_equal :excluded, result
+    assert_in_delta 9.7, seen[:skip]
+    assert_in_delta 203.5, seen[:cut]
+    assert seen[:cut].absolute?, "the plan's cut is an absolute point"
+    assert_empty seen[:previews], "no preview player under --ask-nothing"
+    assert_empty pipeline.warnings
+    assert_equal 1, seen[:calls][:lines], "one pre-pass transcription"
+    assert_equal 2, seen[:calls][:marks].length, "two markings"
+    mark = seen[:calls][:marks].first
+    assert_equal "Zlata ribica", mark[:title]
+    assert_equal [], mark[:examples]
+    assert_nil mark[:anchors]
+    assert_equal 300.0, mark[:duration]
+  end
+
+  def test_trim_source_audio_ask_nothing_archives_an_auto_record
+    pipeline, source = build_listening_pipeline(options: {ask_nothing: true})
+
+    run_story_trim(pipeline)
+
+    assert_equal File.binread(source), File.binread(File.join(archive_root, "test-2026-03-10.source.mp3"))
+    data = story_record
+    assert_equal "auto", data["method"]
+    assert_equal 100, data["rating"]
+    assert_equal 9.7, data["skip"]
+    assert_equal 203.5, data["cut"]
+    assert_equal true, data["cut_absolute"]
+    assert_equal 203.5, data["cut_point"]
+    assert_equal [[9.7, 203.5]], data["kept_segments"]
+    assert_equal 193.8, data["final_duration"]
+    assert_equal({"skip" => 9.7, "cut_point" => 203.5}, data["plan"])
+    assert_equal({"start" => true, "end" => true}, data["markings_agree"])
+    start = data["edges"]["start"]
+    assert_equal "Once upon a time", start["tale_line"]
+    assert_equal "high", start["confidence"]
+    assert_equal "opens with the formula", start["note"]
+    assert_equal 0, start["moved"]
+    assert_equal false, start["fade"]
+    assert_equal 4.0, start["pause"]
+    assert_equal 100, start["rating"]
+    assert_equal "The end", data["edges"]["end"]["tale_line"]
+    assert_equal "closes with the end", data["edges"]["end"]["note"]
+  end
+
+  def test_trim_source_audio_ask_nothing_low_rating_still_cuts_with_one_counted_warning
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+
+    _result, seen = run_story_trim(pipeline, marking: story_marking(end_confidence: "low"))
+
+    assert_in_delta 9.7, seen[:skip]
+    assert_in_delta 203.5, seen[:cut]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    warning = pipeline.warnings.first
+    assert_includes warning, "40"
+    assert_includes warning, "opens with the formula"
+    assert_includes warning, "closes with the end"
+    assert_equal "auto", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_nothing_marker_failure_uses_the_configured_trim_with_a_warning
+    [
+      -> { raise StoryBoundaryAgent::MalformedAnswerError, "not a JSON object" },
+      -> { raise StoryBoundaryAgent::RefusalError, "the model refused" }
+    ].each do |failure|
+      FileUtils.rm_rf(archive_root)
+      pipeline, _source = build_listening_pipeline(options: {ask_nothing: true},
+        config: build_config(skip: 38.0, cut: TimeValue.new(12.0)))
+
+      _result, seen = run_story_trim(pipeline, marking: failure)
+
+      assert_equal 38.0, seen[:skip]
+      assert_equal 12.0, seen[:cut]
+      assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+      assert_match(/StoryBoundaryAgent::(MalformedAnswer|Refusal)Error/, pipeline.warnings.first)
+      assert_includes pipeline.warnings.first, "configured skip/cut"
+      refute Dir.exist?(archive_root), "a fallback archives nothing, like a flag-less run"
+    end
+  end
+
+  def test_trim_source_audio_ask_nothing_engine_failure_or_no_lines_falls_back
+    [-> { raise "Scribe unavailable" }, []].each do |lines|
+      pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+
+      _result, seen = run_story_trim(pipeline, lines: lines)
+
+      assert_equal 38.0, seen[:skip]
+      assert_nil seen[:cut]
+      assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+      assert_empty seen[:calls][:marks] if lines.respond_to?(:call)
+    end
+  end
+
+  def test_trim_source_audio_ask_nothing_fade_edge_gets_a_short_fade
+    # Line 2 starts 0.2 s after line 1, which is hard: no pause in reach,
+    # the start edge stays at the tale with fade: true.
+    lines = STORY_LINES.map(&:dup)
+    lines[2] = lines[2].merge(start: 6.2)
+    marking = story_marking.merge(labels: {0 => "hard", 1 => "hard", 5 => "hard"})
+    pipeline, source = build_listening_pipeline(options: {ask_nothing: true})
+
+    _result, seen = run_story_trim(pipeline, marking: marking, lines: lines)
+
+    assert_equal [{path: source, fade_in: true, fade_out: false}], seen[:fades]
+    faded = pipeline.instance_variable_get(:@source_audio_path)
+    refute_equal source, faded, "the pipeline continues with the faded file"
+    assert_includes pipeline.instance_variable_get(:@temp_files), faded
+    assert_equal true, story_record["edges"]["start"]["fade"]
+  end
+
+  def test_trim_source_audio_ask_trim_record_gains_method_manual
+    pipeline, _source = build_listening_pipeline
+
+    run_listening_trim(pipeline, ["0:49\n", "4:07\n"])
+
+    data = story_record
+    assert_equal "manual", data["method"]
+    assert_nil data["plan"]
+    assert_nil data["rating"]
+  end
+
+  def test_recorded_trim_reads_an_auto_record_like_a_manual_one
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+    run_story_trim(pipeline)
+    manual, = build_listening_pipeline
+
+    skip, cut = manual.send(:recorded_trim)
+
+    assert_in_delta 9.7, skip
+    assert_in_delta 203.5, cut
+    assert cut.absolute?
+  end
+
+  def test_acquire_rss_ask_nothing_passes_no_duplicate_prompt
+    pipeline = build_pipeline(options: {ask_nothing: true})
+    assert_nil capture_fetch_next_kwargs(pipeline)[:duplicate_prompt]
+  end
+
+  def test_enforce_length_ask_nothing_skips_the_candidate_without_a_prompt
+    pipeline = build_pipeline(options: {ask_nothing: true}, config: build_config_with_length(min: 120, max: 570))
+    pipeline.instance_variable_set(:@episode, {title: "Long", audio_url: "https://ex.com/long.mp3"})
+    pipeline.instance_variable_set(:@source_audio_path, "/fake/long.mp3")
+
+    $stdin.stub(:gets, -> { flunk "no length prompt under --ask-nothing" }) do
+      AudioAssembler.stub(:probe_duration, 700.0) do
+        assert_raises(PodgenCLI::LanguagePipeline::LengthOutOfRange) do
+          capture_io { pipeline.send(:enforce_length_post_download) }
+        end
+      end
+    end
   end
 
   private

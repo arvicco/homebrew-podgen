@@ -672,6 +672,41 @@ class TestGenerateCommand < Minitest::Test
       refusal_log_last_line(config))
   end
 
+  # --- trim modes (P26-2/P26-3) ---
+
+  # A refused command keeps its run lock until the process exits: one pod
+  # per refusal.
+  def trim_mode_refusal(argv)
+    name = "trimopt#{@trim_pods = (@trim_pods || 0) + 1}"
+    setup_refusal_pod(name, guidelines: "## Podcast\n- type: news\n## Format\nf\n## Tone\nt\n")
+    code = nil
+    _, err = capture_io { code = PodgenCLI::GenerateCommand.new([name, *argv], {verbosity: :quiet}).run }
+    [code, err]
+  end
+
+  def test_initialize_ask_nothing_sets_the_option
+    assert PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-nothing])[:ask_nothing]
+  end
+
+  def test_run_ask_nothing_with_a_skip_cut_flag_or_ask_trim_is_refused
+    {
+      %w[--ask-nothing --skip 10] => "--ask-nothing is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-nothing --no-cut] => "--ask-nothing is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-nothing --ask-trim] => "--ask-trim and --ask-nothing are mutually exclusive",
+      %w[--ask-nothing --snip 1:00-1:10] => "--snip combines only with --ask-trim, not with --ask-nothing"
+    }.each do |argv, message|
+      code, err = trim_mode_refusal(argv)
+      assert_equal 1, code, argv.join(" ")
+      assert_includes err, "Error: #{message}", argv.join(" ")
+    end
+  end
+
+  def test_run_ask_trim_refusal_message_is_unchanged
+    code, err = trim_mode_refusal(%w[--ask-trim --cut 10])
+    assert_equal 1, code
+    assert_includes err, "Error: --ask-trim is mutually exclusive with --skip/--no-skip/--cut/--no-cut"
+  end
+
   # Q-140 (P19-4): the commit writes history.yml strictly; a corrupt file
   # stops the run before any paid step, not after the episode is produced
   # and moved into place (today: the run proceeds and reads it as empty).
