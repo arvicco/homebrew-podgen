@@ -115,6 +115,41 @@ class TestTrimPlanner < Minitest::Test
     assert_in_delta 10.0, result[:cut_point]
   end
 
+  def test_plan_one_line_input_cuts_at_both_file_edges
+    result = plan(lines([2.0, 5.0]), marking(0, 0), 8.0)
+
+    assert_in_delta 1.7, result[:skip]
+    assert_in_delta 5.5, result[:cut_point]
+    assert_equal({first: 0, last: 0}, result[:kept])
+    assert_equal "the file start at the tale's edge", result[:start][:reason]
+    assert_equal "the file end at the tale's edge", result[:end][:reason]
+    refute result[:start][:fade]
+    refute result[:end][:fade]
+  end
+
+  def test_plan_tale_spanning_every_line_needs_no_pause
+    # The gaps between lines are under min_pause, but the tale's edges are
+    # the file's first and last lines: the file edge is the pause.
+    ls = lines([0.5, 3.0], [3.1, 6.0], [6.1, 9.0])
+    result = plan(ls, marking(0, 2), 12.0)
+
+    assert_in_delta 0.2, result[:skip]
+    assert_in_delta 9.5, result[:cut_point]
+    assert_equal({first: 0, last: 2}, result[:kept])
+    assert_equal [0, 0], [result[:start][:moved], result[:end][:moved]]
+    assert_in_delta 3.0, result[:end][:pause]
+  end
+
+  def test_plan_duration_shorter_than_the_last_line_end_clamps_the_cut
+    ls = lines([1.0, 4.0], [4.5, 10.0])
+    result = plan(ls, marking(0, 1), 9.0)
+
+    assert_in_delta 9.0, result[:cut_point]
+    assert_in_delta 0.0, result[:end][:pause]
+    refute result[:end][:fade]
+    assert_in_delta 0.7, result[:skip]
+  end
+
   def test_plan_rejects_out_of_range_marking
     assert_raises(ArgumentError) { plan(lines([0.0, 1.0]), marking(0, 3), 2.0) }
     assert_raises(ArgumentError) { plan([], marking(0, 0), 2.0) }
@@ -153,6 +188,15 @@ class TestTrimPlanner < Minitest::Test
     assert_equal 2, result[:marking][:first]
     assert_equal 5, result[:marking][:last]
     assert_equal({start: false, end: false}, result[:agree])
+  end
+
+  def test_reconcile_second_marking_inside_at_start_outside_at_end
+    first = marking(1, 3, {0 => "hard", 4 => "soft"})
+    result = TrimPlanner.reconcile([first, marking(2, 4)])
+
+    assert_equal [1, 4], result[:marking].values_at(:first, :last)
+    assert_equal({start: false, end: false}, result[:agree])
+    assert_equal({0 => "hard"}, result[:marking][:labels])
   end
 
   def test_reconcile_inner_second_edge_keeps_first
