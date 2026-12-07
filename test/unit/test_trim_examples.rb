@@ -14,8 +14,8 @@ class TestTrimExamples < Minitest::Test
     record = {"title" => title, "method" => method, "source_duration" => duration, "kept_segments" => kept}
     record["plan"] = plan if plan
     if edges
-      record["edges"] = {"start" => {"text" => start_text, "confidence" => "high"},
-                         "end" => {"text" => end_text, "confidence" => "medium"}}
+      record["edges"] = {"start" => {"tale_line" => start_text, "confidence" => "high"},
+                         "end" => {"tale_line" => end_text, "confidence" => "medium"}}
     end
     record
   end
@@ -53,7 +53,7 @@ class TestTrimExamples < Minitest::Test
     long = "word " * 60
     records = [rec("reviewed", "Long", start_text: long, kept: []),
       {"title" => "Odd", "method" => "reviewed", "edges" => "bogus"},
-      {"title" => "Half", "method" => "reviewed", "edges" => {"start" => {"text" => "Only a start."}}}]
+      {"title" => "Half", "method" => "reviewed", "edges" => {"start" => {"tale_line" => "Only a start."}}}]
 
     examples = TrimExamples.build(records)
 

@@ -161,7 +161,7 @@ class TestTrimReplay < Minitest::Test
         "title" => "Earlier #{i + 1}", "feed_key" => "host.example/storyshow", "source_duration" => 30.0,
         "kept_segments" => [[3.0 + i * 0.25, 30.0 - 5.5 - i * 0.25]], "method" => "reviewed",
         "recorded_at" => "2025-12-#{format("%02d", i + 1)}T00:00:00Z",
-        "edges" => {"start" => {"text" => "start #{i + 1}"}, "end" => {"text" => "end #{i + 1}"}}
+        "edges" => {"start" => {"tale_line" => "start #{i + 1}"}, "end" => {"tale_line" => "end #{i + 1}"}}
       }.to_yaml)
     end
   end
@@ -230,7 +230,7 @@ class TestTrimReplay < Minitest::Test
   def mark_fox(**extra)
     path = File.join(@archive, "demo-2026-01-01.trim.yml")
     File.write(path, YAML.load_file(path).merge("recorded_at" => "2026-01-01T00:00:00Z",
-      "edges" => {"start" => {"text" => "Fox start"}, "end" => {"text" => "Fox end"}}, **extra.transform_keys(&:to_s)).to_yaml)
+      "edges" => {"start" => {"tale_line" => "Fox start"}, "end" => {"tale_line" => "Fox end"}}, **extra.transform_keys(&:to_s)).to_yaml)
   end
 
   def test_run_writes_json_rows

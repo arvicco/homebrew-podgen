@@ -880,7 +880,8 @@ module PodgenCLI
 
     def listening_record
       url = @episode[:audio_url]
-      { audio_url: url, title: @episode[:title], feed_key: EpisodeSource.feed_key(url) }
+      record = { audio_url: url, title: @episode[:title], feed_key: EpisodeSource.feed_key(url) }
+      @episode[:feed_url] ? record.merge(feed_url: @episode[:feed_url]) : record
     end
 
     def archive_failed(error, action: "write")

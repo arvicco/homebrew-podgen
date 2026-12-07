@@ -85,6 +85,23 @@ class TestRSSSource < Minitest::Test
     assert_equal "/abs/bg.png", episode[:base_image]
   end
 
+  # P26-4: the story trim matches an episode to its feed entry's anchors
+  # by the entry URL, whatever host serves the audio.
+  def test_fetch_episodes_carries_the_feed_entry_url
+    feed_xml = <<~XML
+      <?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0"><channel><title>x</title><link>x</link><description>x</description>
+        <item><title>Ep</title><enclosure url="https://cdn.example.net/ep.mp3" type="audio/mpeg" length="1"/></item>
+      </channel></rss>
+    XML
+    [[{url: "https://example.com/feed.xml", starts_after: "here"}], ["https://example.com/feed.xml"]].each do |feeds|
+      source = RSSSource.new(feeds: feeds, logger: @logger)
+      source.define_singleton_method(:http_get_with_redirects) { |_url, _redirects = nil| feed_xml }
+
+      assert_equal "https://example.com/feed.xml", source.fetch_episodes.first[:feed_url]
+    end
+  end
+
   # Q-134 (P18-1): an Atom feed yields clean entries instead of raising
   # NoMethodError on Entry#description (retried and the feed dropped).
   def test_parse_feed_atom_document_returns_clean_entries

@@ -80,7 +80,7 @@ class TestTrimFeedProfile < Minitest::Test
   end
 
   def test_profile_unusable_and_unreadable_records_are_skipped_and_counted
-    write_kept("demo-2026-01-01", 10.0, 1.0, "method" => "auto", "edges" => {"start" => {"text" => "x"}})
+    write_kept("demo-2026-01-01", 10.0, 1.0, "method" => "auto", "edges" => {"start" => {"tale_line" => "x"}})
     write("demo-2026-01-02", {"feed_key" => FEED, "kept_segments" => [[1.0, 2.0]]}) # no duration
     write("demo-2026-01-03", {"feed_key" => FEED, "source_duration" => 9.0, "kept_segments" => "bogus"})
     File.write(File.join(@dir, "demo-2026-01-04.trim.yml"), "feed_key: [unclosed")

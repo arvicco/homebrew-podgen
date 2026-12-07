@@ -11,6 +11,7 @@ require "time_value"
 require "json"
 require "subtitle_reconciler"
 require "agents/story_boundary_agent"
+require "trim_examples"
 
 # Minimal logger that captures messages without file I/O
 class StubLogger
@@ -1820,6 +1821,18 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "closes with the end", data["edges"]["end"]["note"]
   end
 
+  def test_archive_kept_pair_writes_the_feed_url_only_when_the_episode_carries_it
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+    pipeline.instance_variable_get(:@episode)[:feed_url] = "https://ex.com/feed.xml"
+    run_story_trim(pipeline)
+    assert_equal "https://ex.com/feed.xml", story_record["feed_url"]
+
+    FileUtils.rm_rf(archive_root)
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+    run_story_trim(pipeline)
+    refute story_record.key?("feed_url"), "no feed_url key for a file or video source"
+  end
+
   def test_trim_source_audio_ask_nothing_low_rating_still_cuts_with_one_counted_warning
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
 
@@ -1985,6 +1998,18 @@ class TestLanguagePipeline < Minitest::Test
     assert_in_delta 203.5, seen[:cut]
     assert_equal "reviewed", story_record["method"]
     assert_empty pipeline.warnings, "a reviewed cut is no warning"
+  end
+
+  # The record the pipeline writes is the record the marker's examples
+  # read (one edge key, tale_line).
+  def test_story_record_as_written_feeds_trim_examples
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+    run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
+
+    examples = TrimExamples.build([story_record])
+
+    assert_equal 1, examples.length
+    assert_includes examples.first, %(starts at "Once upon a time" and ends at "The end")
   end
 
   def test_trim_source_audio_ask_review_s_and_e_replay_the_cuts

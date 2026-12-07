@@ -6,8 +6,9 @@
 # +limit+ short strings, newest first.
 #
 # A record qualifies when its method is reviewed, corrected or manual and
-# it carries edges: { "start" => { "text" => ... }, "end" => { "text" => ... } }
-# (the tale's edge line texts). The string names both edge lines and what
+# it carries edges: { "start" => { "tale_line" => ... }, "end" => { "tale_line" => ... } }
+# (the tale's edge line texts, as LanguagePipeline#story_record writes
+# them). The string names both edge lines and what
 # was kept (kept_segments' first start .. last end); a corrected record
 # with a plan adds the plan's skip .. cut_point.
 module TrimExamples
@@ -35,7 +36,7 @@ module TrimExamples
   end
 
   def edge_text(edge)
-    text = edge.is_a?(Hash) ? edge["text"].to_s.strip : ""
+    text = edge.is_a?(Hash) ? edge["tale_line"].to_s.strip : ""
     return nil if text.empty?
 
     (text.length > TEXT_MAX) ? "#{text[0, TEXT_MAX - 1].rstrip}…" : text
