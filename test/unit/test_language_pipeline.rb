@@ -2259,6 +2259,20 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal({"skip" => 9.7, "cut_point" => 203.5}, data["plan"])
   end
 
+  def test_trim_source_audio_ask_review_m_record_keeps_the_plan_without_the_model_edges
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    run_story_trim(pipeline, inputs: ["m\n", "0:20\n", "3:00\n"], marking: low_marking)
+
+    data = story_record
+    assert_equal "manual", data["method"]
+    assert_equal({"skip" => 9.7, "cut_point" => 203.5}, data["plan"])
+    refute data.key?("edges"), "the model's edges do not describe a manual cut"
+    refute data.key?("rating")
+    refute data.key?("markings_agree")
+    assert_empty TrimExamples.build([data]), "no example from the model's edge lines"
+  end
+
   def test_trim_source_audio_ask_review_x_excludes_and_archives_the_rejection
     pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
 

@@ -668,11 +668,16 @@ module PodgenCLI
 
     # The automatic plan beside the values that were cut (P26-2): string
     # keys all the way down, so the sidecar stays plain YAML.
+    # A manual trim after a review (m) keeps only the plan: the model's
+    # edges, rating and agreement do not describe the human's cut.
     def story_record
       return {method: @trim_method} unless @story
 
       marking = @story[:marking]
       plan = @story[:plan]
+      proposed = {"skip" => plan[:skip], "cut_point" => plan[:cut_point]}
+      return {method: @trim_method, plan: proposed} if @trim_method == "manual"
+
       edges = %w[start end].to_h do |side|
         edge = plan[side.to_sym]
         tale_line = @story[:lines][marking[(side == "start") ? :first : :last]]
@@ -681,7 +686,7 @@ module PodgenCLI
                 "moved" => edge[:moved], "fade" => edge[:fade], "pause" => edge[:pause]}]
       end
       {method: @trim_method, rating: @story[:rating][:cut],
-       plan: {"skip" => plan[:skip], "cut_point" => plan[:cut_point]}, edges: edges,
+       plan: proposed, edges: edges,
        markings_agree: @story[:agree].transform_keys(&:to_s)}
     end
 
