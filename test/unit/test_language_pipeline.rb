@@ -1950,6 +1950,78 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
+  # A 420 s source whose marking keeps one 5 s line: the plan keeps
+  # 99.7-105.5, 5.8 s, under 20 % of the source.
+  SHORT_STORY_LINES = [
+    {index: 0, text: "Station ident", start: 0.5, end: 3.0},
+    {index: 1, text: "A short line", start: 100.0, end: 105.0},
+    {index: 2, text: "Write to us", start: 400.0, end: 405.0}
+  ].freeze
+
+  def short_story_marking
+    story_marking.merge(first: 1, last: 1, labels: {0 => "hard", 2 => "hard"})
+  end
+
+  def test_trim_source_audio_ask_nothing_plan_under_the_floor_uses_the_configured_trim_with_a_warning
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+
+    _result, seen = run_story_trim(pipeline, marking: short_story_marking, lines: SHORT_STORY_LINES, duration: 420.0)
+
+    assert_equal 38.0, seen[:skip]
+    assert_nil seen[:cut]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "0:05.8"
+    assert_includes pipeline.warnings.first, "20 %"
+    assert_includes pipeline.warnings.first, "configured skip/cut"
+    assert_empty seen[:fades]
+    refute Dir.exist?(archive_root), "nothing archived as an automatic cut"
+  end
+
+  def test_trim_source_audio_ask_nothing_plan_under_the_show_min_length_falls_back
+    config = build_config_with_length(min: 300, max: 600)
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: config)
+
+    _result, seen = run_story_trim(pipeline, duration: 300.0)
+
+    assert_nil seen[:skip]
+    assert_nil seen[:cut]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "3:13.8"
+    assert_includes pipeline.warnings.first, "min_length"
+    refute Dir.exist?(archive_root)
+  end
+
+  def test_story_floor_cut_not_after_the_skip_is_a_reason
+    pipeline = build_pipeline(options: {ask_nothing: true})
+
+    assert_includes pipeline.send(:story_floor, {skip: 50.0, cut_point: 50.0}, 300.0), "not after the skip"
+    assert_nil pipeline.send(:story_floor, {skip: 9.7, cut_point: 203.5}, 300.0)
+  end
+
+  def test_trim_source_audio_ask_review_plan_under_the_floor_forces_the_review
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 0})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: short_story_marking,
+      lines: SHORT_STORY_LINES, duration: 420.0)
+
+    assert_includes seen[:stderr], "review forced"
+    assert_includes seen[:stderr], "20 %"
+    assert_equal 1, seen[:previews].length, "the review screen is shown at rating 100"
+    assert_equal "reviewed", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_nothing_tale_false_with_a_normal_span_still_cuts_with_a_warning
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+
+    _result, seen = run_story_trim(pipeline, marking: story_marking.merge(tale: false))
+
+    assert_in_delta 9.7, seen[:skip]
+    assert_in_delta 203.5, seen[:cut]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "under #{PodgenCLI::LanguagePipeline::LOW_RATING}"
+    assert_equal "auto", story_record["method"]
+  end
+
   def test_trim_source_audio_ask_nothing_marker_failure_uses_the_configured_trim_with_a_warning
     [
       -> { raise StoryBoundaryAgent::MalformedAnswerError, "not a JSON object" },

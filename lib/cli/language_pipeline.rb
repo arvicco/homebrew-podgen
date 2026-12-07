@@ -379,9 +379,10 @@ module PodgenCLI
 
     # --ask-nothing: [skip, cut] of the plan, whatever its rating; nil when
     # the pre-pass or the marker failed (the caller then uses the configured
-    # trim, as a flag-less run would). --ask-review N: the same at a rating
-    # of N or more; under N, or after a failure, the answer of the review
-    # (P26-3) or of the manual prompts ([skip, cut] or :exclude).
+    # trim, as a flag-less run would), and nil too for a plan under the
+    # floor (story_floor). --ask-review N: the same at a rating of N or
+    # more; under N, under the floor, or after a failure, the answer of the
+    # review (P26-3) or of the manual prompts ([skip, cut] or :exclude).
     def story_trim
       duration = AudioAssembler.new(logger: logger).probe_duration(@source_audio_path)
       @source_duration = duration
@@ -393,15 +394,44 @@ module PodgenCLI
       rating = @story[:rating]
       logger.log("Automatic story trim rated #{rating[:cut]} (start #{rating[:start]}, end #{rating[:end]}): " \
         "#{format_clock(@story[:plan][:skip])}–#{format_clock(@story[:plan][:cut_point])}")
-      if @options[:ask_review] && rating[:cut] < review_threshold
+      @story_floor = story_floor(@story[:plan], duration)
+      if @options[:ask_review] && (@story_floor || rating[:cut] < review_threshold)
         return listening_window("review", attended: true) { review_story_trim(duration) }
       end
+      return story_floor_fallback if @story_floor
       if rating[:cut] < LOW_RATING
         warn!("Automatic story trim rated #{rating[:cut]} (under #{LOW_RATING}); cut anyway — " \
           "start: #{@story[:marking][:start_note]}; end: #{@story[:marking][:end_note]}")
       end
       @trim_method = "auto"
       plan_pair(@story[:plan], duration)
+    end
+
+    # A plan keeping less than this share of the source is never applied
+    # unattended (P26-6).
+    MIN_KEPT_SHARE = 0.2
+
+    # Why the plan's kept span is too short to apply unreviewed, or nil:
+    # the cut not after the skip, under the show's min_length, or under
+    # MIN_KEPT_SHARE of the source.
+    def story_floor(plan, duration)
+      kept = plan[:cut_point] - plan[:skip]
+      if kept <= 0
+        return "the cut at #{format_clock(plan[:cut_point])} is not after the skip #{format_clock(plan[:skip])}"
+      end
+
+      min_s = @config.min_length_seconds
+      return "keeps #{format_clock(kept)}, under the show's min_length #{format_clock(min_s)}" if min_s && kept < min_s
+      return unless kept < MIN_KEPT_SHARE * duration
+
+      "keeps #{format_clock(kept)}, under #{(MIN_KEPT_SHARE * 100).round} % of the #{format_clock(duration)} source"
+    end
+
+    # The plan is under the floor and no human reviews it: a counted
+    # warning and the configured trim (nil), like a marker failure.
+    def story_floor_fallback
+      warn!("Automatic story trim not applied (#{@story_floor}); used the configured skip/cut")
+      nil
     end
 
     # Without a typed threshold, --ask-review uses the show's trim_review.
@@ -501,7 +531,8 @@ module PodgenCLI
       rating = @story[:rating]
       marking = @story[:marking]
       plan = @story[:plan]
-      $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (under --ask-review #{review_threshold}): " \
+      why = @story_floor ? "review forced: #{@story_floor}" : "under --ask-review #{review_threshold}"
+      $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (#{why}): " \
         "start #{rating[:start]}#{feed_input_text(:start)}, end #{rating[:end]}#{feed_input_text(:end)}"
       %i[start end].each do |side|
         agree = {true => ", markings agree", false => ", markings disagree"}[@story[:agree][side]]
