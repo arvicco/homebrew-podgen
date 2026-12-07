@@ -384,9 +384,9 @@ module PodgenCLI
     # more; under N, under the floor, or after a failure, the answer of the
     # review (P26-3) or of the manual prompts ([skip, cut] or :exclude).
     def story_trim
-      duration = AudioAssembler.new(logger: logger).probe_duration(@source_audio_path)
-      @source_duration = duration
       begin
+        duration = AudioAssembler.new(logger: logger).probe_duration(@source_audio_path)
+        @source_duration = duration
         @story = plan_story_trim(duration)
       rescue => e # skippable: the configured skip/cut (or, attended, the manual prompts) stands in
         return story_trim_failed(e)

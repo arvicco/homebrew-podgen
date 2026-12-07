@@ -1744,7 +1744,7 @@ class TestLanguagePipeline < Minitest::Test
     }
     seen = {calls: calls, previews: [], seeks: [], fades: []}
     fake_assembler = Object.new
-    fake_assembler.define_singleton_method(:probe_duration) { |_p| duration }
+    fake_assembler.define_singleton_method(:probe_duration) { |_p| duration.respond_to?(:call) ? duration.call : duration }
     fake_assembler.define_singleton_method(:fade_edges) do |path, out, fade_in:, fade_out:|
       seen[:fades] << {path: path, fade_in: fade_in, fade_out: fade_out}
       out
@@ -2053,6 +2053,19 @@ class TestLanguagePipeline < Minitest::Test
       assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
       assert_empty seen[:calls][:marks] if lines.respond_to?(:call)
     end
+  end
+
+  def test_trim_source_audio_ask_nothing_probe_failure_uses_the_configured_trim_with_a_warning
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+
+    _result, seen = run_story_trim(pipeline, duration: -> { raise "ffprobe failed: no duration" })
+
+    assert_equal 38.0, seen[:skip]
+    assert_nil seen[:cut]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "ffprobe failed"
+    assert_includes pipeline.warnings.first, "configured skip/cut"
+    assert_equal 0, seen[:calls][:lines], "no pre-pass without a duration"
   end
 
   def test_trim_source_audio_ask_nothing_fade_edge_gets_a_short_fade
