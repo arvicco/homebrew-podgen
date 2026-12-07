@@ -46,6 +46,17 @@ class TrimFeedProfile
 
   def self.url_of(entry) = entry.is_a?(Hash) ? entry[:url] : entry
 
+  FEED_LABEL_MAX = 40
+
+  # A feed_key for display: whole up to FEED_LABEL_MAX characters, else
+  # host + the first two path segments.
+  def self.feed_label(key)
+    key = key.to_s
+    return "(no feed)" if key.empty?
+
+    (key.length <= FEED_LABEL_MAX) ? key : key.split("/").first(3).join("/")
+  end
+
   def initialize(archive_dir:)
     @archive_dir = archive_dir
     @unreadable = 0

@@ -31,7 +31,6 @@ require_relative "trim_feed_profile"
 class TrimReplay
   BUCKETS = [[0, 39], [40, 59], [60, 79], [80, 100]].freeze
   THRESHOLDS = [60, 70, 80, 90].freeze
-  FEED_LABEL_MAX = 40
   KINDS = ["soft kept by manual", "hard kept by manual", "tale dropped by manual", "tale dropped by plan",
     "soft kept by plan", "hard kept by plan"].freeze
 
@@ -192,14 +191,7 @@ class TrimReplay
     @cache_dir && File.exist?(File.join(@cache_dir, "#{basename}.lines.json"))
   end
 
-  # The record's feed_key; a key over FEED_LABEL_MAX characters is cut to
-  # host + the first two path segments.
-  def feed(key)
-    key = key.to_s
-    return "(no feed)" if key.empty?
-
-    (key.length <= FEED_LABEL_MAX) ? key : key.split("/").first(3).join("/")
-  end
+  def feed(key) = TrimFeedProfile.feed_label(key)
 
   def print_row(row)
     width = 24

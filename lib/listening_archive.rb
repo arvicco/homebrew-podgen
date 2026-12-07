@@ -11,8 +11,9 @@ require_relative "yaml_loader"
 #   rejected: <root>/rejected/<date>-<slug><ext> + a row in <root>/rejected.yml
 # Owner data: --ask-trim offers a kept pair's skip/cut for reuse when the
 # same episode comes round again, and `stats --trim-replay` (TrimReplay)
-# reads the kept pairs to measure automatic trimming; nothing in the feed,
-# site or status reads it. Files are copied, never moved
+# reads the kept pairs to measure automatic trimming, `status` counts the
+# trim records' method (TrimFeedProfile); nothing in the feed or site
+# reads it. Files are copied, never moved
 # — the caller's file (a temp download or the owner's own local file)
 # stays where it was.
 class ListeningArchive
