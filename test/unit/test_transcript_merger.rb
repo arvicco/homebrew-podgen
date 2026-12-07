@@ -25,15 +25,15 @@ class TestTranscriptMerger < Minitest::Test
 
   def test_reconcile_returns_text
     reconciler = build_reconciler
-    stub_client(reconciler, "Reconciled transcript text")
+    stub_client(reconciler, "text A")
 
     result = reconciler.reconcile({ "open" => "text A", "groq" => "text B" })
-    assert_equal "Reconciled transcript text", result
+    assert_equal "text A", result
   end
 
   def test_reconcile_prompt_includes_all_engines
     reconciler = build_reconciler
-    client = stub_client(reconciler, "merged")
+    client = stub_client(reconciler, "text A")
 
     reconciler.reconcile({ "open" => "text A", "groq" => "text B" })
     user_msg = client.last_call[:messages].first[:content]
@@ -45,7 +45,7 @@ class TestTranscriptMerger < Minitest::Test
 
   def test_reconcile_prompt_includes_language
     reconciler = build_reconciler(language: "Japanese")
-    client = stub_client(reconciler, "merged")
+    client = stub_client(reconciler, "x")
 
     reconciler.reconcile({ "a" => "x", "b" => "y" })
     user_msg = client.last_call[:messages].first[:content]
@@ -56,15 +56,15 @@ class TestTranscriptMerger < Minitest::Test
 
   def test_cleanup_returns_text
     reconciler = build_reconciler
-    stub_client(reconciler, "Cleaned transcript")
+    stub_client(reconciler, "Raw text, with errors.")
 
     result = reconciler.cleanup("raw text with errors")
-    assert_equal "Cleaned transcript", result
+    assert_equal "Raw text, with errors.", result
   end
 
   def test_cleanup_includes_captions_when_provided
     reconciler = build_reconciler
-    client = stub_client(reconciler, "cleaned")
+    client = stub_client(reconciler, "raw text")
 
     reconciler.cleanup("raw text", captions: "youtube captions here")
     user_msg = client.last_call[:messages].first[:content]
@@ -73,7 +73,7 @@ class TestTranscriptMerger < Minitest::Test
 
   def test_cleanup_omits_captions_section_when_nil
     reconciler = build_reconciler
-    client = stub_client(reconciler, "cleaned")
+    client = stub_client(reconciler, "raw text")
 
     reconciler.cleanup("raw text")
     user_msg = client.last_call[:messages].first[:content]
@@ -107,7 +107,107 @@ class TestTranscriptMerger < Minitest::Test
     assert_equal 4, calls.call
   end
 
+  # --- commentary guard (P26-5) ---
+
+  STORY = "Bila je nekoč majhna deklica, ki je živela v hiši ob gozdu.\n\n" \
+    "Vsak dan je hodila po vodo k studencu in pela pesmi."
+  ENGINE_A = "Bila je nekoč majhna deklica ki je živela v hiši ob gozdu. Vsak dan je hodila po vodo k studencu in pela pesmi."
+  ENGINE_B = "Bila je nekoc mala deklica ki je zivela v hisi ob gozdu. Vsak dan je hodila po vodo k studencu in pela pesmi."
+  COMMENTARY = "Hmm, the original is likely \"Bila je nekoč\" but the engines give different words " \
+    "for the girl. The engines give \"majhna\" and \"mala\"; I'll use the first one since it reads better."
+
+  # Threshold table: which leading/trailing paragraphs read as commentary.
+  def test_commentary_edges_threshold_table
+    merger = build_reconciler
+    sources = [ENGINE_A, ENGINE_B]
+    table = {
+      "#{COMMENTARY}\n\n#{STORY}" => [1, 0],
+      # corrected spelling: most words present in some input
+      "Bila je nekoč majhna deklica, ki je živela v hiši ob gozdu in pela.\n\n#{STORY}" => [0, 0],
+      # title-like short first paragraph
+      "Majhna deklica\n\n#{STORY}" => [0, 0],
+      # short closing line present in the inputs
+      "#{STORY}\n\nPela pesmi." => [0, 0],
+      "#{STORY}\n\nNote: I chose the spelling with diacritics throughout." => [0, 1],
+      "#{COMMENTARY}\n\n#{STORY}\n\n#{COMMENTARY}" => [1, 1],
+      # middle paragraphs are never examined
+      "Bila je nekoč majhna deklica.\n\n#{COMMENTARY}\n\nPela pesmi." => [0, 0]
+    }
+    table.each do |text, expected|
+      assert_equal expected, merger.send(:commentary_edges, text, sources), text[0, 60]
+    end
+  end
+
+  def test_reconcile_commentary_reasks_once_and_returns_clean_answer
+    merger = build_reconciler
+    client = seq_client(merger, ["#{COMMENTARY}\n\n#{STORY}", STORY])
+
+    result = merger.reconcile({ "open" => ENGINE_A, "groq" => ENGINE_B })
+
+    assert_equal STORY, result
+    assert_equal 2, client.calls.size
+    first, second = client.calls.map { |c| c[:messages].first[:content] }
+    assert second.start_with?(first)
+    assert_includes second.delete_prefix(first), "commentary"
+  end
+
+  def test_reconcile_commentary_twice_drops_paragraph_with_counted_warning
+    merger = build_reconciler
+    logger = WarnLogger.new
+    merger.instance_variable_set(:@logger, logger)
+    client = seq_client(merger, ["#{COMMENTARY}\n\n#{STORY}"] * 2)
+
+    result = merger.reconcile({ "open" => ENGINE_A, "groq" => ENGINE_B })
+
+    assert_equal STORY, result
+    assert_equal 2, client.calls.size
+    assert_equal 1, logger.warnings.size
+    assert_match(/dropped 1 commentary paragraph/, logger.warnings.first)
+  end
+
+  def test_cleanup_commentary_checked_against_text_and_captions
+    merger = build_reconciler
+    client = seq_client(merger, ["Majhna deklica\n\n#{STORY}"])
+
+    result = merger.cleanup(ENGINE_A, captions: "majhna deklica")
+
+    assert_equal "Majhna deklica\n\n#{STORY}", result
+    assert_equal 1, client.calls.size
+  end
+
+  def test_cleanup_all_commentary_twice_raises_empty_response
+    merger = build_reconciler
+    seq_client(merger, [COMMENTARY] * 2)
+
+    err = assert_raises(RuntimeError) { merger.cleanup(ENGINE_A) }
+    assert_includes err.message, "Empty response"
+  end
+
   private
+
+  class WarnLogger
+    attr_reader :warnings, :lines
+    def initialize = (@warnings = []; @lines = [])
+    def log(msg) = @lines << msg
+    def warning(msg) = @warnings << msg
+  end
+
+  class SeqClient
+    attr_reader :calls
+    def initialize(texts) = (@texts = texts.dup; @calls = [])
+    def messages = self
+
+    def create(**kw)
+      @calls << kw
+      TestTranscriptMerger::MockMsg.new((@texts.size > 1) ? @texts.shift : @texts.first)
+    end
+  end
+
+  def seq_client(reconciler, texts)
+    client = SeqClient.new(texts)
+    reconciler.instance_variable_set(:@client, client)
+    client
+  end
 
   def fail_client(reconciler, error)
     calls = 0
