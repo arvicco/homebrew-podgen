@@ -195,6 +195,32 @@ class PodcastConfig
     @autotrim ||= parser.audio_section[:autotrim]
   end
 
+  DEFAULT_MIN_PAUSE = GuidelinesParser::DEFAULT_MIN_PAUSE
+
+  # `- min_pause: S` in ## Audio (P26-4): the shortest silence the story
+  # trim planner cuts in (TrimPlanner min_pause); default 0.6 s.
+  def min_pause
+    parser.audio_section[:min_pause] || DEFAULT_MIN_PAUSE
+  end
+
+  # `- trim_review: N` in ## Audio (P26-4): the show's default review
+  # threshold (0-100) for automatic story trims; nil when absent.
+  def trim_review
+    parser.audio_section[:trim_review]
+  end
+
+  # Per-feed story-trim anchors (P26-4): the RSS entries carrying
+  # `starts_after:` and/or `ends_with:`, as { url:, starts_after:, ends_with: }
+  # (only the keys given).
+  def trim_anchors
+    Array(sources["rss"]).filter_map do |entry|
+      next unless entry.is_a?(Hash)
+
+      anchors = entry.slice(:starts_after, :ends_with)
+      {url: entry[:url]}.merge(anchors) unless anchors.empty?
+    end
+  end
+
   def vocabulary_level
     parser.vocabulary_config&.dig(:level)
   end

@@ -691,6 +691,27 @@ Outro music auto-detection trims trailing music/silence by mapping reconciled tr
 
 Requires 2+ transcription engines with `groq` included. Without `autotrim`, no outro detection runs even when engines support it.
 
+#### Story trim keys
+
+Automatic story trimming (the story-boundary marker, the pause-rule cut plan and its 0–100 rating) reads these keys:
+
+```markdown
+## Sources
+- rss:
+  - https://podcast.example.com/feed starts_after: "here is your story" ends_with: "the end"
+
+## Audio
+- min_pause: 0.6
+- trim_review: 80
+```
+
+- `starts_after: "<phrase>"` (per feed): the tale begins right after a line containing the phrase, or the phrase opens the tale's first kept line (a hand-over kept in the cut). `ends_with: "<phrase>"` (per feed): the tale's last line contains it. Phrases are compared case-, punctuation- and spacing-folded. Quote a phrase that holds a word followed by a colon (`"listen: here it is"`) or the word `autotrim`; an unquoted phrase runs to the next option. An empty phrase or an unbalanced quote is a `validate` warning and the option is ignored. A cut whose edge matches the configured phrase rates +10, one that does not −25.
+- `min_pause` (`## Audio`, seconds, default 0.6): the shortest silence the cut planner cuts in.
+- `trim_review` (`## Audio`, whole number 0–100): the show's default review threshold for automatic trims. It is parsed and validated; nothing reads it yet.
+- With 5 or more archived trims of a feed, a cut inside the feed's observed range of kept starts / kept tails (widened by 3 s) rates +5, outside −20.
+
+Malformed `min_pause` / `trim_review` values are `validate` warnings; `min_pause` falls back to 0.6, `trim_review` is ignored.
+
 #### Local file import
 
 Instead of fetching from RSS, you can process any local MP3 file:

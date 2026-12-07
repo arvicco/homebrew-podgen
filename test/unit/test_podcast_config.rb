@@ -1092,6 +1092,47 @@ class TestPodcastConfig < Minitest::Test
     assert_equal 3, PodcastConfig.new("myshow").freshness_lead_days
   end
 
+  # P26-4: story-trim keys.
+  def test_min_pause_defaults_and_reads_audio_section
+    write_guidelines("## Podcast\n- name: X\n")
+    assert_equal 0.6, PodcastConfig.new("myshow").min_pause
+
+    write_guidelines("## Podcast\n- name: X\n\n## Audio\n- min_pause: 1.2\n")
+    assert_equal 1.2, PodcastConfig.new("myshow").min_pause
+
+    write_guidelines("## Podcast\n- name: X\n\n## Audio\n- min_pause: none\n")
+    assert_equal 0.6, PodcastConfig.new("myshow").min_pause
+  end
+
+  def test_trim_review_defaults_to_nil_and_reads_audio_section
+    write_guidelines("## Podcast\n- name: X\n")
+    assert_nil PodcastConfig.new("myshow").trim_review
+
+    write_guidelines("## Podcast\n- name: X\n\n## Audio\n- trim_review: 0\n")
+    assert_equal 0, PodcastConfig.new("myshow").trim_review
+  end
+
+  def test_trim_anchors_lists_feeds_with_an_anchor
+    write_guidelines(<<~MD)
+      ## Podcast
+      - name: X
+
+      ## Sources
+      - rss:
+        - https://a.example/feed starts_after: "here is your story" skip: 3
+        - https://b.example/feed
+        - https://c.example/feed ends_with: "good night"
+    MD
+
+    assert_equal [{url: "https://a.example/feed", starts_after: "here is your story"},
+      {url: "https://c.example/feed", ends_with: "good night"}], PodcastConfig.new("myshow").trim_anchors
+  end
+
+  def test_trim_anchors_empty_without_rss
+    write_guidelines("## Podcast\n- name: X\n")
+    assert_equal [], PodcastConfig.new("myshow").trim_anchors
+  end
+
   def test_cadence_days_defaults_to_nil
     write_guidelines("## Podcast\n- name: X\n")
     assert_nil PodcastConfig.new("myshow").cadence_days
