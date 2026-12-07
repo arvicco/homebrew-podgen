@@ -698,6 +698,50 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_match(/\[VocabularyAnnotator\] Warning: Response truncated at max_tokens and salvage failed/, warnings[3])
   end
 
+  # --- refused classification (P26-5) ---
+
+  def test_classify_words_chunk_refused_twice_keeps_other_chunk_with_one_warning
+    annotator, warnings, calls = refusal_annotator { |text, _model| text.include?("PRVI") ? :refuse : "drugi" }
+
+    entries = nil
+    assert_output("", "") { entries = annotator.send(:classify_words, two_chunk_text, "sl", "B1") }
+
+    assert_equal ["drugi"], entries.map { it[:lemma] }
+    assert_equal 1, warnings.size, warnings.inspect
+    assert_match(/vocabulary classification refused for chunk 1 of 2; its words are missing from the section/, warnings.first)
+    assert_equal 3, calls.size
+  end
+
+  def test_classify_words_chunk_refused_then_retry_model_answers_keeps_both
+    stronger = ClaudeModels.line_id(:opus)
+    annotator, warnings, calls = refusal_annotator do |text, model|
+      if text.include?("PRVI")
+        (model == stronger) ? "prvi" : :refuse
+      else
+        "drugi"
+      end
+    end
+
+    entries = annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+
+    assert_equal %w[drugi prvi], entries.map { it[:lemma] }.sort
+    assert_empty warnings
+    retried = calls.select { |text, _| text.include?("PRVI") }.map(&:last)
+    assert_equal ["claude-sonnet-4-6", stronger], retried
+    refute_equal "claude-sonnet-4-6", stronger
+  end
+
+  def test_classify_words_single_text_refused_twice_returns_empty_with_warning
+    annotator, warnings, calls = refusal_annotator { |_text, _model| :refuse }
+
+    assert_equal [], annotator.send(:classify_words, "Kratko besedilo.", "sl", "B1")
+
+    assert_equal 2, calls.size
+    assert_equal 1, warnings.size, warnings.inspect
+    assert_match(/vocabulary classification refused/, warnings.first)
+    refute_match(/Error/, warnings.first)
+  end
+
   # --- enrich_entries (merge logic) ---
 
   def test_enrich_entries_merges_translation_into_entries
@@ -1458,6 +1502,36 @@ class TestVocabularyAnnotator < Minitest::Test
   end
 
   private
+
+  # Fake classifier: the block maps (user text, model) to :refuse or a lemma.
+  def refusal_annotator(&reply)
+    usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(1, 1, 0, 0)
+    message = Struct.new(:content, :stop_reason, :model, :usage)
+    calls = []
+    lock = Mutex.new
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) do |model:, messages:, **|
+      text = messages.first[:content]
+      lock.synchronize { calls << [text, model] }
+      answer = reply.call(text, model)
+      next message.new([], "refusal", model, usage) if answer == :refuse
+
+      json = JSON.generate([{word: answer, lemma: answer, level: "C1", pos: "noun"}])
+      message.new([Struct.new(:type, :text).new("text", json)], "end_turn", model, usage)
+    end
+    warnings = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |_m| nil }
+    logger.define_singleton_method(:warning) { |m| warnings << m }
+    annotator = VocabularyAnnotator.new("test-key", model: "claude-sonnet-4-6", logger: logger)
+    annotator.instance_variable_set(:@client, Struct.new(:messages).new(fake_messages))
+    [annotator, warnings, calls]
+  end
+
+  def two_chunk_text
+    para = "Beseda " * 400
+    "PRVI #{para}\n\nDRUGI #{para}"
+  end
 
   def anthropic_auth_error
     Anthropic::Errors::AuthenticationError.new(url: URI("https://api.anthropic.com/v1/messages"),

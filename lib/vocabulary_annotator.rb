@@ -171,16 +171,33 @@ class VocabularyAnnotator
       return classify_chunked(text, language, cutoff, filters, key_terms)
     end
 
+    classify_or_skip(text, language, cutoff, filters, key_terms)
+  end
+
+  # A refused classification is retried once on the stronger model line; a
+  # second refusal costs only this text's words (one counted warning), so
+  # the other chunks' entries survive.
+  def classify_or_skip(text, language, cutoff, filters, key_terms, part = nil)
     classify_single(text, language, cutoff, filters, key_terms)
+  rescue AnthropicClient::RefusalError
+    stronger = ClaudeModels.line_id(:opus)
+    log("Classification refused#{" " + part if part} on #{@model}; retrying on #{stronger}")
+    begin
+      classify_single(text, language, cutoff, filters, key_terms, model: stronger)
+    rescue AnthropicClient::RefusalError
+      log_warning("vocabulary classification refused#{" " + part if part}; " \
+        "its words are missing from the section")
+      []
+    end
   end
 
   def classify_chunked(text, language, cutoff, filters, key_terms = [])
     chunks = split_into_chunks(text)
-    return classify_single(text, language, cutoff, filters, key_terms) if chunks.length < 2
+    return classify_or_skip(text, language, cutoff, filters, key_terms) if chunks.length < 2
 
     log("Splitting into #{chunks.length} chunks for classification")
-    threads = chunks.map do |chunk|
-      Thread.new { classify_single(chunk, language, cutoff, filters, key_terms) }
+    threads = chunks.each_with_index.map do |chunk, i|
+      Thread.new { classify_or_skip(chunk, language, cutoff, filters, key_terms, "for chunk #{i + 1} of #{chunks.length}") }
     end
     threads.flat_map(&:value)
   end
@@ -196,11 +213,11 @@ class VocabularyAnnotator
     ]
   end
 
-  def classify_single(text, language, cutoff, filters = {}, key_terms = [])
+  def classify_single(text, language, cutoff, filters = {}, key_terms = [], model: @model)
     with_retries(max: 3, on: AnthropicClient::ANTHROPIC_RETRIABLE, reraise: true) do
       message, elapsed = measure_time do
         @client.messages.create(
-          model: @model,
+          model: model,
           max_tokens: 16384,
           system: classify_prompt(language, cutoff, filters, key_terms),
           messages: [

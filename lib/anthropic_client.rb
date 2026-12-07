@@ -17,6 +17,10 @@ class NoTextBlockError < StandardError; end
 # Include in classes that call Claude API and call init_anthropic_client
 # in initialize to set @client and @model.
 module AnthropicClient
+  # Raised by text_of when the model refused (stop_reason "refusal") and left
+  # no text. A NoTextBlockError, so rescues of that class still catch it.
+  class RefusalError < NoTextBlockError; end
+
   # Anthropic errors worth a retry: network/timeouts (APITimeoutError is an
   # APIConnectionError), 429, and 5xx (the SDK maps 529 overloaded to
   # InternalServerError). 400/401/403/404 never heal on a retry.
@@ -35,6 +39,7 @@ module AnthropicClient
       blocks.find { |b| !b.respond_to?(:type) && b.respond_to?(:text) }
     unless block
       reason = message.respond_to?(:stop_reason) ? message.stop_reason : "?"
+      raise RefusalError, "model refused (stop_reason: refusal)" if reason.to_s == "refusal"
       raise NoTextBlockError, "no text block in response (stop_reason: #{reason})"
     end
     block.text
