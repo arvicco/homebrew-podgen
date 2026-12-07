@@ -701,6 +701,39 @@ class TestGenerateCommand < Minitest::Test
     end
   end
 
+  def test_initialize_ask_review_takes_an_integer_from_0_to_100
+    assert_equal 80, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 80])[:ask_review]
+    assert_equal 0, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 0])[:ask_review]
+    assert_equal 100, PodgenCLI::GenerateOptions.dry_parse(%w[pod --ask-review 100])[:ask_review]
+    [
+      %w[pod --ask-review 101], %w[pod --ask-review -1], %w[pod --ask-review high], %w[pod --ask-review 7.5],
+      %w[pod --ask-review]
+    ].each do |argv|
+      assert_nil PodgenCLI::GenerateOptions.dry_parse(argv), argv.join(" ")
+    end
+  end
+
+  def test_initialize_ask_review_out_of_range_is_a_usage_error
+    error = assert_raises(OptionParser::InvalidArgument) do
+      PodgenCLI::GenerateCommand.new(%w[pod --ask-review 101], {})
+    end
+    assert_includes error.message, "--ask-review 101 (an integer 0-100)"
+  end
+
+  def test_run_ask_review_with_another_mode_or_a_trim_flag_is_refused
+    {
+      %w[--ask-review 80 --ask-nothing] => "--ask-nothing and --ask-review are mutually exclusive",
+      %w[--ask-trim --ask-review 80] => "--ask-trim and --ask-review are mutually exclusive",
+      %w[--ask-review 80 --skip 10] => "--ask-review is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-review 0 --no-skip] => "--ask-review is mutually exclusive with --skip/--no-skip/--cut/--no-cut",
+      %w[--ask-review 80 --snip 1:00-1:10] => "--snip combines only with --ask-trim, not with --ask-review"
+    }.each do |argv, message|
+      code, err = trim_mode_refusal(argv)
+      assert_equal 1, code, argv.join(" ")
+      assert_includes err, "Error: #{message}", argv.join(" ")
+    end
+  end
+
   def test_run_ask_trim_refusal_message_is_unchanged
     code, err = trim_mode_refusal(%w[--ask-trim --cut 10])
     assert_equal 1, code

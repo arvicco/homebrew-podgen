@@ -1924,6 +1924,129 @@ class TestLanguagePipeline < Minitest::Test
     end
   end
 
+  # --- automatic story trim: --ask-review N (P26-3) ---
+
+  # end_confidence low: start 100, end 40, cut 40.
+  def low_marking = story_marking(end_confidence: "low")
+
+  def test_trim_source_audio_ask_review_rating_at_or_over_n_behaves_as_ask_nothing
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline)
+
+    assert_in_delta 9.7, seen[:skip]
+    assert_in_delta 203.5, seen[:cut]
+    assert_empty seen[:previews]
+    assert_equal "auto", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_review_under_n_prints_the_review_and_enter_accepts
+    pipeline, source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
+
+    err = seen[:stderr]
+    assert_includes err, "rated 40"
+    assert_includes err, "opens with the formula"
+    assert_includes err, "closes with the end"
+    assert_match(/\[1\] 0:04\.0-0:06\.0 +drop soft +Here comes your story/, err)
+    assert_match(/\[2\] 0:10\.0-0:14\.0 +keep +Once upon a time/, err)
+    assert_match(/\[5\] 3:30\.0-3:35\.0 +drop hard +Write to us/, err)
+    assert_includes err, "skip 0:09.7, cut at 3:23.5"
+    assert_equal [source], seen[:previews], "the preview plays the untrimmed source"
+    assert_equal [5.7], seen[:seeks], "positioned 4 s before the start cut"
+    assert_in_delta 9.7, seen[:skip]
+    assert_in_delta 203.5, seen[:cut]
+    assert_equal "reviewed", story_record["method"]
+    assert_empty pipeline.warnings, "a reviewed cut is no warning"
+  end
+
+  def test_trim_source_audio_ask_review_s_and_e_replay_the_cuts
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["s\n", "e\n", "\n"], marking: low_marking)
+
+    assert_equal [5.7, 5.7, 199.5], seen[:seeks]
+    assert_equal "reviewed", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_review_typed_values_are_a_correction_with_the_plan_kept
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["0:12\n", "nope 3:20\n", "0:12 3:20\n"], marking: low_marking)
+
+    assert_includes seen[:stderr], "Two values: skip and cut"
+    assert_includes seen[:stderr], "Not a time value"
+    assert_in_delta 12.0, seen[:skip]
+    assert_in_delta 200.0, seen[:cut]
+    assert seen[:cut].absolute?
+    data = story_record
+    assert_equal "corrected", data["method"]
+    assert_equal 12.0, data["skip"]
+    assert_equal 200.0, data["cut_point"]
+    assert_equal({"skip" => 9.7, "cut_point" => 203.5}, data["plan"])
+    assert_equal 40, data["rating"]
+  end
+
+  def test_trim_source_audio_ask_review_m_falls_through_to_the_manual_prompts
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["m\n", "0:20\n", "3:00\n"], marking: low_marking)
+
+    assert_includes seen[:stderr], "Enter skip intro"
+    assert_in_delta 20.0, seen[:skip]
+    assert_in_delta 180.0, seen[:cut]
+    data = story_record
+    assert_equal "manual", data["method"]
+    assert_equal({"skip" => 9.7, "cut_point" => 203.5}, data["plan"])
+  end
+
+  def test_trim_source_audio_ask_review_x_excludes_and_archives_the_rejection
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+
+    result, seen = run_story_trim(pipeline, inputs: ["x\n"], marking: low_marking)
+
+    assert_equal :excluded, result
+    assert_nil seen[:skip], "the trimmer never runs"
+    rows = YAML.load_file(File.join(archive_root, "rejected.yml"))
+    assert_equal [["listened", "review"]], rows.map { [it["reason"], it["prompt"]] }
+    assert_includes YAML.load_file(@config.excluded_urls_path), LISTEN_URL
+    refute File.exist?(File.join(archive_root, "test-2026-03-10.trim.yml"))
+  end
+
+  def test_trim_source_audio_ask_review_interrupt_archives_the_rejection
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80})
+    original = Signal.trap("INT", "DEFAULT")
+    begin
+      assert_raises(Interrupt) { run_story_trim(pipeline, inputs: [-> { raise Interrupt }], marking: low_marking) }
+    ensure
+      Signal.trap("INT", original)
+    end
+
+    rows = YAML.load_file(File.join(archive_root, "rejected.yml"))
+    assert_equal [["interrupted", "review"]], rows.map { [it["reason"], it["prompt"]] }
+  end
+
+  def test_trim_source_audio_ask_review_marker_failure_falls_through_to_the_manual_prompts
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 80}, config: build_config(skip: 38.0))
+
+    _result, seen = run_story_trim(pipeline, inputs: ["0:20\n", "\n"],
+      marking: -> { raise StoryBoundaryAgent::TruncatedError, "answer truncated" })
+
+    assert_match(/Automatic story trim failed \(StoryBoundaryAgent::TruncatedError: answer truncated\)/, seen[:stderr])
+    assert_in_delta 20.0, seen[:skip]
+    assert_nil seen[:cut]
+    assert_equal "manual", story_record["method"]
+    assert_nil story_record["plan"]
+  end
+
+  def test_preview_play_script_at_a_time_positions_before_playing
+    pipeline = build_pipeline
+    script = pipeline.send(:preview_play_script, "/fake/audio.mp3", at: 5.7)
+    assert_operator script.index("set current time of d to 5.7"), :<, script.index("play d")
+    refute_includes pipeline.send(:preview_play_script, "/fake/audio.mp3"), "current time"
+  end
+
   private
 
   def build_config(**overrides)

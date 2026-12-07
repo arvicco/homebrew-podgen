@@ -197,7 +197,7 @@ module PodgenCLI
     end
 
     # The language pipeline's trim modes: at most one per run.
-    TRIM_MODES = {ask_trim: "--ask-trim", ask_nothing: "--ask-nothing"}.freeze
+    TRIM_MODES = {ask_trim: "--ask-trim", ask_nothing: "--ask-nothing", ask_review: "--ask-review"}.freeze
 
     # A setup refusal once the log is open: the stderr line as before, and
     # the reason named by the run's RUN-OUTCOME line (Q-118).
