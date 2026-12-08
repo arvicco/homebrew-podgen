@@ -407,7 +407,7 @@ module PodgenCLI
       rating = @story[:rating]
       logger.log("Automatic story trim rated #{rating[:cut]} (start #{rating[:start]}, end #{rating[:end]}): " \
         "#{format_clock(@story[:plan][:skip])}–#{format_clock(@story[:plan][:cut_point])}")
-      if @options[:ask_review] && rating[:cut] < review_threshold
+      if @options[:ask_review] && review_story?(rating[:cut])
         return listening_window("review", attended: true) { review_story_trim(duration) }
       end
       unreviewed_story_cut(duration)
@@ -428,6 +428,12 @@ module PodgenCLI
 
     # Without a typed threshold, --ask-review uses the show's trim_review.
     DEFAULT_REVIEW_THRESHOLD = 80
+
+    # Under the threshold, and always at REVIEW_ALL (the top rating is 100,
+    # so "under 100" alone would let it through unreviewed).
+    REVIEW_ALL = 100
+
+    def review_story?(rating) = rating < review_threshold || review_threshold >= REVIEW_ALL
 
     def review_threshold
       threshold = @options[:ask_review]
@@ -533,7 +539,8 @@ module PodgenCLI
       rating = @story[:rating]
       marking = @story[:marking]
       plan = @story[:plan]
-      $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (under --ask-review #{review_threshold}): " \
+      why = (review_threshold >= REVIEW_ALL) ? "--ask-review #{REVIEW_ALL} reviews every cut" : "under --ask-review #{review_threshold}"
+      $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (#{why}): " \
         "start #{rating[:start]}#{feed_input_text(:start)}, end #{rating[:end]}#{feed_input_text(:end)}"
       %i[start end].each do |side|
         agree = {true => ", markings agree", false => ", markings disagree"}[@story[:agree][side]]

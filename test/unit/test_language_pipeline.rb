@@ -2175,6 +2175,26 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
+  # P28-3: 100 means every cut is reviewed, the top rating included.
+  def test_trim_source_audio_ask_review_100_reviews_a_cut_rated_100
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"])
+
+    assert_equal 1, seen[:previews].length
+    assert_includes seen[:stderr], "Automatic trim rated 100 (--ask-review 100 reviews every cut)"
+    assert_equal "reviewed", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_review_99_passes_a_cut_rated_100
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 99})
+
+    _result, seen = run_story_trim(pipeline)
+
+    assert_empty seen[:previews]
+    assert_equal "auto", story_record["method"]
+  end
+
   def test_trim_source_audio_ask_review_without_n_uses_the_show_trim_review
     pipeline, _source = build_listening_pipeline(options: {ask_review: true}, config: build_config(trim_review: 30))
 
