@@ -304,7 +304,7 @@ class TestStatsCommand < Minitest::Test
     out, = capture_io { code = cmd.run }
 
     assert_equal 0, code
-    assert_match(/^demo-2026-01-01\s+90\s+start same/, out)
+    assert_match(/^demo-2026-01-01\s+75\s+start same/, out)
     assert_equal 1, JSON.parse(File.read(json)).length
     assert File.exist?(File.join(@tmpdir, "cache", "demo-2026-01-01.lines.json"))
   ensure
@@ -340,7 +340,7 @@ class TestStatsCommand < Minitest::Test
     assert_equal [], seen.first[:examples]
     # The 1.0 s pause before the tale is under min_pause 5 and line 0 is
     # hard: the start fades (-25) and its anchor holds (+10).
-    assert_match(/^demo-2026-01-01\s+75\s+start same \(\S+ high fade anchor ok\)/, out)
+    assert_match(/^demo-2026-01-01\s+60\s+start same \(\S+ high fade anchor ok\)/, out)
   ensure
     old ? ENV["PODGEN_ROOT"] = old : ENV.delete("PODGEN_ROOT")
   end

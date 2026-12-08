@@ -138,9 +138,11 @@ class TrimReplay
       anchors: anchors)
     rating = TrimRating.rate(
       start: {confidence: marking[:start_confidence], agree: agree[:start], moved: plan[:start][:moved],
-              fade: plan[:start][:fade], tale: marking[:tale], **feed_inputs[:start]},
+              fade: plan[:start][:fade], tale: marking[:tale], cuts: TrimRating.cuts?(plan, :start, duration),
+              **feed_inputs[:start]},
       end: {confidence: marking[:end_confidence], agree: agree[:end], moved: plan[:end][:moved],
-            fade: plan[:end][:fade], tale: marking[:tale], **feed_inputs[:end]}
+            fade: plan[:end][:fade], tale: marking[:tale], cuts: TrimRating.cuts?(plan, :end, duration),
+            **feed_inputs[:end]}
     )
     manual = manual_window(record, duration, lines)
     raise "the manual window holds no line" unless manual[:first]

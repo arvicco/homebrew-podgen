@@ -606,7 +606,8 @@ module PodgenCLI
         anchors: anchors)
       rating = TrimRating.rate(**%i[start end].to_h do |side|
         [side, {confidence: marking[:"#{side}_confidence"], agree: agree[side], moved: plan[side][:moved],
-                fade: plan[side][:fade], tale: marking[:tale], **feed_inputs[side]}]
+                fade: plan[side][:fade], tale: marking[:tale], cuts: TrimRating.cuts?(plan, side, duration),
+                **feed_inputs[side]}]
       end)
       {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating, feed_inputs: feed_inputs}
     end

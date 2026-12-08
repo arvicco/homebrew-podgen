@@ -1802,7 +1802,7 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal File.binread(source), File.binread(File.join(archive_root, "test-2026-03-10.source.mp3"))
     data = story_record
     assert_equal "auto", data["method"]
-    assert_equal 100, data["rating"]
+    assert_equal 85, data["rating"]
     assert_equal 9.7, data["skip"]
     assert_equal 203.5, data["cut"]
     assert_equal true, data["cut_absolute"]
@@ -1818,7 +1818,7 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal 0, start["moved"]
     assert_equal false, start["fade"]
     assert_equal 4.0, start["pause"]
-    assert_equal 100, start["rating"]
+    assert_equal 85, start["rating"]
     assert_equal "The end", data["edges"]["end"]["tale_line"]
     assert_equal "closes with the end", data["edges"]["end"]["note"]
   end
@@ -1901,9 +1901,9 @@ class TestLanguagePipeline < Minitest::Test
 
     _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
 
-    # end: low 30 + agree 10 + in range 5 = 45; start capped at 100.
+    # end: low 30 + agree 10 + in range 5 = 45; start 75 + 10 + 5 + 10, capped at 95 (it cuts).
     assert_includes seen[:stderr], "Automatic trim rated 45 (under --ask-review 80): " \
-      "start 100 (in feed range, anchor ok), end 45 (in feed range)"
+      "start 95 (in feed range, anchor ok), end 45 (in feed range)"
     assert_equal 45, story_record["rating"]
   end
 
@@ -1914,9 +1914,9 @@ class TestLanguagePipeline < Minitest::Test
 
     run_story_trim(pipeline)
 
-    # start: 100 - 20 (out of range) - 25 (anchor missed) = 55; end 100 + 5.
-    assert_equal 55, story_record["edges"]["start"]["rating"]
-    assert_equal 55, story_record["rating"]
+    # start: 85 - 20 (out of range) - 25 (anchor missed) = 40; end 85 + 5.
+    assert_equal 40, story_record["edges"]["start"]["rating"]
+    assert_equal 40, story_record["rating"]
   end
 
   def test_plan_story_trim_unreadable_feed_history_is_logged_not_counted
@@ -1932,7 +1932,7 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal [], seen[:calls][:marks].first[:examples]
     assert_empty pipeline.warnings
     assert @logger.messages.any? { it.include?("Feed trim history unreadable") }, @logger.messages.inspect
-    assert_equal 100, story_record["rating"]
+    assert_equal 85, story_record["rating"]
   end
 
   def test_trim_source_audio_ask_nothing_low_rating_still_cuts_with_one_counted_warning
@@ -2175,19 +2175,19 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
-  # P28-3: 100 means every cut is reviewed, the top rating included.
-  def test_trim_source_audio_ask_review_100_reviews_a_cut_rated_100
+  # P28-3: 100 means every cut is reviewed, whatever its rating.
+  def test_trim_source_audio_ask_review_100_reviews_every_cut
     pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
 
     _result, seen = run_story_trim(pipeline, inputs: ["\n"])
 
     assert_equal 1, seen[:previews].length
-    assert_includes seen[:stderr], "Automatic trim rated 100 (--ask-review 100 reviews every cut)"
+    assert_includes seen[:stderr], "Automatic trim rated 85 (--ask-review 100 reviews every cut)"
     assert_equal "reviewed", story_record["method"]
   end
 
-  def test_trim_source_audio_ask_review_99_passes_a_cut_rated_100
-    pipeline, _source = build_listening_pipeline(options: {ask_review: 99})
+  def test_trim_source_audio_ask_review_n_passes_a_cut_rated_n
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 85})
 
     _result, seen = run_story_trim(pipeline)
 

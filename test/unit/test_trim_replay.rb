@@ -92,17 +92,17 @@ class TestTrimReplay < Minitest::Test
     assert_equal "same", a[:end][:lines]
     assert_in_delta 0.1, a[:start][:time_diff]
     assert_in_delta(-0.4, a[:end][:time_diff])
-    assert_equal({start: 90, end: 75, cut: 75}, a[:rating])
+    assert_equal({start: 75, end: 60, cut: 60}, a[:rating])
     assert_equal [{line: 0, tag: "hard", kept_by: "manual"}], b[:start][:lines]
     assert_equal [{line: 3, tag: "tale", kept_by: "plan"}], b[:end][:lines]
-    assert_equal({start: 45, end: 55, cut: 45}, b[:rating])
+    assert_equal({start: 40, end: 40, cut: 40}, b[:rating])
     assert_equal({start: true, end: false}, b[:agree])
     refute b[:plan_drops_tale]
     refute b[:manual_drops_tale]
 
     text = out.string
-    assert_match(/^demo-2026-01-01\s+75\s+start same \(\+0\.10s high moved 1\)\s+end same \(-0\.40s high fade\)$/, text)
-    assert_match(/^demo-2026-01-02\s+45\s+start 0 hard\/manual \(\+1\.05s medium fade\)\s+end 3 tale\/plan \(\+1\.50s high disagree\)$/, text)
+    assert_match(/^demo-2026-01-01\s+60\s+start same \(\+0\.10s high moved 1\)\s+end same \(-0\.40s high fade\)$/, text)
+    assert_match(/^demo-2026-01-02\s+40\s+start 0 hard\/manual \(\+1\.05s medium fade\)\s+end 3 tale\/plan \(\+1\.50s high disagree\)$/, text)
   end
 
   def test_run_prints_call_counts_feed_summary_and_totals
@@ -126,18 +126,18 @@ class TestTrimReplay < Minitest::Test
   # P26-4: per band, the cuts that drop a tale line; per review threshold,
   # what a review would have caught and what it would have let through.
   def test_run_prints_plan_drops_tale_per_band_and_threshold_lines
-    # Bear marked twice the same, all high: rated 75 although its start
+    # Bear marked twice the same, all high: rated 60 although its start
     # differs from the manual cut.
     bear = MARK_B1.merge(start_confidence: "high")
     @agent = FakeAgent.new("Fox" => [MARK_A, MARK_A], "Bear" => [bear, bear])
     rows, text = build_replay.then { |replay, out| [replay.run, out.string] }
 
-    assert_equal [75, 75], rows.map { it[:rating][:cut] }
+    assert_equal [60, 60], rows.map { it[:rating][:cut] }
     refute rows[1][:start][:lines] == "same"
     assert_match(/^rating\s+episodes both-same plan-drops-tale$/, text)
     assert_match(/^\s*60-79\s+2\s+1\s+0$/, text)
     assert_includes text, "threshold 60 → reviewed 0 of 2, unreviewed with a difference 1\n"
-    assert_includes text, "threshold 70 → reviewed 0 of 2, unreviewed with a difference 1\n"
+    assert_includes text, "threshold 70 → reviewed 2 of 2, unreviewed with a difference 0\n"
     assert_includes text, "threshold 80 → reviewed 2 of 2, unreviewed with a difference 0\n"
     assert_includes text, "threshold 90 → reviewed 2 of 2, unreviewed with a difference 0\n"
   end
@@ -176,7 +176,7 @@ class TestTrimReplay < Minitest::Test
     assert_equal 5, row[:feed_records]
     assert_equal({in_feed_range: true, anchor: nil}, row[:feed_inputs][:start])
     assert_equal({in_feed_range: true, anchor: nil}, row[:feed_inputs][:end])
-    assert_equal({start: 95, end: 80, cut: 80}, row[:rating])
+    assert_equal({start: 80, end: 65, cut: 65}, row[:rating])
     examples = @agent.calls.first[:examples]
     assert_equal 3, examples.length
     assert_match(/\AEarlier 5 \(reviewed\)/, examples.first)
@@ -190,7 +190,7 @@ class TestTrimReplay < Minitest::Test
 
     assert_equal 4, row[:feed_records]
     assert_nil row[:feed_inputs][:start][:in_feed_range]
-    assert_equal({start: 90, end: 75, cut: 75}, row[:rating])
+    assert_equal({start: 75, end: 60, cut: 60}, row[:rating])
   end
 
   def test_run_out_of_range_cut_is_marked_and_penalised
@@ -201,7 +201,7 @@ class TestTrimReplay < Minitest::Test
 
     # duration 60: the planned tail is ~40 s, far outside 5.5..6.5 (+3)
     assert_equal false, rows.first[:feed_inputs][:end][:in_feed_range]
-    assert_equal 55, rows.first[:rating][:end]
+    assert_equal 40, rows.first[:rating][:end]
     assert_match(/end same \([^)]*out of feed range\)/, text)
   end
 
@@ -212,10 +212,10 @@ class TestTrimReplay < Minitest::Test
 
     fox_calls = @agent.calls.select { it[:title] == "Fox" }
     assert_equal [{starts_after: "line 0", ends_with: "LINE 3."}] * 2, fox_calls.map { it[:anchors] }
-    assert_equal({start: 100, end: 85, cut: 85}, rows[0][:rating])
+    assert_equal({start: 85, end: 70, cut: 70}, rows[0][:rating])
     assert_match(/start same \([^)]*anchor ok\)\s+end same \([^)]*anchor ok\)/, text)
     assert_nil @agent.calls.find { it[:title] == "Bear" }[:anchors]
-    assert_equal({start: 45, end: 55, cut: 45}, rows[1][:rating])
+    assert_equal({start: 40, end: 40, cut: 40}, rows[1][:rating])
     assert_includes text, "anchors: other.example/feed/extra: no configured feed matched; none applied"
   end
 
@@ -223,7 +223,7 @@ class TestTrimReplay < Minitest::Test
     feeds = [{url: "https://host.example/storyshow/rss", starts_after: "nowhere said"}]
     rows, text = build_replay(only: ["demo-2026-01-01"], feeds: feeds).then { |replay, out| [replay.run, out.string] }
 
-    assert_equal({start: 65, end: 75, cut: 65}, rows[0][:rating])
+    assert_equal({start: 50, end: 60, cut: 50}, rows[0][:rating])
     assert_match(/start same \([^)]*anchor missed\)/, text)
   end
 
@@ -285,7 +285,7 @@ class TestTrimReplay < Minitest::Test
     rows = replay.run
 
     assert_match(/RefusalError/, rows[0][:error])
-    assert_equal 45, rows[1][:rating][:cut]
+    assert_equal 40, rows[1][:rating][:cut]
     assert_match(/^demo-2026-01-01\s+ERROR/, out.string)
     assert_match(/^TOTAL\s+1\s+0\s+0\s+0$/, out.string)
     assert_includes out.string, "errors: 1"

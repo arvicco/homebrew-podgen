@@ -16,8 +16,18 @@
 #                  with too little history (see feed_inputs)
 #   anchor:        true/false when the feed's configured phrase is/is not
 #                  where it belongs; nil when none is configured
+#   cuts:          false when the edge removes no audio (the kept span
+#                  reaches the file's start/end); anything else caps the
+#                  rating at CUT_CAP
 module TrimRating
-  CONFIDENCE = {"high" => 90, "medium" => 60, "low" => 30}.freeze
+  # Calibrated on replays against human-made cuts (P28-4): an edge marked
+  # with high confidence by two agreeing markings matched the human edge
+  # in 86 % of 350 edges, one marked medium in 64 % of 108 — so those
+  # combinations rate 85 and 65, not 100 and 70.
+  CONFIDENCE = {"high" => 75, "medium" => 55, "low" => 30}.freeze
+  # An edge that removes audio can be wrong however sure the marking is:
+  # it never rates above this.
+  CUT_CAP = 95
   AGREE_BONUS = 10
   DISAGREE_PENALTY = 35
   MOVED_PENALTY = 10
@@ -34,7 +44,7 @@ module TrimRating
   module_function
 
   def edge(confidence: nil, agree: nil, moved: 0, fade: false, tale: true, in_feed_range: nil, anchor: nil,
-    **_later_inputs)
+    cuts: true, **_later_inputs)
     score = CONFIDENCE.fetch(confidence.to_s, CONFIDENCE["low"])
     score += AGREE_BONUS if agree == true
     score -= DISAGREE_PENALTY if agree == false
@@ -45,7 +55,17 @@ module TrimRating
     score += ANCHOR_BONUS if anchor == true
     score -= ANCHOR_PENALTY if anchor == false
     score = [score, NOT_TALE_CAP].min if tale == false
+    score = [score, CUT_CAP].min unless cuts == false
     score.clamp(0, 100)
+  end
+
+  # Whether the planned edge removes audio: the start when the skip is
+  # past the file's start, the end when the cut point is before its end
+  # (CUT_SLACK seconds of rounding either way).
+  CUT_SLACK = 0.05
+
+  def cuts?(plan, side, duration)
+    (side.to_sym == :start) ? plan[:skip].to_f > CUT_SLACK : plan[:cut_point].to_f < duration.to_f - CUT_SLACK
   end
 
   # rate(start: {...}, end: {...}) => { start:, end:, cut: }
