@@ -64,6 +64,54 @@ class TestSpokenLines < Minitest::Test
     assert_equal "むかしむかし。", Transcription::SpokenLines.build(words, language: "ja")[:lines][0][:text]
   end
 
+  # P28-2: a pause inside a sentence ends the line, so a hand-over phrase
+  # and the tale's first words are separate lines the marker can tell apart.
+  def w(text, start, stop) = {"text" => text, "start" => start, "end" => stop, "type" => "word"}
+
+  def test_build_pause_after_a_colon_ends_the_line
+    handover = [w("And", 70.2, 70.3), w("it", 70.4, 70.8), w("goes:", 70.9, 71.3),
+      w("It", 74.5, 74.8), w("all", 74.9, 75.8), w("began.", 76.3, 76.6)]
+
+    lines = Transcription::SpokenLines.build(handover, language: "en")[:lines]
+
+    assert_equal [{index: 0, text: "And it goes:", start: 70.2, end: 71.3},
+      {index: 1, text: "It all began.", start: 74.5, end: 76.6}], lines
+  end
+
+  def test_build_colon_without_a_pause_stays_in_the_line
+    quick = [w("He", 1.0, 1.2), w("said:", 1.3, 1.6), w("go", 1.9, 2.1), w("home.", 2.2, 2.6)]
+
+    lines = Transcription::SpokenLines.build(quick, language: "en")[:lines]
+
+    assert_equal ["He said: go home."], lines.map { it[:text] }
+  end
+
+  def test_build_long_pause_without_punctuation_ends_the_line
+    slow = [w("And", 1.0, 1.2), w("so", 1.3, 1.6), w("it", 3.1, 3.3), w("began.", 3.4, 3.9)]
+
+    lines = Transcription::SpokenLines.build(slow, language: "en")[:lines]
+
+    assert_equal ["And so", "it began."], lines.map { it[:text] }
+  end
+
+  def test_build_comma_pause_under_the_long_pause_stays_in_the_line
+    list = [w("A", 1.0, 1.2), w("truck,", 1.3, 1.6), w("a", 3.0, 3.1), w("duck.", 3.2, 3.6)]
+
+    lines = Transcription::SpokenLines.build(list, language: "en")[:lines]
+
+    assert_equal ["A truck, a duck."], lines.map { it[:text] }
+  end
+
+  def test_build_audio_event_inside_a_pause_does_not_hide_it
+    tokens = [w("And", 1.0, 1.2), w("so:", 1.3, 1.6),
+      {"text" => "(music)", "start" => 1.7, "end" => 2.9, "type" => "audio_event"},
+      w("it", 3.0, 3.3), w("began.", 3.4, 3.9)]
+
+    lines = Transcription::SpokenLines.build(tokens, language: "en")[:lines]
+
+    assert_equal ["And so:", "it began."], lines.map { it[:text] }
+  end
+
   def test_build_empty_words_returns_empty
     assert_equal({lines: [], events: []}, Transcription::SpokenLines.build([]))
   end
