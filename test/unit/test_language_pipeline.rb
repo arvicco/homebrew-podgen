@@ -2008,37 +2008,105 @@ class TestLanguagePipeline < Minitest::Test
       marking: story_marking.merge(in_language: false))
   end
 
-  def test_run_screening_rejection_is_one_error_exit_1_and_nothing_recorded
-    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal},
-      config: build_config(skip: 38.0))
-    engine, agent, = story_doubles(marking: story_marking.merge(tale: false, in_language: false))
+  # Runs the whole pipeline up to the trim: every candidate in +episodes+
+  # is "acquired" in turn, marked with the next entry of +markings+ (one
+  # per candidate), and the run stops after the trim step.
+  def run_screened(pipeline, episodes:, markings:)
+    queue = episodes.dup
+    per_source = markings.flat_map { [it] * PodgenCLI::LanguagePipeline::STORY_MARKINGS }
+    engine, agent, = story_doubles(marking: -> { per_source.shift })
+    seen = {excluded: [], trims: 0, acquired: []}
+    source = Object.new
+    source.define_singleton_method(:exclude_url!) { |url| seen[:excluded] << url }
+    pipeline.instance_variable_set(:@episode_source, source)
     pipeline.define_singleton_method(:story_engine) { engine }
     pipeline.define_singleton_method(:story_agent) { agent }
+    pipeline.define_singleton_method(:acquire_episode) do
+      return 1 if queue.empty?
+      @episode = queue.shift
+      seen[:acquired] << @episode[:title]
+      nil
+    end
+    pipeline.define_singleton_method(:discover_transcript) { throw :trimmed }
     fake_assembler = Object.new
     fake_assembler.define_singleton_method(:probe_duration) { |_p| 300.0 }
+    fake_assembler.define_singleton_method(:fade_edges) { |_path, out, **| out }
     fake_trimmer = Object.new
-    fake_trimmer.define_singleton_method(:apply_trim) { |*_a, **_k| flunk "a rejected source is never trimmed" }
+    fake_trimmer.define_singleton_method(:apply_trim) do |path, **|
+      seen[:trims] += 1
+      path
+    end
     fake_trimmer.define_singleton_method(:temp_files) { [] }
-    code = nil
-    stderr = nil
     AudioAssembler.stub(:new, fake_assembler) do
       AudioTrimmer.stub(:new, fake_trimmer) do
         pipeline.stub(:validate_image_options, nil) do
-          pipeline.stub(:acquire_episode, nil) do
-            pipeline.stub(:setup_staging, nil) do
-              _, stderr = capture_io { code = pipeline.run }
-            end
+          pipeline.stub(:setup_staging, nil) do
+            _, seen[:stderr] = capture_io { seen[:code] = catch(:trimmed) { pipeline.run } }
           end
         end
       end
     end
+    seen
+  end
 
-    assert_equal 1, code
+  def candidate(n) = {title: "Tale #{n}", audio_url: "https://feed.example/tale-#{n}.mp3"}
+
+  NOT_A_TALE = {tale: false, in_language: false}.freeze
+
+  # P28-5: an RSS pick that fails the screening is excluded and the next
+  # candidate is drawn, as for a skipped duplicate.
+  def test_run_screening_rejection_of_an_rss_pick_excludes_it_and_draws_the_next
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal})
+
+    seen = run_screened(pipeline, episodes: [candidate(1), candidate(2)],
+      markings: [story_marking.merge(NOT_A_TALE), story_marking])
+
+    assert_nil seen[:code], "the run went on past the trim"
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal ["https://feed.example/tale-1.mp3"], seen[:excluded]
+    assert_equal 1, seen[:trims]
+    assert_empty @logger.errors
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "Source rejected by screening — \"Tale 1\""
+    assert_includes pipeline.warnings.first, "not a story (opens with the formula); not in "
+    assert_equal "auto", story_record["method"]
+  end
+
+  def test_run_screening_rejection_of_every_pick_stops_at_the_pick_limit_with_an_error
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal})
+    limit = PodgenCLI::LanguagePipeline::MAX_GONE_PICKS
+
+    seen = run_screened(pipeline, episodes: (1..limit + 2).map { candidate(it) },
+      markings: [story_marking.merge(NOT_A_TALE)] * (limit + 2))
+
+    assert_equal 1, seen[:code]
+    assert_equal limit, seen[:acquired].length
+    assert_equal limit, seen[:excluded].length
+    assert_equal 0, seen[:trims]
+    assert_equal 1, @logger.errors.length, @logger.errors.inspect
+    assert_includes @logger.errors.first, "Source rejected by screening — \"Tale #{limit}\""
+    assert_includes seen[:stderr], "  - not a story"
+    refute Dir.exist?(archive_root), "nothing archived"
+  end
+
+  # A named file has no next candidate: one error, exit 1, nothing
+  # excluded or recorded.
+  def test_run_screening_rejection_of_a_named_file_is_one_error_exit_1_and_nothing_recorded
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal, file: "tale.mp3"},
+      config: build_config(skip: 38.0))
+
+    seen = run_screened(pipeline, episodes: [candidate(1), candidate(2)],
+      markings: [story_marking.merge(NOT_A_TALE), story_marking])
+
+    assert_equal 1, seen[:code]
+    assert_equal ["Tale 1"], seen[:acquired]
+    assert_empty seen[:excluded]
+    assert_equal 0, seen[:trims]
     assert_equal 1, @logger.errors.length, @logger.errors.inspect
     assert_includes @logger.errors.first, "Source rejected by screening"
     assert_includes @logger.errors.first, "not a story (opens with the formula); not in "
-    assert_includes stderr, "Source rejected by screening"
-    assert_includes stderr, "  - not a story"
+    assert_includes seen[:stderr], "Source rejected by screening"
+    assert_includes seen[:stderr], "  - not a story"
     assert_empty pipeline.warnings
     refute Dir.exist?(archive_root), "nothing archived"
   end

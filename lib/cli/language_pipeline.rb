@@ -76,11 +76,9 @@ module PodgenCLI
       code = validate_image_options
       return code if code
 
-      code = acquire_episode
+      code = acquire_trimmed_source
       return code if code
 
-      setup_staging
-      return 0 if trim_source_audio == :excluded
       discover_transcript
       transcribe
       clean_or_generate_description(@episode, @reconciled_text || @transcription_result[:text])
@@ -96,7 +94,7 @@ module PodgenCLI
 
       log_completion
       0
-    rescue StoryScreen::Rejected => e # fatal: the source failed the screening; one error, nothing produced or recorded
+    rescue StoryScreen::Rejected => e # fatal: a named file or URL, or the last allowed pick, failed the screening
       logger.error("Source rejected by screening — \"#{@episode[:title]}\" (#{@episode[:audio_url]}): #{e.message}")
       unless @options[:verbosity] == :quiet
         $stderr.puts "\n✗ Source rejected by screening: \"#{@episode[:title]}\""
@@ -116,6 +114,30 @@ module PodgenCLI
     private
 
     attr_reader :logger
+
+    # Acquires a source and trims it. An RSS pick that fails the screening
+    # (P28-5) is excluded like a skipped duplicate and the next candidate is
+    # drawn, at most MAX_GONE_PICKS picks per run; a named file or URL has
+    # no next candidate, so its rejection ends the run. Returns nil to go
+    # on, or an exit code.
+    def acquire_trimmed_source
+      code = acquire_episode
+      return code if code
+
+      setup_staging
+      return 0 if trim_source_audio == :excluded
+      nil
+    rescue StoryScreen::Rejected => e
+      raise if @local_file || @youtube_url
+      warn!("Source rejected by screening — \"#{@episode[:title]}\" (#{@episode[:audio_url]}): #{e.message}")
+      exclude_current_episode!
+      @gone_picks = (@gone_picks || 0) + 1
+      raise if @gone_picks >= MAX_GONE_PICKS
+      logger.log("Picking the next candidate")
+      @rss_episode_image = nil
+      @story = nil
+      retry
+    end
 
     def setup_staging
       FileUtils.rm_rf(@staging_dir)
