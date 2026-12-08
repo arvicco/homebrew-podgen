@@ -1950,6 +1950,73 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
+  # P28-6: the words of the story pre-pass give the Scribe transcript of
+  # the kept part; the transcription step does not request it again.
+  def story_words
+    STORY_LINES.flat_map do |line|
+      [{"text" => line[:text], "start" => line[:start], "end" => line[:end], "type" => "word"},
+        {"text" => " ", "start" => line[:end], "end" => line[:end], "type" => "spacing"}]
+    end
+  end
+
+  def manager_kwargs_after_story_trim(pipeline, **run)
+    run_story_trim(pipeline, **run)
+    passed = nil
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      {all: {}, errors: {}, reconciled: "text", primary: {text: "raw"}}
+    end
+    pipeline.instance_variable_get(:@config).define_singleton_method(:transcription_engines) { %w[elab groq] }
+    Transcription::EngineManager.stub(:new, ->(**kw) { passed = kw; fake_manager }) do
+      pipeline.send(:transcribe_audio, "/fake/trimmed.mp3")
+    end
+    passed
+  end
+
+  def test_transcribe_audio_after_a_story_trim_reuses_the_pre_pass_words_for_scribe
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+    words = story_words
+
+    passed = manager_kwargs_after_story_trim(pipeline,
+      lines: -> { {text: "", lines: STORY_LINES, events: [], words: words} })
+
+    reused = passed[:precomputed].fetch("elab")
+    kept = STORY_LINES.select { it[:start] >= 9.7 && it[:end] <= 203.5 }
+    assert_equal kept.map { it[:text] }.join(" "), reused[:text]
+    assert_in_delta kept.first[:start] - 9.7, reused[:segments].first[:start]
+    assert_operator reused[:segments].last[:end], :<=, 203.5 - 9.7 + 0.001
+  end
+
+  def test_transcribe_audio_after_a_story_trim_without_words_requests_scribe_as_before
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+
+    passed = manager_kwargs_after_story_trim(pipeline)
+
+    refute passed.key?(:precomputed), passed.inspect
+  end
+
+  # --ask-trim has no pre-pass: nothing is transcribed before the cut and
+  # the transcription step asks every engine as before.
+  def test_ask_trim_runs_no_pre_pass_and_hands_the_manager_nothing_precomputed
+    pipeline, _source = build_listening_pipeline
+    pipeline.define_singleton_method(:story_engine) { flunk "--ask-trim never transcribes before the cut" }
+    pipeline.define_singleton_method(:story_agent) { flunk "--ask-trim never marks the story" }
+    run_listening_trim(pipeline, ["10", "1:00"])
+    passed = nil
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      {all: {}, errors: {}, reconciled: "text", primary: {text: "raw"}}
+    end
+    pipeline.instance_variable_get(:@config).define_singleton_method(:transcription_engines) { %w[elab groq] }
+
+    Transcription::EngineManager.stub(:new, ->(**kw) { passed = kw; fake_manager }) do
+      pipeline.send(:transcribe_audio, "/fake/trimmed.mp3")
+    end
+
+    refute passed.key?(:precomputed), passed.inspect
+    assert_nil pipeline.instance_variable_get(:@story)
+  end
+
   # A 420 s source whose marking keeps one 5 s line: the plan keeps
   # 99.7-105.5, 5.8 s, under 20 % of the source.
   SHORT_STORY_LINES = [

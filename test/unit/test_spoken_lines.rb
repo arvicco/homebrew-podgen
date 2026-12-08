@@ -116,6 +116,46 @@ class TestSpokenLines < Minitest::Test
     assert_equal({lines: [], events: []}, Transcription::SpokenLines.build([]))
   end
 
+  # P28-6: the pre-pass keeps its words, and the transcript of a kept part
+  # is built from them, so that part is not sent to the engine again.
+  def test_result_from_words_is_the_transcribe_result_of_the_kept_part
+    result = Transcription::ElevenlabsEngine.result_from_words(words, from: 4.4, to: 6.0, language: "en")
+
+    assert_equal "Once upon a time.", result[:text]
+    assert_equal 1, result[:segments].length
+    segment = result[:segments].first
+    assert_equal "Once upon a time.", segment[:text]
+    assert_in_delta 0.1, segment[:start]
+    assert_in_delta 1.3, segment[:end]
+    assert_in_delta 0.0, segment[:no_speech_prob]
+    assert_in_delta 0.1, result[:speech_start]
+    assert_in_delta 1.3, result[:speech_end]
+  end
+
+  def test_result_from_words_whole_file_matches_the_engine_segments
+    saved = ENV["ELEVENLABS_API_KEY"]
+    ENV["ELEVENLABS_API_KEY"] = "test-key"
+    engine = Transcription::ElevenlabsEngine.new(language: "en")
+    body = JSON.parse(File.read(FIXTURE))
+    engine.define_singleton_method(:request_words) { |_path| body }
+    audio = Tempfile.new(["src", ".mp3"])
+    audio.write("x")
+    audio.flush
+
+    direct = engine.transcribe(audio.path)
+    rebuilt = Transcription::ElevenlabsEngine.result_from_words(body["words"], from: 0.0, to: 12.0, language: "en")
+
+    assert_equal direct.except(:text), rebuilt.except(:text)
+    assert_equal body["words"].map { it["text"] }.join, rebuilt[:text]
+  ensure
+    audio&.close!
+    saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
+  end
+
+  def test_result_from_words_no_token_in_the_part_is_nil
+    assert_nil Transcription::ElevenlabsEngine.result_from_words(words, from: 100.0, to: 110.0, language: "en")
+  end
+
   def test_transcribe_lines_returns_lines_events_and_text
     saved = ENV["ELEVENLABS_API_KEY"]
     ENV["ELEVENLABS_API_KEY"] = "test-key"
@@ -131,6 +171,7 @@ class TestSpokenLines < Minitest::Test
     assert_equal 2, result[:lines].length
     assert_equal 3, result[:events].length
     assert_equal body["text"], result[:text]
+    assert_equal body["words"], result[:words]
   ensure
     audio&.close!
     saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")

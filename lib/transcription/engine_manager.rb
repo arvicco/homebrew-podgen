@@ -15,11 +15,14 @@ module Transcription
       "groq" => GroqEngine
     }.freeze
 
-    def initialize(engine_codes:, language: "sl", target_language: nil, logger: nil)
+    # precomputed: { code => a #transcribe result the caller already holds };
+    # that engine is not asked again (P28-6).
+    def initialize(engine_codes:, language: "sl", target_language: nil, logger: nil, precomputed: {})
       @engine_codes = engine_codes
       @language = language
       @target_language = target_language
       @logger = logger
+      @precomputed = precomputed
     end
 
     # Single engine: returns { text:, segments:, speech_start:, speech_end:, cleaned: }
@@ -27,7 +30,7 @@ module Transcription
     # Optional captions: plain text from YouTube auto-captions (used as reference)
     def transcribe(audio_path, captions: nil)
       if @engine_codes.length == 1
-        result = build_engine(@engine_codes.first).transcribe(audio_path)
+        result = run_engine(@engine_codes.first, audio_path)
         result[:cleaned] = run_cleanup(result[:text], captions: captions)
         result
       else
@@ -45,10 +48,9 @@ module Transcription
       threads = @engine_codes.map do |code|
         Thread.new(code) do |c|
           Thread.current[:engine] = c
-          engine = build_engine(c)
           log("Starting engine: #{c}")
           start = Time.now
-          result = engine.transcribe(audio_path)
+          result = run_engine(c, audio_path)
           lock.synchronize { results[c] = result }
           elapsed = (Time.now - start).round(2)
           log("Engine '#{c}' completed in #{elapsed}s")
@@ -94,6 +96,14 @@ module Transcription
       end
 
       comparison
+    end
+
+    def run_engine(code, audio_path)
+      held = @precomputed[code]
+      return build_engine(code).transcribe(audio_path) unless held
+
+      log("Engine '#{code}': using the transcript already held, no second request")
+      held
     end
 
     def run_cleanup(text, captions: nil)

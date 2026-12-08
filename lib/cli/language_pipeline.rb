@@ -136,6 +136,7 @@ module PodgenCLI
       logger.log("Picking the next candidate")
       @rss_episode_image = nil
       @story = nil
+      @prepass_transcript = nil
       retry
     end
 
@@ -390,8 +391,29 @@ module PodgenCLI
       skip, cut = result || configured_trim
       snip = @options[:snip]
       archive_kept_pair(skip, cut, snip) if @trim_method
+      @prepass_transcript = prepass_transcript(skip, cut, snip)
       @source_audio_path = @trimmer.apply_trim(@source_audio_path, skip: skip, cut: cut, snip: snip)
       fade_story_edges
+    end
+
+    # The Scribe transcript of the audio about to be kept, built from the
+    # words of the story pre-pass (P28-6), so the transcription step does
+    # not request it again. nil (the engine is asked as usual) without a
+    # pre-pass, or when the trim keeps more than one piece (a snip).
+    def prepass_transcript(skip, cut, snip)
+      words = @story && @story[:words]
+      return nil unless words&.any? && @source_duration
+
+      total = @source_duration.to_f
+      keeps = AudioTrimmer.keep_segments(total, skip: skip, cut: cut, snip: snip)
+      return nil if keeps.length > 1
+
+      from, to = keeps.empty? ? [0.0, total] : [keeps.first.from, keeps.first.to]
+      Transcription::ElevenlabsEngine.result_from_words(words, from: from, to: to,
+        language: @config.transcription_language)
+    rescue => e # skippable: the engine is asked for the trimmed audio as before
+      logger.log("Pre-pass words not reusable (#{e.class}: #{e.message}); transcribing the trimmed audio")
+      nil
     end
 
     # The skip/cut a flag-less run uses: CLI, then per-feed, then show config.
@@ -631,7 +653,8 @@ module PodgenCLI
                 fade: plan[side][:fade], tale: marking[:tale], cuts: TrimRating.cuts?(plan, side, duration),
                 **feed_inputs[side]}]
       end)
-      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating, feed_inputs: feed_inputs}
+      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating, feed_inputs: feed_inputs,
+       words: transcript[:words]}
     end
 
     # { profile:, examples: } of the episode's feed, leaving out any record
@@ -1229,11 +1252,13 @@ module PodgenCLI
       raise "Language pipeline requires ## Transcription Language in guidelines.md" unless language
 
       engine_codes = @config.transcription_engines
+      held = @prepass_transcript ? {precomputed: {"elab" => @prepass_transcript}} : {}
       manager = Transcription::EngineManager.new(
         engine_codes: engine_codes,
         language: language,
         target_language: @config.target_language,
-        logger: logger
+        logger: logger,
+        **held
       )
       result = manager.transcribe(audio_path, captions: captions)
 
