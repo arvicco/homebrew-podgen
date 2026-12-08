@@ -325,4 +325,18 @@ class TestTrimReplay < Minitest::Test
     assert rows[0][:plan_drops_tale]
     assert rows[0][:manual_drops_tale]
   end
+
+  # P28-1: the replay shows what the screening would have said.
+  def test_run_screen_verdict_per_row_and_in_the_summary
+    @agent = FakeAgent.new("Fox" => [MARK_A, MARK_A.merge(tale: false, start_note: "an ad only")],
+      "Bear" => [MARK_B1, MARK_B2])
+    replay, out = build_replay
+    rows = replay.run
+
+    assert_equal ["not a story (an ad only)"], rows[0][:screen]
+    assert_empty rows[1][:screen]
+    assert_match(/^demo-2026-01-01 .*SCREEN REJECTS: not a story \(an ad only\)$/, out.string)
+    refute_match(/^demo-2026-01-02 .*SCREEN/, out.string)
+    assert_includes out.string, "screen rejects: 1 of 2"
+  end
 end

@@ -7,6 +7,7 @@ require_relative "yaml_loader"
 require_relative "trim_planner"
 require_relative "trim_rating"
 require_relative "trim_feed_profile"
+require_relative "story_screen"
 
 # Replays automatic story-boundary trimming over the listening archive's
 # kept pairs (<basename>.source.<ext> + <basename>.trim.yml, see
@@ -155,7 +156,8 @@ class TrimReplay
      plan_drops_tale: lines.each_index.any? { !it.between?(kept[:first], kept[:last]) && inside_any.call(it) },
      manual_drops_tale: lines.each_index.any? { !manual[:kept].include?(it) && inside_all.call(it) },
      rating: rating, confidence: {start: marking[:start_confidence], end: marking[:end_confidence]},
-     tale: marking[:tale], feed_inputs: feed_inputs, feed_records: profile[:records]}
+     tale: marking[:tale], feed_inputs: feed_inputs, feed_records: profile[:records],
+     screen: StoryScreen.check(lines: lines, markings: markings, plan: plan, duration: duration, language: @language)}
   end
 
   # Manual window and the lines it keeps (>= half the spoken duration in).
@@ -213,6 +215,7 @@ class TrimReplay
     flags = []
     flags << "PLAN DROPS TALE" if row[:plan_drops_tale]
     flags << "MANUAL DROPS TALE" if row[:manual_drops_tale]
+    flags << "SCREEN REJECTS: #{row[:screen].join("; ")}" if row[:screen].any?
     @out.puts "#{row[:basename].ljust(width)}  #{row[:rating][:cut].to_s.rjust(3)}  " \
       "start #{edge_text(row, :start)}  end #{edge_text(row, :end)}#{"  #{flags.join(" ")}" unless flags.empty?}"
   end
@@ -253,6 +256,7 @@ class TrimReplay
     @out.puts "differences (lines):"
     kinds.each { |kind, n| @out.puts "  #{"#{kind}:".ljust(24)}#{n}" }
     @out.puts "plan drops tale: #{ok.count { it[:plan_drops_tale] }}   manual drops tale: #{ok.count { it[:manual_drops_tale] }}"
+    @out.puts "screen rejects: #{ok.count { it[:screen].any? }} of #{ok.length}"
 
     agreeing = ok.flat_map { |row| [:start, :end].filter_map { row[it][:time_diff].abs if row[it][:lines] == "same" } }
     mean = agreeing.empty? ? "-" : format("%.2fs", agreeing.sum / agreeing.length)

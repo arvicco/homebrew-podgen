@@ -15,8 +15,10 @@ require_relative "../usage_logger"
 #
 #   mark(language:, title:, duration:, lines:, events: [], examples: [], anchors: nil)
 #   => { first:, last:, labels: { index => "soft" | "hard" },
-#        start_confidence:, end_confidence:, start_note:, end_note:, tale: }
+#        start_confidence:, end_confidence:, start_note:, end_note:, tale:,
+#        in_language: }
 #
+# in_language (P28-1) is true/false, or nil when the answer did not say.
 # labels covers EVERY line outside first..last: a line the model left
 # unlabelled, or labelled with anything but soft/hard, is hard. A malformed
 # answer is re-asked once, then raises MalformedAnswerError.
@@ -95,7 +97,8 @@ class StoryBoundaryAgent
 
     {first: first, last: last, labels: labels(data["labels"], first, last, count),
      start_confidence: data["start_confidence"], end_confidence: data["end_confidence"],
-     start_note: data["start_note"].to_s, end_note: data["end_note"].to_s, tale: data["tale"]}
+     start_note: data["start_note"].to_s, end_note: data["end_note"].to_s, tale: data["tale"],
+     in_language: [true, false].include?(data["in_language"]) ? data["in_language"] : nil}
   end
 
   # Every line outside the tale gets a label; anything but soft is hard.
@@ -172,15 +175,18 @@ class StoryBoundaryAgent
         anything in another voice or another language. When unsure, "hard".
 
       Confidence per edge: "high", "medium" or "low", with a short note.
-      "tale" is false when the episode holds no narrated tale, or several;
-      then still give your best span.
+      "tale" is false when the episode holds no narrated tale, or several, or
+      when the lines hold only packaging and none of the tale's text; then
+      still give your best span.
+      "in_language" is false when the tale's lines are in a language other
+      than the Language named in the request; true otherwise.
 
       Reply with ONE JSON object and nothing else:
       {"first": <index of the tale's first line>, "last": <index of its last line>,
        "labels": {"<index>": "soft" | "hard", ...one entry per line outside the tale},
        "start_confidence": "high" | "medium" | "low", "start_note": "<short>",
        "end_confidence": "high" | "medium" | "low", "end_note": "<short>",
-       "tale": true | false}
+       "tale": true | false, "in_language": true | false}
     PROMPT
   end
 end

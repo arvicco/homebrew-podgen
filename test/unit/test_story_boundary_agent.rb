@@ -75,7 +75,7 @@ class TestStoryBoundaryAgent < Minitest::Test
 
     assert_equal({first: 2, last: 3, labels: {0 => "hard", 1 => "soft", 4 => "hard"},
                   start_confidence: "high", end_confidence: "medium",
-                  start_note: "title before", end_note: "closing formula", tale: true}, result)
+                  start_note: "title before", end_note: "closing formula", tale: true, in_language: nil}, result)
     assert_equal 1, client.calls.length
     assert_equal ClaudeModels.for(:story_boundary), client.calls.first[:model]
   end
@@ -199,6 +199,33 @@ class TestStoryBoundaryAgent < Minitest::Test
       "keep it inside the tale and lower end_confidence"
     refute_includes system, "a moral, a closing reflection"
     assert_includes system, "a host's moral or reflection addressed to the listeners"
+  end
+
+  # P28-1: the marker also says whether the tale is in the show's language.
+  def test_mark_in_language_verdict_is_carried
+    agent, = build([GOOD.merge("in_language" => false).to_json, GOOD.merge("in_language" => true).to_json])
+
+    assert_equal false, mark(agent)[:in_language]
+    assert_equal true, mark(agent)[:in_language]
+  end
+
+  def test_mark_in_language_missing_or_unreadable_is_unknown
+    agent, = build([GOOD.merge("in_language" => "yes").to_json])
+
+    assert_nil mark(agent)[:in_language]
+  end
+
+  def test_mark_system_prompt_asks_the_screening_questions
+    agent, client = build([GOOD.to_json])
+
+    mark(agent)
+    system = client.calls.first[:system].gsub(/\s+/, " ")
+
+    assert_includes system, "\"tale\" is false when the episode holds no narrated tale, or several, or when the " \
+      "lines hold only packaging and none of the tale's text"
+    assert_includes system, "\"in_language\" is false when the tale's lines are in a language other than the " \
+      "Language named in the request"
+    assert_includes system, "\"tale\": true | false, \"in_language\": true | false}"
   end
 
   def test_mark_prompt_includes_examples_and_anchors_when_given

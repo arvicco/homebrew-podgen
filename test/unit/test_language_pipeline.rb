@@ -1962,64 +1962,93 @@ class TestLanguagePipeline < Minitest::Test
     story_marking.merge(first: 1, last: 1, labels: {0 => "hard", 2 => "hard"})
   end
 
-  def test_trim_source_audio_ask_nothing_plan_under_the_floor_uses_the_configured_trim_with_a_warning
-    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+  # P28-1: a source that fails the screening ends the run with an error in
+  # either mode — no cut, no prompt, no preview, nothing archived.
+  def assert_story_rejected(pipeline, reason, **run)
+    err = assert_raises(StoryScreen::Rejected) { run_story_trim(pipeline, **run) }
 
-    _result, seen = run_story_trim(pipeline, marking: short_story_marking, lines: SHORT_STORY_LINES, duration: 420.0)
-
-    assert_equal 38.0, seen[:skip]
-    assert_nil seen[:cut]
-    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "0:05.8"
-    assert_includes pipeline.warnings.first, "20 %"
-    assert_includes pipeline.warnings.first, "configured skip/cut"
-    assert_empty seen[:fades]
-    refute Dir.exist?(archive_root), "nothing archived as an automatic cut"
+    assert_match reason, err.message
+    assert_empty pipeline.warnings
+    refute Dir.exist?(archive_root), "nothing archived"
+    err
   end
 
-  def test_trim_source_audio_ask_nothing_plan_under_the_show_min_length_falls_back
+  def test_trim_source_audio_ask_nothing_snippet_of_the_source_is_rejected
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+
+    assert_story_rejected(pipeline, /only 0:13 of the 7:00 source was transcribed as speech/,
+      marking: short_story_marking, lines: SHORT_STORY_LINES, duration: 420.0)
+  end
+
+  def test_trim_source_audio_ask_review_snippet_of_the_source_is_rejected_without_a_prompt
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
+
+    assert_story_rejected(pipeline, /transcribed as speech/,
+      marking: short_story_marking, lines: SHORT_STORY_LINES, duration: 420.0)
+  end
+
+  def test_trim_source_audio_ask_nothing_extract_under_the_show_min_length_is_rejected
     config = build_config_with_length(min: 300, max: 600)
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: config)
 
-    _result, seen = run_story_trim(pipeline, duration: 300.0)
-
-    assert_nil seen[:skip]
-    assert_nil seen[:cut]
-    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "3:13.8"
-    assert_includes pipeline.warnings.first, "min_length"
-    refute Dir.exist?(archive_root)
+    assert_story_rejected(pipeline, /the extracted part is 3:14, under the show's minimum length 5:00/, duration: 300.0)
   end
 
-  def test_story_floor_cut_not_after_the_skip_is_a_reason
-    pipeline = build_pipeline(options: {ask_nothing: true})
-
-    assert_includes pipeline.send(:story_floor, {skip: 50.0, cut_point: 50.0}, 300.0), "not after the skip"
-    assert_nil pipeline.send(:story_floor, {skip: 9.7, cut_point: 203.5}, 300.0)
-  end
-
-  def test_trim_source_audio_ask_review_plan_under_the_floor_forces_the_review
-    pipeline, _source = build_listening_pipeline(options: {ask_review: 0})
-
-    _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: short_story_marking,
-      lines: SHORT_STORY_LINES, duration: 420.0)
-
-    assert_includes seen[:stderr], "review forced"
-    assert_includes seen[:stderr], "20 %"
-    assert_equal 1, seen[:previews].length, "the review screen is shown at rating 100"
-    assert_equal "reviewed", story_record["method"]
-  end
-
-  def test_trim_source_audio_ask_nothing_tale_false_with_a_normal_span_still_cuts_with_a_warning
+  def test_trim_source_audio_ask_nothing_tale_false_is_rejected_as_not_a_story
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
 
-    _result, seen = run_story_trim(pipeline, marking: story_marking.merge(tale: false))
+    assert_story_rejected(pipeline, /\Anot a story \(opens with the formula\)\z/,
+      marking: story_marking.merge(tale: false))
+  end
 
-    assert_in_delta 9.7, seen[:skip]
-    assert_in_delta 203.5, seen[:cut]
-    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "under #{PodgenCLI::LanguagePipeline::LOW_RATING}"
-    assert_equal "auto", story_record["method"]
+  def test_trim_source_audio_ask_review_another_language_is_rejected_without_a_prompt
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
+
+    assert_story_rejected(pipeline, /\Anot in .+ \(opens with the formula\)\z/,
+      marking: story_marking.merge(in_language: false))
+  end
+
+  def test_run_screening_rejection_is_one_error_exit_1_and_nothing_recorded
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal},
+      config: build_config(skip: 38.0))
+    engine, agent, = story_doubles(marking: story_marking.merge(tale: false, in_language: false))
+    pipeline.define_singleton_method(:story_engine) { engine }
+    pipeline.define_singleton_method(:story_agent) { agent }
+    fake_assembler = Object.new
+    fake_assembler.define_singleton_method(:probe_duration) { |_p| 300.0 }
+    fake_trimmer = Object.new
+    fake_trimmer.define_singleton_method(:apply_trim) { |*_a, **_k| flunk "a rejected source is never trimmed" }
+    fake_trimmer.define_singleton_method(:temp_files) { [] }
+    code = nil
+    stderr = nil
+    AudioAssembler.stub(:new, fake_assembler) do
+      AudioTrimmer.stub(:new, fake_trimmer) do
+        pipeline.stub(:validate_image_options, nil) do
+          pipeline.stub(:acquire_episode, nil) do
+            pipeline.stub(:setup_staging, nil) do
+              _, stderr = capture_io { code = pipeline.run }
+            end
+          end
+        end
+      end
+    end
+
+    assert_equal 1, code
+    assert_equal 1, @logger.errors.length, @logger.errors.inspect
+    assert_includes @logger.errors.first, "Source rejected by screening"
+    assert_includes @logger.errors.first, "not a story (opens with the formula); not in "
+    assert_includes stderr, "Source rejected by screening"
+    assert_includes stderr, "  - not a story"
+    assert_empty pipeline.warnings
+    refute Dir.exist?(archive_root), "nothing archived"
+  end
+
+  def test_trim_source_audio_ask_nothing_no_transcribed_lines_is_rejected
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+
+    err = assert_raises(StoryScreen::Rejected) { run_story_trim(pipeline, lines: []) }
+
+    assert_match(/only 0:00 of the 5:00 source was transcribed as speech/, err.message)
   end
 
   def test_trim_source_audio_ask_nothing_marker_failure_uses_the_configured_trim_with_a_warning
@@ -2042,17 +2071,15 @@ class TestLanguagePipeline < Minitest::Test
     end
   end
 
-  def test_trim_source_audio_ask_nothing_engine_failure_or_no_lines_falls_back
-    [-> { raise "Scribe unavailable" }, []].each do |lines|
-      pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+  def test_trim_source_audio_ask_nothing_engine_failure_falls_back
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
 
-      _result, seen = run_story_trim(pipeline, lines: lines)
+    _result, seen = run_story_trim(pipeline, lines: -> { raise "Scribe unavailable" })
 
-      assert_equal 38.0, seen[:skip]
-      assert_nil seen[:cut]
-      assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-      assert_empty seen[:calls][:marks] if lines.respond_to?(:call)
-    end
+    assert_equal 38.0, seen[:skip]
+    assert_nil seen[:cut]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_empty seen[:calls][:marks]
   end
 
   def test_trim_source_audio_ask_nothing_probe_failure_uses_the_configured_trim_with_a_warning
@@ -2206,18 +2233,6 @@ class TestLanguagePipeline < Minitest::Test
 
     assert_equal "auto", story_record["method"]
     assert_empty pipeline.warnings
-  end
-
-  def test_trim_source_audio_ask_review_eof_under_the_floor_uses_the_configured_trim
-    pipeline, _source = build_listening_pipeline(options: {ask_review: 0}, config: build_config(skip: 38.0))
-
-    _result, seen = run_story_trim(pipeline, inputs: [nil], marking: short_story_marking,
-      lines: SHORT_STORY_LINES, duration: 420.0)
-
-    assert_equal 38.0, seen[:skip]
-    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "configured skip/cut"
-    refute File.exist?(File.join(archive_root, "test-2026-03-10.trim.yml"))
   end
 
   # The record the pipeline writes is the record the marker's examples
