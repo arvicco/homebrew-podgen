@@ -44,8 +44,9 @@ module StoryScreen
     reasons = []
     no_tale = markings.find { it[:tale] == false }
     reasons << "not a story (#{note(no_tale)})" if no_tale
-    foreign = markings.find { it[:in_language] == false }
-    reasons << "not in #{language || "the show's language"} (#{note(foreign)})" if foreign
+    if markings.any? { it[:in_language] == false }
+      reasons << "not in #{language || "the show's language"} (the tale's lines are in another language)"
+    end
     bulk = bulk_reason(lines, plan, duration, min_length)
     reasons << bulk if bulk
     reasons

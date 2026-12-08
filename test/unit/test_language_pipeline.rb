@@ -2004,7 +2004,7 @@ class TestLanguagePipeline < Minitest::Test
   def test_trim_source_audio_ask_review_another_language_is_rejected_without_a_prompt
     pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
 
-    assert_story_rejected(pipeline, /\Anot in .+ \(opens with the formula\)\z/,
+    assert_story_rejected(pipeline, /\Anot in .+ \(the tale's lines are in another language\)\z/,
       marking: story_marking.merge(in_language: false))
   end
 

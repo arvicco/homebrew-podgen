@@ -35,9 +35,9 @@ class TestStoryScreen < Minitest::Test
 
   def test_check_any_marking_naming_another_language_fails_the_language_question
     reasons = StoryScreen.check(lines: tale_lines, plan: {skip: 19.7, cut_point: 279.5}, duration: 300.0,
-      language: "Spanish", markings: [good_marking(in_language: false, start_note: "the tale is told in English")])
+      language: "Spanish", markings: [good_marking, good_marking(in_language: false)])
 
-    assert_equal ["not in Spanish (the tale is told in English)"], reasons
+    assert_equal ["not in Spanish (the tale's lines are in another language)"], reasons
   end
 
   def test_check_unknown_language_verdict_does_not_fail
