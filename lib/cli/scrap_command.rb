@@ -84,9 +84,25 @@ module PodgenCLI
         puts
       end
 
+      # Derived files outside episodes/ (P28-8): the outro tail goes with the
+      # episode; the listening archive pair is the cut record of the source
+      # and stays; uploaded copies cannot be removed from here and are named.
+      output_root = File.dirname(episodes_dir)
+      tail_files = Dir.glob(File.join(output_root, "tails", "#{target_base}_tail.*"))
+      archive_pair = Dir.glob(File.join(output_root, "archive", "#{target_base}.{source.*,trim.yml}")).sort
+      uploads = UploadTracker.for_config(config).uploads_of(target_base)
+      regenerate = Dir.exist?(File.join(output_root, "site"))
+
       puts "Files to remove:"
       related_files.each { |f| puts "  #{File.basename(f)}" }
+      tail_files.each { |f| puts "  tails/#{File.basename(f)}" }
       puts
+      puts "Kept (the cut record of this source): #{archive_pair.map { "archive/#{File.basename(it)}" }.join(", ")}" if archive_pair.any?
+      if uploads.any?
+        puts "Uploaded copies stay online (delete them there; their ids leave uploads.yml):"
+        uploads.each { puts "  #{it[:platform]} (#{it[:group]}): #{it[:id]}" }
+      end
+      puts if archive_pair.any? || uploads.any?
 
       # Check if exclusion is available (language pipeline only)
       is_language = config.type == "language"
@@ -102,6 +118,7 @@ module PodgenCLI
       if @dry_run
         puts "[dry-run] Would remove #{related_files.length} file(s) and history entry."
         puts "[dry-run] Would also exclude #{episode_urls.length} URL(s)." if @exclude && can_exclude
+        puts "[dry-run] Would regenerate the site." if regenerate
         return 0
       end
 
@@ -121,7 +138,7 @@ module PodgenCLI
       do_exclude = @exclude || answer == "x"
 
       # Delete files
-      related_files.each do |f|
+      (related_files + tail_files).each do |f|
         File.delete(f)
       end
 
@@ -138,7 +155,10 @@ module PodgenCLI
 
       title = removed ? "\"#{removed['title']}\"" : target_base
       suffix = do_exclude && can_exclude ? " (excluded)" : ""
-      puts "\u2713 Scrapped #{related_files.length} file(s): #{title}#{suffix}"
+      puts "\u2713 Scrapped #{related_files.length + tail_files.length} file(s): #{title}#{suffix}"
+      if regenerate
+        puts "Site regenerated without it (local; the next sync removes the served copies)." if regenerate_site(config)
+      end
       0
     end
 
@@ -221,6 +241,19 @@ module PodgenCLI
       return nil unless parsed
 
       [parsed[:podcast], "#{parsed[:date]}#{parsed[:letter]}"]
+    end
+
+    # The site pages are built from episodes/: rebuilt, the site no longer
+    # holds the episode's page and cover. The feed on disk is NOT rebuilt:
+    # while it lists the scrapped guid, PodcastConfig#episode_basename keeps
+    # that slot taken (P17-1), until the next sync regenerates and serves it.
+    def regenerate_site(config)
+      require_relative File.join(File.expand_path("../..", __dir__), "lib", "site_generator")
+      SiteGenerator.new(config: config, clean: true).generate
+      true
+    rescue => e # skippable: the episode is gone; the next sync regenerates the site
+      $stderr.puts "Warning: site regeneration failed: #{e.class}: #{e.message}"
+      false
     end
 
     def remove_upload_tracking(config, base_name)

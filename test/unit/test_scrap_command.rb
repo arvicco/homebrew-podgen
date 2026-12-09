@@ -123,6 +123,144 @@ class TestScrapCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # P28-8: everything derived from the episode goes with it, and what
+  # scrap cannot remove is named.
+  def scrap_fixture
+    ENV["PODGEN_ROOT"] = @tmpdir
+    pod_dir = File.join(@tmpdir, "podcasts", "scrappod")
+    FileUtils.mkdir_p(pod_dir)
+    File.write(File.join(pod_dir, "guidelines.md"), "## Podcast\n- name: scrappod\n")
+    require "podcast_config"
+    config = PodcastConfig.new("scrappod")
+    FileUtils.mkdir_p(config.episodes_dir)
+    %w[scrappod-2026-03-15.mp3 scrappod-2026-03-10.mp3].each { |f| File.write(File.join(config.episodes_dir, f), "x") }
+    File.write(config.history_path, [
+      {"date" => "2026-03-10", "title" => "D1", "basename" => "scrappod-2026-03-10"},
+      {"date" => "2026-03-15", "title" => "D2", "basename" => "scrappod-2026-03-15"}
+    ].to_yaml)
+    [config, File.dirname(config.episodes_dir)]
+  end
+
+  # Runs scrap of 2026-03-15 with the site regeneration recorded, not performed.
+  def run_scrap(answer: "y\n", options: {})
+    cmd = PodgenCLI::ScrapCommand.new(["scrappod", "2026-03-15"], options)
+    regenerated = []
+    cmd.define_singleton_method(:regenerate_site) { |config| regenerated << config.name }
+    $stdin = StringIO.new(answer)
+    code = nil
+    out, = capture_io { code = cmd.run }
+    [code, out, regenerated]
+  ensure
+    $stdin = STDIN
+  end
+
+  def test_run_removes_the_outro_tail_of_the_episode
+    _config, root = scrap_fixture
+    FileUtils.mkdir_p(File.join(root, "tails"))
+    %w[scrappod-2026-03-15_tail.mp3 scrappod-2026-03-10_tail.mp3 scrappod-2026-03-15a_tail.mp3].each do |f|
+      File.write(File.join(root, "tails", f), "x")
+    end
+
+    code, out, = run_scrap
+
+    assert_equal 0, code
+    assert_equal %w[scrappod-2026-03-10_tail.mp3 scrappod-2026-03-15a_tail.mp3], Dir.children(File.join(root, "tails")).sort
+    assert_includes out, "tails/scrappod-2026-03-15_tail.mp3"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  def test_run_regenerates_the_site_when_the_show_has_one
+    _config, root = scrap_fixture
+    FileUtils.mkdir_p(File.join(root, "site"))
+
+    code, out, regenerated = run_scrap
+
+    assert_equal 0, code
+    assert_equal ["scrappod"], regenerated
+    assert_includes out, "Site regenerated without it"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  # The feed on disk keeps the scrapped guid: that is what keeps the slot
+  # taken until the next sync (see test_podcast_config, P17-1).
+  def test_run_never_rewrites_the_feed_on_disk
+    _config, root = scrap_fixture
+    feed = File.join(root, "feed.xml")
+    File.write(feed, "<rss><guid>scrappod-2026-03-15.mp3</guid></rss>")
+
+    _code, _out, regenerated = run_scrap
+
+    assert_empty regenerated, "a feed alone triggers no regeneration"
+    assert_equal "<rss><guid>scrappod-2026-03-15.mp3</guid></rss>", File.read(feed)
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  def test_run_show_without_a_site_regenerates_nothing
+    scrap_fixture
+
+    _code, _out, regenerated = run_scrap
+
+    assert_empty regenerated
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  def test_run_aborted_or_dry_run_regenerates_nothing_and_says_what_it_would_do
+    _config, root = scrap_fixture
+    FileUtils.mkdir_p(File.join(root, "site"))
+
+    _code, _out, regenerated = run_scrap(answer: "n\n")
+    assert_empty regenerated
+
+    _code, out, regenerated = run_scrap(options: {dry_run: true})
+    assert_empty regenerated
+    assert_includes out, "[dry-run] Would regenerate the site."
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  def test_run_names_the_uploaded_copies_that_stay_online
+    _config, root = scrap_fixture
+    File.write(File.join(root, "uploads.yml"), {
+      "youtube" => {"default" => {"scrappod-2026-03-15" => "vid15", "scrappod-2026-03-10" => "vid10"}},
+      "lingq" => {"777" => {"scrappod-2026-03-15" => 4615}},
+      "youtube_pending" => {"default" => {"scrappod-2026-03-15" => ["captions"]}}
+    }.to_yaml)
+
+    _code, dry, = run_scrap(options: {dry_run: true})
+    code, out, = run_scrap
+
+    [dry, out].each do |text|
+      assert_includes text, "Uploaded copies stay online"
+      assert_includes text, "youtube (default): vid15"
+      assert_includes text, "lingq (777): 4615"
+      refute_includes text, "vid10"
+      refute_includes text, "youtube_pending"
+    end
+    assert_equal 0, code
+    assert_equal({"youtube" => {"default" => {"scrappod-2026-03-10" => "vid10"}}}, YAML.load_file(File.join(root, "uploads.yml")))
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  def test_run_keeps_the_listening_archive_pair_and_says_so
+    _config, root = scrap_fixture
+    FileUtils.mkdir_p(File.join(root, "archive"))
+    pair = %w[scrappod-2026-03-15.source.mp3 scrappod-2026-03-15.trim.yml]
+    pair.each { |f| File.write(File.join(root, "archive", f), "x") }
+
+    code, out, = run_scrap
+
+    assert_equal 0, code
+    assert_equal pair, Dir.children(File.join(root, "archive")).sort
+    assert_includes out, "Kept (the cut record of this source): archive/scrappod-2026-03-15.source.mp3, archive/scrappod-2026-03-15.trim.yml"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   # CRPR: a corrupt uploads.yml fails the scrap before any file or row is removed.
   def test_run_corrupt_uploads_file_fails_before_deleting_anything
     ENV["PODGEN_ROOT"] = @tmpdir

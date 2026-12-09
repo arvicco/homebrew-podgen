@@ -195,7 +195,9 @@ podgen move bajke 2026-05-16d 2026-05-18c                # explicit target suffi
 # Strict — any artifact at the target date is a conflict (no auto-shift).
 podgen move bajke '2026-05-16+' 2026-05-18
 
-# Scrap last episode (delete files + remove from history)
+# Scrap last episode (delete files + remove from history; its outro tail goes too,
+# the site is regenerated without its page, and the ids of its uploaded copies,
+# which stay online, are printed before they leave uploads.yml)
 # The feed on disk is not rewritten by scrap; while it still lists the
 # scrapped episode's <guid>, a same-day regenerate takes the next suffix
 # (2026-03-15 -> 2026-03-15a), so podcast apps never see one guid with new audio.
