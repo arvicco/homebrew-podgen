@@ -36,6 +36,7 @@ require_relative File.join(root, "lib", "trim_planner")
 require_relative File.join(root, "lib", "trim_rating")
 require_relative File.join(root, "lib", "trim_feed_profile")
 require_relative File.join(root, "lib", "story_screen")
+require_relative File.join(root, "lib", "repost_check")
 require_relative File.join(root, "lib", "agents", "story_boundary_agent")
 
 module PodgenCLI
@@ -76,11 +77,9 @@ module PodgenCLI
       code = validate_image_options
       return code if code
 
-      code = acquire_trimmed_source
+      code = acquire_transcribed_source
       return code if code
 
-      discover_transcript
-      transcribe
       clean_or_generate_description(@episode, @reconciled_text || @transcription_result[:text])
       trim_outro
       assemble_episode
@@ -115,17 +114,22 @@ module PodgenCLI
 
     attr_reader :logger
 
-    # Acquires a source and trims it. An RSS pick that fails the screening
-    # (P28-5) is excluded like a skipped duplicate and the next candidate is
-    # drawn, at most MAX_GONE_PICKS picks per run; a named file or URL has
-    # no next candidate, so its rejection ends the run. Returns nil to go
-    # on, or an exit code.
-    def acquire_trimmed_source
+    # Acquires a source, trims and transcribes it. An RSS pick that fails
+    # the screening (P28-5) or repeats a published episode (P28-7: checked
+    # on the tale's lines before the cut, and on the final transcript
+    # before anything is built from it) is excluded like a skipped
+    # duplicate and the next candidate is drawn, at most MAX_GONE_PICKS
+    # picks per run; a named file or URL has no next candidate, so its
+    # rejection ends the run. Returns nil to go on, or an exit code.
+    def acquire_transcribed_source
       code = acquire_episode
       return code if code
 
       setup_staging
       return 0 if trim_source_audio == :excluded
+      discover_transcript
+      transcribe
+      reject_repost!(@reconciled_text || @transcription_result[:text])
       nil
     rescue StoryScreen::Rejected => e
       raise if @local_file || @youtube_url
@@ -137,7 +141,29 @@ module PodgenCLI
       @rss_episode_image = nil
       @story = nil
       @prepass_transcript = nil
+      @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil
       retry
+    end
+
+    # Raises StoryScreen::Rejected when +text+ repeats an episode already
+    # in episodes/ (RepostCheck, P28-7). --force re-processes on purpose
+    # and is not checked.
+    def reject_repost!(text)
+      return if @options[:force] || text.to_s.empty?
+
+      match = repost_check.match(text, except: @base_name)
+      return unless match
+
+      raise StoryScreen::Rejected, ["already published as #{match[:basename]} " \
+        "(#{(match[:overlap] * 100).round} % of the text is the same; --force to process it anyway)"]
+    rescue StoryScreen::Rejected
+      raise
+    rescue => e # skippable: the check reads published transcripts; the episode goes on unchecked
+      warn!("Re-post check failed (#{e.class}: #{e.message}); not checked")
+    end
+
+    def repost_check
+      @repost_check ||= RepostCheck.new(episodes_dir: @config.episodes_dir)
     end
 
     def setup_staging
@@ -646,6 +672,7 @@ module PodgenCLI
       plan = TrimPlanner.plan(lines: lines, marking: marking, duration: duration, min_pause: @config.min_pause)
       StoryScreen.check!(lines: lines, markings: markings, plan: plan, duration: duration, language: language,
         min_length: @config.min_length_seconds)
+      reject_repost!(lines[plan[:kept][:first]..plan[:kept][:last]].to_a.map { it[:text] }.join(" "))
       feed_inputs = TrimRating.feed_inputs(lines: lines, plan: plan, duration: duration, profile: history[:profile],
         anchors: anchors)
       rating = TrimRating.rate(**%i[start end].to_h do |side|

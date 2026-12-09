@@ -2078,10 +2078,10 @@ class TestLanguagePipeline < Minitest::Test
   # Runs the whole pipeline up to the trim: every candidate in +episodes+
   # is "acquired" in turn, marked with the next entry of +markings+ (one
   # per candidate), and the run stops after the trim step.
-  def run_screened(pipeline, episodes:, markings:)
+  def run_screened(pipeline, episodes:, markings:, lines: STORY_LINES)
     queue = episodes.dup
     per_source = markings.flat_map { [it] * PodgenCLI::LanguagePipeline::STORY_MARKINGS }
-    engine, agent, = story_doubles(marking: -> { per_source.shift })
+    engine, agent, = story_doubles(marking: -> { per_source.shift }, lines: lines)
     seen = {excluded: [], trims: 0, acquired: []}
     source = Object.new
     source.define_singleton_method(:exclude_url!) { |url| seen[:excluded] << url }
@@ -2154,6 +2154,105 @@ class TestLanguagePipeline < Minitest::Test
     assert_includes @logger.errors.first, "Source rejected by screening — \"Tale #{limit}\""
     assert_includes seen[:stderr], "  - not a story"
     refute Dir.exist?(archive_root), "nothing archived"
+  end
+
+  # P28-7: re-post detection by the narrated text.
+  def tale_text(seed) = (1..30).map { |i| "#{seed}a#{i} #{seed}b#{i} #{seed}c#{i} #{seed}d#{i} #{seed}e#{i} river." }.join(" ")
+
+  # STORY_LINES with the tale's middle line carrying +seed+'s text.
+  def tale_lines(seed) = STORY_LINES.map { (it[:index] == 3) ? it.merge(text: tale_text(seed)) : it }
+
+  def publish_transcript(basename, body)
+    File.write(File.join(@episodes_dir, "#{basename}_transcript.md"), "# Old title\n\n## Transcript\n\n#{body}\n")
+  end
+
+  def test_run_tale_already_published_is_excluded_before_the_cut_and_the_next_is_drawn
+    publish_transcript("test-2026-01-01", "Once upon a time #{tale_text("red")} The end")
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal})
+    sources = [tale_lines("red"), tale_lines("blue")]
+
+    seen = run_screened(pipeline, episodes: [candidate(1), candidate(2)], markings: [story_marking, story_marking],
+      lines: -> { {text: "", lines: sources.shift, events: []} })
+
+    assert_nil seen[:code], "the run went on past the trim"
+    assert_equal ["https://feed.example/tale-1.mp3"], seen[:excluded]
+    assert_equal 1, seen[:trims], "the re-post is never cut"
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "\"Tale 1\""
+    assert_includes pipeline.warnings.first, "already published as test-2026-01-01 (100 % of the text is the same"
+  end
+
+  def test_run_force_does_not_check_for_a_repost
+    publish_transcript("test-2026-01-01", "Once upon a time #{tale_text("red")} The end")
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, force: true, verbosity: :normal})
+
+    seen = run_screened(pipeline, episodes: [candidate(1)], markings: [story_marking], lines: tale_lines("red"))
+
+    assert_nil seen[:code]
+    assert_empty seen[:excluded]
+    assert_equal 1, seen[:trims]
+  end
+
+  # Whatever the trim path (here a flag-less run with no pre-pass), the
+  # final transcript is checked before anything is built from it.
+  def run_transcribed(pipeline, episodes:, transcripts:)
+    queue = episodes.dup
+    texts = transcripts.dup
+    seen = {excluded: [], acquired: [], built: 0}
+    source = Object.new
+    source.define_singleton_method(:exclude_url!) { |url| seen[:excluded] << url }
+    pipeline.instance_variable_set(:@episode_source, source)
+    pipeline.define_singleton_method(:acquire_episode) do
+      return 1 if queue.empty?
+      @episode = queue.shift
+      seen[:acquired] << @episode[:title]
+      nil
+    end
+    pipeline.define_singleton_method(:trim_source_audio) { nil }
+    pipeline.define_singleton_method(:discover_transcript) { nil }
+    pipeline.define_singleton_method(:transcribe) do
+      @reconciled_text = texts.shift
+      @transcription_result = {text: @reconciled_text}
+    end
+    pipeline.define_singleton_method(:clean_or_generate_description) do |*|
+      seen[:built] += 1
+      throw :transcribed
+    end
+    pipeline.stub(:validate_image_options, nil) do
+      pipeline.stub(:setup_staging, nil) do
+        _, seen[:stderr] = capture_io { seen[:code] = catch(:transcribed) { pipeline.run } }
+      end
+    end
+    seen
+  end
+
+  def test_run_final_transcript_already_published_is_excluded_and_the_next_is_drawn
+    publish_transcript("test-2026-01-01", tale_text("red"))
+    pipeline = build_pipeline(options: {verbosity: :normal})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: ["Hello. #{tale_text("red")} Bye.", tale_text("blue")])
+
+    assert_nil seen[:code]
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal ["https://feed.example/tale-1.mp3"], seen[:excluded]
+    assert_equal 1, seen[:built], "only the new tale is built"
+    assert_includes pipeline.warnings.first, "already published as test-2026-01-01"
+  end
+
+  def test_run_final_transcript_of_a_named_file_already_published_is_an_error
+    publish_transcript("test-2026-01-01", tale_text("red"))
+    pipeline = build_pipeline(options: {verbosity: :normal, file: "tale.mp3"})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: [tale_text("red"), tale_text("blue")])
+
+    assert_equal 1, seen[:code]
+    assert_equal ["Tale 1"], seen[:acquired]
+    assert_empty seen[:excluded]
+    assert_equal 0, seen[:built]
+    assert_includes @logger.errors.first, "already published as test-2026-01-01"
+    assert_includes seen[:stderr], "--force to process it anyway"
   end
 
   # A named file has no next candidate: one error, exit 1, nothing

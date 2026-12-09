@@ -6,6 +6,9 @@
 # Una favola di Esopo"), so an exact-URL check misses it.
 module TitleMatch
   SUBTITLE_SEPARATORS = [". ", " — ", " – ", " - ", ": ", " | "].freeze
+  # A bracketed note closing the title ("Abuelita (Hans Christian Andersen)").
+  # One holding a number ("(parte 1)") stays: the digit rules read it.
+  TRAILING_NOTE = /\s*[(\[][^()\[\]\p{Nd}]*[)\]]\s*\z/
   MIN_STEM_CHARS = 8
   MIN_PREFIX_CHARS = 12
   MIN_TOKEN_LETTERS = 3
@@ -19,13 +22,15 @@ module TitleMatch
       .gsub(/[^\p{L}\p{N}]+/, " ").strip
   end
 
-  # The normalized part before the first subtitle separator; a stem
+  # The normalized part before the first subtitle separator, a trailing
+  # bracketed note dropped first; a stem
   # shorter than MIN_STEM_CHARS falls back to the whole normalized title.
   def stem(title)
-    raw = title.to_s
+    whole = title.to_s
+    raw = whole.sub(TRAILING_NOTE, "")
     cut = SUBTITLE_SEPARATORS.filter_map { |sep| raw.index(sep) }.min
     stem = normalize(cut ? raw[0...cut] : raw)
-    (stem.length < MIN_STEM_CHARS) ? normalize(raw) : stem
+    (stem.length < MIN_STEM_CHARS) ? normalize(whole) : stem
   end
 
   # A title's comparison key: its stem, the set of digit runs in the whole
