@@ -139,6 +139,10 @@ module PodgenCLI
       raise if @gone_picks >= MAX_GONE_PICKS
       logger.log("Picking the next candidate")
       @rss_episode_image = nil
+      # Nothing of the abandoned pick reaches the next: its reference text,
+      # its trim record and prompt state; its cut file is still cleaned up.
+      @temp_files.concat(@trimmer.temp_files) if @trimmer
+      @youtube_captions = @trim_method = @listening_prompt = @trim_reject_reason = nil
       @story = nil
       @prepass_transcript = nil
       @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil

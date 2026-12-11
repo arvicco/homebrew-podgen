@@ -116,7 +116,7 @@ module PodgenCLI
       YamlLoader.load(config.excluded_urls_path, default: [], raise_on_error: true) if can_exclude
 
       if @dry_run
-        puts "[dry-run] Would remove #{related_files.length} file(s) and history entry."
+        puts "[dry-run] Would remove #{related_files.length + tail_files.length} file(s) and history entry."
         puts "[dry-run] Would also exclude #{episode_urls.length} URL(s)." if @exclude && can_exclude
         puts "[dry-run] Would regenerate the site." if regenerate
         return 0

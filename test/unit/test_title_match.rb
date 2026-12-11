@@ -27,6 +27,15 @@ class TestTitleMatch < Minitest::Test
     assert TitleMatch.match?("Abuelita (Hans Christian Andersen)", "Abuelita")
   end
 
+  # Two titles that both close with a note match only when the notes
+  # match too: parts named in words stay apart.
+  def test_match_two_bracketed_notes_must_match_each_other
+    refute TitleMatch.match?("La bella addormentata (prima parte)", "La bella addormentata (seconda parte)")
+    refute TitleMatch.match?("Sleeping Beauty [Part One]", "Sleeping Beauty [Part Two]")
+    assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (H. C. Andersen)")
+    assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (ANDERSEN)")
+  end
+
   def test_match_bracketed_part_number_still_tells_parts_apart
     refute TitleMatch.match?("Pinocchio (2)", "Pinocchio (3)")
   end

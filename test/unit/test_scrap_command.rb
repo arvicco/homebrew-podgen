@@ -208,6 +208,19 @@ class TestScrapCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  def test_run_dry_run_counts_the_outro_tail_like_the_real_run
+    _config, root = scrap_fixture
+    FileUtils.mkdir_p(File.join(root, "tails"))
+    File.write(File.join(root, "tails", "scrappod-2026-03-15_tail.mp3"), "x")
+
+    _code, dry, = run_scrap(options: {dry_run: true})
+    _code, real, = run_scrap(answer: "y\n")
+
+    assert_equal real[/Scrapped (\d+) file/, 1], dry[/Would remove (\d+) file/, 1]
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   def test_run_aborted_or_dry_run_regenerates_nothing_and_says_what_it_would_do
     _config, root = scrap_fixture
     FileUtils.mkdir_p(File.join(root, "site"))

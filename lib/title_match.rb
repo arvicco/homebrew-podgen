@@ -7,7 +7,9 @@
 module TitleMatch
   SUBTITLE_SEPARATORS = [". ", " — ", " – ", " - ", ": ", " | "].freeze
   # A bracketed note closing the title ("Abuelita (Hans Christian Andersen)").
-  # One holding a number ("(parte 1)") stays: the digit rules read it.
+  # One holding a number ("(parte 1)") stays: the digit rules read it. Two
+  # titles closing with notes match only when the notes match too
+  # ("(prima parte)" / "(seconda parte)" are two parts).
   TRAILING_NOTE = /\s*[(\[][^()\[\]\p{Nd}]*[)\]]\s*\z/
   MIN_STEM_CHARS = 8
   MIN_PREFIX_CHARS = 12
@@ -38,14 +40,16 @@ module TitleMatch
   # whether those digits are a counter: one run that is the title's final
   # token and the stem's ("Il lupo e il pastore 291"; not "Pinocchio.
   # Capitolo 1", whose number lies past the stem, P16-6).
-  Key = Data.define(:stem, :digits, :counter)
+  # +note+ is the normalized trailing note, nil without one.
+  Key = Data.define(:stem, :digits, :counter, :note)
 
   def key(title)
     runs = title.to_s.scan(/\p{Nd}+/)
     stem = stem(title)
     last = normalize(runs.last) if runs.length == 1
     counter = !last.nil? && normalize(title).split.last == last && stem.split.last == last
-    Key.new(stem: stem, digits: runs.to_set, counter: counter)
+    note = title.to_s[TRAILING_NOTE]
+    Key.new(stem: stem, digits: runs.to_set, counter: counter, note: (normalize(note) if note))
   end
 
   # No match when both titles carry digit runs and the runs differ, or when
@@ -57,7 +61,13 @@ module TitleMatch
   def match?(a, b) = keys_match?(key(a), key(b))
 
   # match? over precomputed keys (the selection guard keys history once).
-  def keys_match?(ka, kb) = !digits_conflict?(ka, kb) && stems_match?(ka.stem, kb.stem)
+  def keys_match?(ka, kb)
+    return false if digits_conflict?(ka, kb)
+
+    return false if ka.note && kb.note && !stems_match?(ka.note, kb.note)
+
+    stems_match?(ka.stem, kb.stem)
+  end
 
   def digits_conflict?(ka, kb)
     return ka.digits != kb.digits unless ka.digits.empty? || kb.digits.empty?

@@ -2195,7 +2195,7 @@ class TestLanguagePipeline < Minitest::Test
 
   # Whatever the trim path (here a flag-less run with no pre-pass), the
   # final transcript is checked before anything is built from it.
-  def run_transcribed(pipeline, episodes:, transcripts:)
+  def run_transcribed(pipeline, episodes:, transcripts:, trim: nil, at_transcribe: nil)
     queue = episodes.dup
     texts = transcripts.dup
     seen = {excluded: [], acquired: [], built: 0}
@@ -2208,9 +2208,10 @@ class TestLanguagePipeline < Minitest::Test
       seen[:acquired] << @episode[:title]
       nil
     end
-    pipeline.define_singleton_method(:trim_source_audio) { nil }
+    pipeline.define_singleton_method(:trim_source_audio) { instance_exec(&trim) if trim; nil }
     pipeline.define_singleton_method(:discover_transcript) { nil }
     pipeline.define_singleton_method(:transcribe) do
+      instance_exec(&at_transcribe) if at_transcribe
       @reconciled_text = texts.shift
       @transcription_result = {text: @reconciled_text}
     end
@@ -2238,6 +2239,39 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal ["https://feed.example/tale-1.mp3"], seen[:excluded]
     assert_equal 1, seen[:built], "only the new tale is built"
     assert_includes pipeline.warnings.first, "already published as test-2026-01-01"
+  end
+
+  # A redraw starts the next pick clean: no reference text, trim record or
+  # prompt state of the abandoned pick, and its cut file is still deleted.
+  def test_run_redraw_carries_nothing_of_the_abandoned_pick_into_the_next
+    publish_transcript("test-2026-01-01", tale_text("red"))
+    pipeline = build_pipeline(options: {verbosity: :normal})
+    cut_file = File.join(@tmpdir, "podgen_trimmed_first.mp3")
+    File.write(cut_file, "x")
+    first = true
+    trim = lambda do
+      if first
+        @youtube_captions = "show notes of the first pick"
+        @trim_method = "auto"
+        @listening_prompt = "review"
+        @trim_reject_reason = "listened"
+        @trimmer = Struct.new(:temp_files).new([cut_file])
+      else
+        @trimmer = Struct.new(:temp_files).new([])
+      end
+      first = false
+    end
+    carried = []
+    pipeline.define_singleton_method(:transcribe_audio) { |*| nil }
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: [tale_text("red"), tale_text("blue")], trim: trim,
+      at_transcribe: -> { carried << [@youtube_captions, @trim_method, @listening_prompt, @trim_reject_reason] })
+    pipeline.send(:cleanup_temp_files)
+
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal [nil, nil, nil, nil], carried.last
+    refute_path_exists cut_file, "the abandoned pick's cut file is cleaned up with the run"
   end
 
   def test_run_final_transcript_of_a_named_file_already_published_is_an_error
