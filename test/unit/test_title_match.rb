@@ -34,6 +34,13 @@ class TestTitleMatch < Minitest::Test
     refute TitleMatch.match?("Sleeping Beauty [Part One]", "Sleeping Beauty [Part Two]")
     assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (H. C. Andersen)")
     assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (ANDERSEN)")
+    assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (Hans Christian Andersen)"), "a note extended on re-post"
+  end
+
+  def test_match_a_note_without_letters_or_digits_is_no_note
+    assert TitleMatch.match?("Il lupo e il pastore (…)", "Il lupo e il pastore (…)")
+    assert TitleMatch.match?("Il lupo e il pastore (*)", "Il lupo e il pastore [-]")
+    assert_nil TitleMatch.key("Il lupo e il pastore (…)").note
   end
 
   def test_match_bracketed_part_number_still_tells_parts_apart

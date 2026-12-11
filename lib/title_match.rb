@@ -48,8 +48,8 @@ module TitleMatch
     stem = stem(title)
     last = normalize(runs.last) if runs.length == 1
     counter = !last.nil? && normalize(title).split.last == last && stem.split.last == last
-    note = title.to_s[TRAILING_NOTE]
-    Key.new(stem: stem, digits: runs.to_set, counter: counter, note: (normalize(note) if note))
+    note = normalize(title.to_s[TRAILING_NOTE])
+    Key.new(stem: stem, digits: runs.to_set, counter: counter, note: (note unless note.empty?))
   end
 
   # No match when both titles carry digit runs and the runs differ, or when
@@ -64,9 +64,18 @@ module TitleMatch
   def keys_match?(ka, kb)
     return false if digits_conflict?(ka, kb)
 
-    return false if ka.note && kb.note && !stems_match?(ka.note, kb.note)
+    return false if ka.note && kb.note && !notes_match?(ka.note, kb.note)
 
     stems_match?(ka.stem, kb.stem)
+  end
+
+  # Two notes match as stems do, or when one holds every word of the
+  # other ("(Andersen)" / "(Hans Christian Andersen)").
+  def notes_match?(na, nb)
+    return true if stems_match?(na, nb)
+
+    few, many = [tokens(na), tokens(nb)].sort_by(&:size)
+    !few.empty? && few.subset?(many)
   end
 
   def digits_conflict?(ka, kb)
