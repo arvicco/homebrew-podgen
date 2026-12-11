@@ -17,6 +17,44 @@ class TestTitleMatch < Minitest::Test
     assert_equal "la volpe", TitleMatch.stem("La volpe: e il corvo. Esopo")
   end
 
+  # P28-7: a trailing bracketed note (an author, a source) is a subtitle too.
+  def test_stem_drops_a_trailing_bracketed_note
+    assert_equal "abuelita", TitleMatch.stem("Abuelita (Hans Christian Andersen)")
+    assert_equal "il lupo e il pastore", TitleMatch.stem("Il lupo e il pastore [Esopo]")
+  end
+
+  def test_match_bracketed_author_on_one_side_matches
+    assert TitleMatch.match?("Abuelita (Hans Christian Andersen)", "Abuelita")
+  end
+
+  # Two titles that both close with a note match only when the notes
+  # match too: parts named in words stay apart.
+  def test_match_two_bracketed_notes_must_match_each_other
+    refute TitleMatch.match?("La bella addormentata (prima parte)", "La bella addormentata (seconda parte)")
+    refute TitleMatch.match?("Sleeping Beauty [Part One]", "Sleeping Beauty [Part Two]")
+    assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (H. C. Andersen)")
+    assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (ANDERSEN)")
+    assert TitleMatch.match?("Abuelita (Andersen)", "Abuelita (Hans Christian Andersen)"), "a note extended on re-post"
+  end
+
+  def test_match_a_note_without_letters_or_digits_is_no_note
+    assert TitleMatch.match?("Il lupo e il pastore (…)", "Il lupo e il pastore (…)")
+    assert TitleMatch.match?("Il lupo e il pastore (*)", "Il lupo e il pastore [-]")
+    assert_nil TitleMatch.key("Il lupo e il pastore (…)").note
+  end
+
+  def test_match_bracketed_part_number_still_tells_parts_apart
+    refute TitleMatch.match?("Pinocchio (2)", "Pinocchio (3)")
+  end
+
+  def test_stem_keeps_a_bracketed_note_that_holds_a_number
+    assert_equal "il lupo e il pastore parte 1", TitleMatch.stem("Il lupo e il pastore (parte 1)")
+  end
+
+  def test_stem_title_that_is_only_a_bracket_falls_back_to_the_whole_title
+    assert_equal "el gato", TitleMatch.stem("(El gato)")
+  end
+
   def test_stem_folds_case_diacritics_and_punctuation
     assert_equal "la cigarra y la hormiga", TitleMatch.stem("¡La Cigarra y la Hormiga!")
     assert_equal "zlata ribica", TitleMatch.stem("Zlatá ribica")

@@ -120,6 +120,42 @@ class TestEngineManager < Minitest::Test
     assert mock_reconciler.reconcile_called
   end
 
+  # P28-6: a result the caller already holds stands in for that engine's request.
+  def test_comparison_mode_precomputed_result_is_used_without_calling_that_engine
+    elab_result = { text: "elab text", segments: [] }
+    groq_result = { text: "groq text", segments: [] }
+    mock_elab = MockTranscriptionEngine.new(result: { text: "second request", segments: [] })
+    mock_groq = MockTranscriptionEngine.new(result: groq_result)
+
+    manager = Transcription::EngineManager.new(engine_codes: %w[elab groq], language: "sl",
+      precomputed: { "elab" => elab_result })
+    stub_engine(manager, "elab", mock_elab)
+    stub_engine(manager, "groq", mock_groq)
+    stub_reconciler(manager, MockReconciler.new(reconcile_result: "merged text"))
+
+    output = manager.transcribe("/fake.mp3")
+
+    refute mock_elab.transcribe_called, "the precomputed engine is not asked again"
+    assert mock_groq.transcribe_called
+    assert_equal elab_result, output[:primary]
+    assert_equal({ "elab" => elab_result, "groq" => groq_result }, output[:all])
+    assert_equal "merged text", output[:reconciled]
+  end
+
+  def test_single_engine_precomputed_result_is_used_without_calling_the_engine
+    mock_elab = MockTranscriptionEngine.new(result: { text: "second request", segments: [] })
+    manager = Transcription::EngineManager.new(engine_codes: ["elab"], language: "sl",
+      precomputed: { "elab" => { text: "elab text", segments: [] } })
+    stub_engine(manager, "elab", mock_elab)
+    stub_reconciler(manager, MockReconciler.new(cleanup_result: "cleaned"))
+
+    output = manager.transcribe("/fake.mp3")
+
+    refute mock_elab.transcribe_called
+    assert_equal "elab text", output[:text]
+    assert_equal "cleaned", output[:cleaned]
+  end
+
   def test_comparison_mode_falls_back_when_primary_fails
     groq_result = { text: "groq text", segments: [] }
     mock_open = MockTranscriptionEngine.new(error: RuntimeError.new("API error"))

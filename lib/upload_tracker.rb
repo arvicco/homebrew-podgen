@@ -30,6 +30,22 @@ class UploadTracker
     new(path)
   end
 
+  # The uploaded copies tracked for +base_name+: [{ platform:, group:, id: }],
+  # pending-step rows left out. Reads uploads.yml as it is on disk (no legacy
+  # migration, so a dry run writes nothing).
+  def uploads_of(base_name)
+    data = YamlLoader.load(@path, default: {})
+    return [] unless data.is_a?(Hash)
+
+    data.flat_map do |platform, groups|
+      next [] if platform.to_s.end_with?(PENDING_SUFFIX) || !groups.is_a?(Hash)
+
+      groups.filter_map do |group, entries|
+        {platform: platform.to_s, group: group.to_s, id: entries[base_name]} if entries.is_a?(Hash) && entries.key?(base_name)
+      end
+    end
+  end
+
   # Load tracking data. Returns Hash of platform → group → { basename → id }.
   # Migrates from legacy lingq_uploads.yml on first load if needed.
   # strict: true (the writers) raises on a corrupt file instead of returning {}

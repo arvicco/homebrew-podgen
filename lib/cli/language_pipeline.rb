@@ -35,6 +35,8 @@ require_relative File.join(root, "lib", "language_names")
 require_relative File.join(root, "lib", "trim_planner")
 require_relative File.join(root, "lib", "trim_rating")
 require_relative File.join(root, "lib", "trim_feed_profile")
+require_relative File.join(root, "lib", "story_screen")
+require_relative File.join(root, "lib", "repost_check")
 require_relative File.join(root, "lib", "agents", "story_boundary_agent")
 
 module PodgenCLI
@@ -75,13 +77,9 @@ module PodgenCLI
       code = validate_image_options
       return code if code
 
-      code = acquire_episode
+      code = acquire_transcribed_source
       return code if code
 
-      setup_staging
-      return 0 if trim_source_audio == :excluded
-      discover_transcript
-      transcribe
       clean_or_generate_description(@episode, @reconciled_text || @transcription_result[:text])
       trim_outro
       assemble_episode
@@ -95,6 +93,13 @@ module PodgenCLI
 
       log_completion
       0
+    rescue StoryScreen::Rejected => e # fatal: a named file or URL, or the last allowed pick, failed the screening
+      logger.error("Source rejected by screening — \"#{@episode[:title]}\" (#{@episode[:audio_url]}): #{e.message}")
+      unless @options[:verbosity] == :quiet
+        $stderr.puts "\n✗ Source rejected by screening: \"#{@episode[:title]}\""
+        e.reasons.each { $stderr.puts "  - #{it}" }
+      end
+      1
     rescue => e # fatal: anything that escapes a pipeline step means no canonical episode was produced
       logger.error("#{e.class}: #{e.message}")
       logger.error(e.backtrace.first(5).join("\n"))
@@ -108,6 +113,62 @@ module PodgenCLI
     private
 
     attr_reader :logger
+
+    # Acquires a source, trims and transcribes it. An RSS pick that fails
+    # the screening (P28-5) or repeats a published episode (P28-7: checked
+    # on the tale's lines before the cut, and on the final transcript
+    # before anything is built from it) is excluded like a skipped
+    # duplicate and the next candidate is drawn, at most MAX_GONE_PICKS
+    # picks per run; a named file or URL has no next candidate, so its
+    # rejection ends the run. Returns nil to go on, or an exit code.
+    def acquire_transcribed_source
+      code = acquire_episode
+      return code if code
+
+      setup_staging
+      return 0 if trim_source_audio == :excluded
+      discover_transcript
+      transcribe
+      reject_repost!(@reconciled_text || @transcription_result[:text])
+      nil
+    rescue StoryScreen::Rejected => e
+      raise if @local_file || @youtube_url
+      warn!("Source rejected by screening — \"#{@episode[:title]}\" (#{@episode[:audio_url]}): #{e.message}")
+      exclude_current_episode!
+      @gone_picks = (@gone_picks || 0) + 1
+      raise if @gone_picks >= MAX_GONE_PICKS
+      logger.log("Picking the next candidate")
+      @rss_episode_image = nil
+      # Nothing of the abandoned pick reaches the next: its reference text,
+      # its trim record and prompt state; its cut file is still cleaned up.
+      @temp_files.concat(@trimmer.temp_files) if @trimmer
+      @youtube_captions = @trim_method = @listening_prompt = @trim_reject_reason = nil
+      @story = nil
+      @prepass_transcript = nil
+      @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil
+      retry
+    end
+
+    # Raises StoryScreen::Rejected when +text+ repeats an episode already
+    # in episodes/ (RepostCheck, P28-7). --force re-processes on purpose
+    # and is not checked.
+    def reject_repost!(text)
+      return if @options[:force] || text.to_s.empty?
+
+      match = repost_check.match(text, except: @base_name)
+      return unless match
+
+      raise StoryScreen::Rejected, ["already published as #{match[:basename]} " \
+        "(#{(match[:overlap] * 100).round} % of the text is the same; --force to process it anyway)"]
+    rescue StoryScreen::Rejected
+      raise
+    rescue => e # skippable: the check reads published transcripts; the episode goes on unchecked
+      warn!("Re-post check failed (#{e.class}: #{e.message}); not checked")
+    end
+
+    def repost_check
+      @repost_check ||= RepostCheck.new(episodes_dir: @config.episodes_dir)
+    end
 
     def setup_staging
       FileUtils.rm_rf(@staging_dir)
@@ -360,8 +421,29 @@ module PodgenCLI
       skip, cut = result || configured_trim
       snip = @options[:snip]
       archive_kept_pair(skip, cut, snip) if @trim_method
+      @prepass_transcript = prepass_transcript(skip, cut, snip)
       @source_audio_path = @trimmer.apply_trim(@source_audio_path, skip: skip, cut: cut, snip: snip)
       fade_story_edges
+    end
+
+    # The Scribe transcript of the audio about to be kept, built from the
+    # words of the story pre-pass (P28-6), so the transcription step does
+    # not request it again. nil (the engine is asked as usual) without a
+    # pre-pass, or when the trim keeps more than one piece (a snip).
+    def prepass_transcript(skip, cut, snip)
+      words = @story && @story[:words]
+      return nil unless words&.any? && @source_duration
+
+      total = @source_duration.to_f
+      keeps = AudioTrimmer.keep_segments(total, skip: skip, cut: cut, snip: snip)
+      return nil if keeps.length > 1
+
+      from, to = keeps.empty? ? [0.0, total] : [keeps.first.from, keeps.first.to]
+      Transcription::ElevenlabsEngine.result_from_words(words, from: from, to: to,
+        language: @config.transcription_language)
+    rescue => e # skippable: the engine is asked for the trimmed audio as before
+      logger.log("Pre-pass words not reusable (#{e.class}: #{e.message}); transcribing the trimmed audio")
+      nil
     end
 
     # The skip/cut a flag-less run uses: CLI, then per-feed, then show config.
@@ -377,36 +459,38 @@ module PodgenCLI
     # A cut rated under this is still made, as a counted warning.
     LOW_RATING = 60
 
+    # The source is screened first (StoryScreen, P28-1): not a story, not
+    # in the show's language, or an extracted part that is not the bulk of
+    # the audio raises StoryScreen::Rejected — the run ends with that error
+    # in either mode; no plan is shown or applied and nothing is recorded.
     # --ask-nothing: [skip, cut] of the plan, whatever its rating; nil when
     # the pre-pass or the marker failed (the caller then uses the configured
-    # trim, as a flag-less run would), and nil too for a plan under the
-    # floor (story_floor). --ask-review N: the same at a rating of N or
-    # more; under N, under the floor, or after a failure, the answer of the
-    # review (P26-3) or of the manual prompts ([skip, cut] or :exclude).
+    # trim, as a flag-less run would). --ask-review N: the same at a rating
+    # of N or more; under N, or after a failure, the answer of the review
+    # (P26-3) or of the manual prompts ([skip, cut] or :exclude).
     def story_trim
       begin
         duration = AudioAssembler.new(logger: logger).probe_duration(@source_audio_path)
         @source_duration = duration
         @story = plan_story_trim(duration)
+      rescue StoryScreen::Rejected
+        raise
       rescue => e # skippable: the configured skip/cut (or, attended, the manual prompts) stands in
         return story_trim_failed(e)
       end
       rating = @story[:rating]
       logger.log("Automatic story trim rated #{rating[:cut]} (start #{rating[:start]}, end #{rating[:end]}): " \
         "#{format_clock(@story[:plan][:skip])}–#{format_clock(@story[:plan][:cut_point])}")
-      @story_floor = story_floor(@story[:plan], duration)
-      if @options[:ask_review] && (@story_floor || rating[:cut] < review_threshold)
+      if @options[:ask_review] && review_story?(rating[:cut])
         return listening_window("review", attended: true) { review_story_trim(duration) }
       end
       unreviewed_story_cut(duration)
     end
 
     # The plan applied with nobody reviewing it (--ask-nothing, a rating
-    # at or over N, or EOF at the review prompt): the floor's fallback, or
-    # the plan with the low-rating warning.
+    # at or over N, or EOF at the review prompt), with the low-rating
+    # warning.
     def unreviewed_story_cut(duration)
-      return story_floor_fallback if @story_floor
-
       rating = @story[:rating]
       if rating[:cut] < LOW_RATING
         warn!("Automatic story trim rated #{rating[:cut]} (under #{LOW_RATING}); cut anyway — " \
@@ -416,35 +500,14 @@ module PodgenCLI
       plan_pair(@story[:plan], duration)
     end
 
-    # A plan keeping less than this share of the source is never applied
-    # unattended (P26-6).
-    MIN_KEPT_SHARE = 0.2
-
-    # Why the plan's kept span is too short to apply unreviewed, or nil:
-    # the cut not after the skip, under the show's min_length, or under
-    # MIN_KEPT_SHARE of the source.
-    def story_floor(plan, duration)
-      kept = plan[:cut_point] - plan[:skip]
-      if kept <= 0
-        return "the cut at #{format_clock(plan[:cut_point])} is not after the skip #{format_clock(plan[:skip])}"
-      end
-
-      min_s = @config.min_length_seconds
-      return "keeps #{format_clock(kept)}, under the show's min_length #{format_clock(min_s)}" if min_s && kept < min_s
-      return unless kept < MIN_KEPT_SHARE * duration
-
-      "keeps #{format_clock(kept)}, under #{(MIN_KEPT_SHARE * 100).round} % of the #{format_clock(duration)} source"
-    end
-
-    # The plan is under the floor and no human reviews it: a counted
-    # warning and the configured trim (nil), like a marker failure.
-    def story_floor_fallback
-      warn!("Automatic story trim not applied (#{@story_floor}); used the configured skip/cut")
-      nil
-    end
-
     # Without a typed threshold, --ask-review uses the show's trim_review.
     DEFAULT_REVIEW_THRESHOLD = 80
+
+    # Under the threshold, and always at REVIEW_ALL (the top rating is 100,
+    # so "under 100" alone would let it through unreviewed).
+    REVIEW_ALL = 100
+
+    def review_story?(rating) = rating < review_threshold || review_threshold >= REVIEW_ALL
 
     def review_threshold
       threshold = @options[:ask_review]
@@ -550,7 +613,7 @@ module PodgenCLI
       rating = @story[:rating]
       marking = @story[:marking]
       plan = @story[:plan]
-      why = @story_floor ? "review forced: #{@story_floor}" : "under --ask-review #{review_threshold}"
+      why = (review_threshold >= REVIEW_ALL) ? "--ask-review #{REVIEW_ALL} reviews every cut" : "under --ask-review #{review_threshold}"
       $stderr.puts "\nAutomatic trim rated #{rating[:cut]} (#{why}): " \
         "start #{rating[:start]}#{feed_input_text(:start)}, end #{rating[:end]}#{feed_input_text(:end)}"
       %i[start end].each do |side|
@@ -594,28 +657,35 @@ module PodgenCLI
     def plan_story_trim(duration)
       code = @config.transcription_language
       transcript = story_engine.transcribe_lines(@source_audio_path)
-      lines = transcript[:lines]
-      raise "the pre-pass transcript has no lines" if lines.nil? || lines.empty?
+      lines = transcript[:lines] || []
+      language = LANGUAGE_NAMES[code] || code
+      # No speech at all: nothing to mark, the bulk question already fails.
+      StoryScreen.check!(lines: lines, markings: [], duration: duration, language: language) if lines.empty?
 
       feed_key = EpisodeSource.feed_key(@episode[:audio_url])
       history = story_feed_history(feed_key)
       anchors = TrimFeedProfile.anchors_for(@config.sources["rss"], feed_key: feed_key, feed_url: @episode[:feed_url])
       agent = story_agent
       markings = Array.new(STORY_MARKINGS) do
-        agent.mark(language: LANGUAGE_NAMES[code] || code, title: @episode[:title].to_s, duration: duration,
+        agent.mark(language: language, title: @episode[:title].to_s, duration: duration,
           lines: lines, events: transcript[:events] || [], examples: history[:examples], anchors: anchors)
       end
       reconciled = TrimPlanner.reconcile(markings)
       marking = reconciled[:marking]
       agree = reconciled[:agree]
       plan = TrimPlanner.plan(lines: lines, marking: marking, duration: duration, min_pause: @config.min_pause)
+      StoryScreen.check!(lines: lines, markings: markings, plan: plan, duration: duration, language: language,
+        min_length: @config.min_length_seconds)
+      reject_repost!(lines[plan[:kept][:first]..plan[:kept][:last]].to_a.map { it[:text] }.join(" "))
       feed_inputs = TrimRating.feed_inputs(lines: lines, plan: plan, duration: duration, profile: history[:profile],
         anchors: anchors)
       rating = TrimRating.rate(**%i[start end].to_h do |side|
         [side, {confidence: marking[:"#{side}_confidence"], agree: agree[side], moved: plan[side][:moved],
-                fade: plan[side][:fade], tale: marking[:tale], **feed_inputs[side]}]
+                fade: plan[side][:fade], tale: marking[:tale], cuts: TrimRating.cuts?(plan, side, duration),
+                **feed_inputs[side]}]
       end)
-      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating, feed_inputs: feed_inputs}
+      {lines: lines, marking: marking, agree: agree, plan: plan, rating: rating, feed_inputs: feed_inputs,
+       words: transcript[:words]}
     end
 
     # { profile:, examples: } of the episode's feed, leaving out any record
@@ -1213,11 +1283,13 @@ module PodgenCLI
       raise "Language pipeline requires ## Transcription Language in guidelines.md" unless language
 
       engine_codes = @config.transcription_engines
+      held = @prepass_transcript ? {precomputed: {"elab" => @prepass_transcript}} : {}
       manager = Transcription::EngineManager.new(
         engine_codes: engine_codes,
         language: language,
         target_language: @config.target_language,
-        logger: logger
+        logger: logger,
+        **held
       )
       result = manager.transcribe(audio_path, captions: captions)
 

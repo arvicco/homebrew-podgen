@@ -43,7 +43,8 @@ module Transcription
     # timestamps turned into sentence lines timed by spoken words only,
     # plus the audio events as non-speech spans (see SpokenLines).
     # Returns { text:, lines: [{ index:, text:, start:, end: }],
-    # events: [{ text:, start:, end: }] }. #transcribe is unchanged.
+    # events: [{ text:, start:, end: }], words: the response's own tokens
+    # (for .result_from_words) }. #transcribe is unchanged.
     def transcribe_lines(audio_path)
       validate_audio!(audio_path)
       log_transcription_start(audio_path)
@@ -52,8 +53,27 @@ module Transcription
         result = request_words(audio_path)
         built = SpokenLines.build(result["words"] || [], language: @language)
         log("Lines built: #{built[:lines].length} lines, #{built[:events].length} audio events")
-        {text: result["text"] || "", **built}
+        {text: result["text"] || "", words: result["words"] || [], **built}
       end
+    end
+
+    # The #transcribe result for the part from..to (seconds) of an audio
+    # whose word tokens are already known (P28-6): the tokens lying in that
+    # part, timed from its start. A cut of the audio made at from..to is
+    # then not sent to the API a second time. nil when no token lies there.
+    def self.result_from_words(words, from:, to:, language:)
+      part = words.filter_map do |token|
+        start = Float(token["start"])
+        stop = Float(token["end"])
+        next unless ((start + stop) / 2).between?(from, to)
+
+        token.merge("start" => [start - from, 0.0].max.round(3), "end" => [stop, to].min.-(from).round(3))
+      end
+      return nil if part.none? { it["type"] != "spacing" }
+
+      segments = TimestampPersister.build_segments_from_words(part, language: language).map { it.merge(QUALITY_DEFAULTS) }
+      { text: part.map { it["text"] }.join.strip, speech_start: segments.first[:start], speech_end: segments.last[:end],
+        segments: segments }
     end
 
     private

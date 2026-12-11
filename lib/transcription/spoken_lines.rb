@@ -9,12 +9,20 @@ module Transcription
   # (Scribe type "audio_event", or an untyped token that is wholly a
   # bracketed tag such as "(music)" / "[music]") never extends a line and
   # is returned as a separate non-speech span instead.
+  # A line is a sentence, or the part of one between two pauses (below).
   #
   #   build(words, language: nil)
   #     => { lines:  [{ index:, text:, start:, end: }],
   #          events: [{ text:, start:, end: }] }
   module SpokenLines
     EVENT_TAG = /\A\s*(?:\([^()]*\)|\[[^\[\]]*\])\s*\z/
+    # A line also ends at a pause inside a sentence (P28-2): after a colon
+    # (a hand-over such as "and it goes like this:") at COLON_PAUSE seconds
+    # of silence before the next spoken word, anywhere at LONG_PAUSE. Over
+    # one measured episode the pauses after commas reached 1.36 s.
+    COLON_PAUSE = 0.6
+    LONG_PAUSE = 1.5
+    COLON_END = /[:：]["'»”’)\]]*\z/
 
     module_function
 
@@ -44,12 +52,18 @@ module Transcription
         end
         next if text.strip.empty?
 
+        flush.call if current.any? && pause_break?(current.last, token)
         current << token
         flush.call if text.match?(TimestampPersister::SENTENCE_END)
       end
       flush.call
 
       {lines: lines, events: events}
+    end
+
+    def pause_break?(last, token)
+      gap = token[:start] - last[:end]
+      gap >= (last[:text].match?(COLON_END) ? COLON_PAUSE : LONG_PAUSE)
     end
 
     def field(word, key)

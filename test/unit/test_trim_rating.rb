@@ -7,31 +7,36 @@ require "trim_rating"
 class TestTrimRating < Minitest::Test
   # [inputs, expected]
   TABLE = [
-    [{confidence: "high"}, 90],
-    [{confidence: "medium"}, 60],
+    [{confidence: "high"}, 75],
+    [{confidence: "medium"}, 55],
     [{confidence: "low"}, 30],
-    [{confidence: "high", agree: true}, 100],
-    [{confidence: "medium", agree: true}, 70],
-    [{confidence: "high", agree: false}, 55],
-    [{confidence: "high", agree: nil}, 90],
-    [{confidence: "high", moved: 2}, 80],
-    [{confidence: "high", moved: 0}, 90],
-    [{confidence: "high", fade: true}, 65],
+    [{confidence: "high", agree: true}, 85],
+    [{confidence: "medium", agree: true}, 65],
+    [{confidence: "high", agree: false}, 40],
+    [{confidence: "high", agree: nil}, 75],
+    [{confidence: "high", moved: 2}, 65],
+    [{confidence: "high", moved: 0}, 75],
+    [{confidence: "high", fade: true}, 50],
     [{confidence: "low", agree: false, moved: 1, fade: true}, 0],
     [{confidence: "high", agree: true, tale: false}, 40],
     [{confidence: "low", tale: false}, 30],
     [{confidence: "bogus"}, 30],
-    [{confidence: "high", feed_anchor: 3.2}, 90],
+    [{confidence: "high", feed_anchor: 3.2}, 75],
     # P26-4: the feed's own history and configured anchors
-    [{confidence: "medium", in_feed_range: true}, 65],
-    [{confidence: "high", in_feed_range: false}, 70],
-    [{confidence: "high", in_feed_range: nil}, 90],
-    [{confidence: "medium", anchor: true}, 70],
-    [{confidence: "high", anchor: false}, 65],
-    [{confidence: "high", anchor: nil}, 90],
-    [{confidence: "high", agree: true, in_feed_range: true, anchor: true}, 100],
+    [{confidence: "medium", in_feed_range: true}, 60],
+    [{confidence: "high", in_feed_range: false}, 55],
+    [{confidence: "high", in_feed_range: nil}, 75],
+    [{confidence: "medium", anchor: true}, 65],
+    [{confidence: "high", anchor: false}, 50],
+    [{confidence: "high", anchor: nil}, 75],
     [{confidence: "low", in_feed_range: false, anchor: false}, 0],
-    [{confidence: "high", anchor: true, tale: false}, 40]
+    [{confidence: "high", anchor: true, tale: false}, 40],
+    # P28-4: an edge that removes audio never rates above CUT_CAP; only
+    # an edge that removes nothing can reach 100.
+    [{confidence: "high", agree: true, in_feed_range: true, anchor: true}, 95],
+    [{confidence: "high", agree: true, in_feed_range: true, anchor: true, cuts: true}, 95],
+    [{confidence: "high", agree: true, in_feed_range: true, anchor: true, cuts: false}, 100],
+    [{confidence: "high", agree: true, cuts: false}, 85]
   ].freeze
 
   TABLE.each_with_index do |(inputs, expected), i|
@@ -41,7 +46,8 @@ class TestTrimRating < Minitest::Test
   end
 
   def test_weights_live_in_named_constants
-    assert_equal({"high" => 90, "medium" => 60, "low" => 30}, TrimRating::CONFIDENCE)
+    assert_equal({"high" => 75, "medium" => 55, "low" => 30}, TrimRating::CONFIDENCE)
+    assert_equal 95, TrimRating::CUT_CAP
     assert_equal [10, 35, 10, 25, 40],
       [TrimRating::AGREE_BONUS, TrimRating::DISAGREE_PENALTY, TrimRating::MOVED_PENALTY,
         TrimRating::FADE_PENALTY, TrimRating::NOT_TALE_CAP]
@@ -50,7 +56,7 @@ class TestTrimRating < Minitest::Test
   def test_rate_cut_is_the_lower_edge
     result = TrimRating.rate(start: {confidence: "high", agree: true}, end: {confidence: "medium", fade: true})
 
-    assert_equal({start: 100, end: 35, cut: 35}, result)
+    assert_equal({start: 85, end: 30, cut: 30}, result)
   end
 
   def test_feed_weights_live_in_named_constants
@@ -105,5 +111,16 @@ class TestTrimRating < Minitest::Test
     define_method(:"test_feed_inputs_row_#{i}_matches_table") do
       assert_equal both(*expected), inputs(**overrides), overrides.inspect
     end
+  end
+  # P28-4
+  def test_cuts_start_edge_cuts_when_the_skip_is_past_the_file_start
+    assert TrimRating.cuts?({skip: 12.0, cut_point: 300.0}, :start, 300.0)
+    refute TrimRating.cuts?({skip: 0.0, cut_point: 250.0}, :start, 300.0)
+  end
+
+  def test_cuts_end_edge_cuts_when_the_cut_point_is_before_the_file_end
+    assert TrimRating.cuts?({skip: 0.0, cut_point: 250.0}, :end, 300.0)
+    refute TrimRating.cuts?({skip: 12.0, cut_point: 300.0}, :end, 300.0)
+    refute TrimRating.cuts?({skip: 12.0, cut_point: 299.97}, :end, 300.0)
   end
 end

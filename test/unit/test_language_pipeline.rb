@@ -1802,7 +1802,7 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal File.binread(source), File.binread(File.join(archive_root, "test-2026-03-10.source.mp3"))
     data = story_record
     assert_equal "auto", data["method"]
-    assert_equal 100, data["rating"]
+    assert_equal 85, data["rating"]
     assert_equal 9.7, data["skip"]
     assert_equal 203.5, data["cut"]
     assert_equal true, data["cut_absolute"]
@@ -1818,7 +1818,7 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal 0, start["moved"]
     assert_equal false, start["fade"]
     assert_equal 4.0, start["pause"]
-    assert_equal 100, start["rating"]
+    assert_equal 85, start["rating"]
     assert_equal "The end", data["edges"]["end"]["tale_line"]
     assert_equal "closes with the end", data["edges"]["end"]["note"]
   end
@@ -1901,9 +1901,9 @@ class TestLanguagePipeline < Minitest::Test
 
     _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: low_marking)
 
-    # end: low 30 + agree 10 + in range 5 = 45; start capped at 100.
+    # end: low 30 + agree 10 + in range 5 = 45; start 75 + 10 + 5 + 10, capped at 95 (it cuts).
     assert_includes seen[:stderr], "Automatic trim rated 45 (under --ask-review 80): " \
-      "start 100 (in feed range, anchor ok), end 45 (in feed range)"
+      "start 95 (in feed range, anchor ok), end 45 (in feed range)"
     assert_equal 45, story_record["rating"]
   end
 
@@ -1914,9 +1914,9 @@ class TestLanguagePipeline < Minitest::Test
 
     run_story_trim(pipeline)
 
-    # start: 100 - 20 (out of range) - 25 (anchor missed) = 55; end 100 + 5.
-    assert_equal 55, story_record["edges"]["start"]["rating"]
-    assert_equal 55, story_record["rating"]
+    # start: 85 - 20 (out of range) - 25 (anchor missed) = 40; end 85 + 5.
+    assert_equal 40, story_record["edges"]["start"]["rating"]
+    assert_equal 40, story_record["rating"]
   end
 
   def test_plan_story_trim_unreadable_feed_history_is_logged_not_counted
@@ -1932,7 +1932,7 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal [], seen[:calls][:marks].first[:examples]
     assert_empty pipeline.warnings
     assert @logger.messages.any? { it.include?("Feed trim history unreadable") }, @logger.messages.inspect
-    assert_equal 100, story_record["rating"]
+    assert_equal 85, story_record["rating"]
   end
 
   def test_trim_source_audio_ask_nothing_low_rating_still_cuts_with_one_counted_warning
@@ -1950,6 +1950,73 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
+  # P28-6: the words of the story pre-pass give the Scribe transcript of
+  # the kept part; the transcription step does not request it again.
+  def story_words
+    STORY_LINES.flat_map do |line|
+      [{"text" => line[:text], "start" => line[:start], "end" => line[:end], "type" => "word"},
+        {"text" => " ", "start" => line[:end], "end" => line[:end], "type" => "spacing"}]
+    end
+  end
+
+  def manager_kwargs_after_story_trim(pipeline, **run)
+    run_story_trim(pipeline, **run)
+    passed = nil
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      {all: {}, errors: {}, reconciled: "text", primary: {text: "raw"}}
+    end
+    pipeline.instance_variable_get(:@config).define_singleton_method(:transcription_engines) { %w[elab groq] }
+    Transcription::EngineManager.stub(:new, ->(**kw) { passed = kw; fake_manager }) do
+      pipeline.send(:transcribe_audio, "/fake/trimmed.mp3")
+    end
+    passed
+  end
+
+  def test_transcribe_audio_after_a_story_trim_reuses_the_pre_pass_words_for_scribe
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+    words = story_words
+
+    passed = manager_kwargs_after_story_trim(pipeline,
+      lines: -> { {text: "", lines: STORY_LINES, events: [], words: words} })
+
+    reused = passed[:precomputed].fetch("elab")
+    kept = STORY_LINES.select { it[:start] >= 9.7 && it[:end] <= 203.5 }
+    assert_equal kept.map { it[:text] }.join(" "), reused[:text]
+    assert_in_delta kept.first[:start] - 9.7, reused[:segments].first[:start]
+    assert_operator reused[:segments].last[:end], :<=, 203.5 - 9.7 + 0.001
+  end
+
+  def test_transcribe_audio_after_a_story_trim_without_words_requests_scribe_as_before
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
+
+    passed = manager_kwargs_after_story_trim(pipeline)
+
+    refute passed.key?(:precomputed), passed.inspect
+  end
+
+  # --ask-trim has no pre-pass: nothing is transcribed before the cut and
+  # the transcription step asks every engine as before.
+  def test_ask_trim_runs_no_pre_pass_and_hands_the_manager_nothing_precomputed
+    pipeline, _source = build_listening_pipeline
+    pipeline.define_singleton_method(:story_engine) { flunk "--ask-trim never transcribes before the cut" }
+    pipeline.define_singleton_method(:story_agent) { flunk "--ask-trim never marks the story" }
+    run_listening_trim(pipeline, ["10", "1:00"])
+    passed = nil
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      {all: {}, errors: {}, reconciled: "text", primary: {text: "raw"}}
+    end
+    pipeline.instance_variable_get(:@config).define_singleton_method(:transcription_engines) { %w[elab groq] }
+
+    Transcription::EngineManager.stub(:new, ->(**kw) { passed = kw; fake_manager }) do
+      pipeline.send(:transcribe_audio, "/fake/trimmed.mp3")
+    end
+
+    refute passed.key?(:precomputed), passed.inspect
+    assert_nil pipeline.instance_variable_get(:@story)
+  end
+
   # A 420 s source whose marking keeps one 5 s line: the plan keeps
   # 99.7-105.5, 5.8 s, under 20 % of the source.
   SHORT_STORY_LINES = [
@@ -1962,64 +2029,294 @@ class TestLanguagePipeline < Minitest::Test
     story_marking.merge(first: 1, last: 1, labels: {0 => "hard", 2 => "hard"})
   end
 
-  def test_trim_source_audio_ask_nothing_plan_under_the_floor_uses_the_configured_trim_with_a_warning
-    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+  # P28-1: a source that fails the screening ends the run with an error in
+  # either mode — no cut, no prompt, no preview, nothing archived.
+  def assert_story_rejected(pipeline, reason, **run)
+    err = assert_raises(StoryScreen::Rejected) { run_story_trim(pipeline, **run) }
 
-    _result, seen = run_story_trim(pipeline, marking: short_story_marking, lines: SHORT_STORY_LINES, duration: 420.0)
-
-    assert_equal 38.0, seen[:skip]
-    assert_nil seen[:cut]
-    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "0:05.8"
-    assert_includes pipeline.warnings.first, "20 %"
-    assert_includes pipeline.warnings.first, "configured skip/cut"
-    assert_empty seen[:fades]
-    refute Dir.exist?(archive_root), "nothing archived as an automatic cut"
+    assert_match reason, err.message
+    assert_empty pipeline.warnings
+    refute Dir.exist?(archive_root), "nothing archived"
+    err
   end
 
-  def test_trim_source_audio_ask_nothing_plan_under_the_show_min_length_falls_back
+  def test_trim_source_audio_ask_nothing_snippet_of_the_source_is_rejected
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+
+    assert_story_rejected(pipeline, /only 0:13 of the 7:00 source was transcribed as speech/,
+      marking: short_story_marking, lines: SHORT_STORY_LINES, duration: 420.0)
+  end
+
+  def test_trim_source_audio_ask_review_snippet_of_the_source_is_rejected_without_a_prompt
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
+
+    assert_story_rejected(pipeline, /transcribed as speech/,
+      marking: short_story_marking, lines: SHORT_STORY_LINES, duration: 420.0)
+  end
+
+  def test_trim_source_audio_ask_nothing_extract_under_the_show_min_length_is_rejected
     config = build_config_with_length(min: 300, max: 600)
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: config)
 
-    _result, seen = run_story_trim(pipeline, duration: 300.0)
-
-    assert_nil seen[:skip]
-    assert_nil seen[:cut]
-    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "3:13.8"
-    assert_includes pipeline.warnings.first, "min_length"
-    refute Dir.exist?(archive_root)
+    assert_story_rejected(pipeline, /the extracted part is 3:14, under the show's minimum length 5:00/, duration: 300.0)
   end
 
-  def test_story_floor_cut_not_after_the_skip_is_a_reason
-    pipeline = build_pipeline(options: {ask_nothing: true})
-
-    assert_includes pipeline.send(:story_floor, {skip: 50.0, cut_point: 50.0}, 300.0), "not after the skip"
-    assert_nil pipeline.send(:story_floor, {skip: 9.7, cut_point: 203.5}, 300.0)
-  end
-
-  def test_trim_source_audio_ask_review_plan_under_the_floor_forces_the_review
-    pipeline, _source = build_listening_pipeline(options: {ask_review: 0})
-
-    _result, seen = run_story_trim(pipeline, inputs: ["\n"], marking: short_story_marking,
-      lines: SHORT_STORY_LINES, duration: 420.0)
-
-    assert_includes seen[:stderr], "review forced"
-    assert_includes seen[:stderr], "20 %"
-    assert_equal 1, seen[:previews].length, "the review screen is shown at rating 100"
-    assert_equal "reviewed", story_record["method"]
-  end
-
-  def test_trim_source_audio_ask_nothing_tale_false_with_a_normal_span_still_cuts_with_a_warning
+  def test_trim_source_audio_ask_nothing_tale_false_is_rejected_as_not_a_story
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})
 
-    _result, seen = run_story_trim(pipeline, marking: story_marking.merge(tale: false))
+    assert_story_rejected(pipeline, /\Anot a story \(opens with the formula\)\z/,
+      marking: story_marking.merge(tale: false))
+  end
 
-    assert_in_delta 9.7, seen[:skip]
-    assert_in_delta 203.5, seen[:cut]
+  def test_trim_source_audio_ask_review_another_language_is_rejected_without_a_prompt
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
+
+    assert_story_rejected(pipeline, /\Anot in .+ \(the tale's lines are in another language\)\z/,
+      marking: story_marking.merge(in_language: false))
+  end
+
+  # Runs the whole pipeline up to the trim: every candidate in +episodes+
+  # is "acquired" in turn, marked with the next entry of +markings+ (one
+  # per candidate), and the run stops after the trim step.
+  def run_screened(pipeline, episodes:, markings:, lines: STORY_LINES)
+    queue = episodes.dup
+    per_source = markings.flat_map { [it] * PodgenCLI::LanguagePipeline::STORY_MARKINGS }
+    engine, agent, = story_doubles(marking: -> { per_source.shift }, lines: lines)
+    seen = {excluded: [], trims: 0, acquired: []}
+    source = Object.new
+    source.define_singleton_method(:exclude_url!) { |url| seen[:excluded] << url }
+    pipeline.instance_variable_set(:@episode_source, source)
+    pipeline.define_singleton_method(:story_engine) { engine }
+    pipeline.define_singleton_method(:story_agent) { agent }
+    pipeline.define_singleton_method(:acquire_episode) do
+      return 1 if queue.empty?
+      @episode = queue.shift
+      seen[:acquired] << @episode[:title]
+      nil
+    end
+    pipeline.define_singleton_method(:discover_transcript) { throw :trimmed }
+    fake_assembler = Object.new
+    fake_assembler.define_singleton_method(:probe_duration) { |_p| 300.0 }
+    fake_assembler.define_singleton_method(:fade_edges) { |_path, out, **| out }
+    fake_trimmer = Object.new
+    fake_trimmer.define_singleton_method(:apply_trim) do |path, **|
+      seen[:trims] += 1
+      path
+    end
+    fake_trimmer.define_singleton_method(:temp_files) { [] }
+    AudioAssembler.stub(:new, fake_assembler) do
+      AudioTrimmer.stub(:new, fake_trimmer) do
+        pipeline.stub(:validate_image_options, nil) do
+          pipeline.stub(:setup_staging, nil) do
+            _, seen[:stderr] = capture_io { seen[:code] = catch(:trimmed) { pipeline.run } }
+          end
+        end
+      end
+    end
+    seen
+  end
+
+  def candidate(n) = {title: "Tale #{n}", audio_url: "https://feed.example/tale-#{n}.mp3"}
+
+  NOT_A_TALE = {tale: false, in_language: false}.freeze
+
+  # P28-5: an RSS pick that fails the screening is excluded and the next
+  # candidate is drawn, as for a skipped duplicate.
+  def test_run_screening_rejection_of_an_rss_pick_excludes_it_and_draws_the_next
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal})
+
+    seen = run_screened(pipeline, episodes: [candidate(1), candidate(2)],
+      markings: [story_marking.merge(NOT_A_TALE), story_marking])
+
+    assert_nil seen[:code], "the run went on past the trim"
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal ["https://feed.example/tale-1.mp3"], seen[:excluded]
+    assert_equal 1, seen[:trims]
+    assert_empty @logger.errors
     assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "under #{PodgenCLI::LanguagePipeline::LOW_RATING}"
+    assert_includes pipeline.warnings.first, "Source rejected by screening — \"Tale 1\""
+    assert_includes pipeline.warnings.first, "not a story (opens with the formula); not in "
     assert_equal "auto", story_record["method"]
+  end
+
+  def test_run_screening_rejection_of_every_pick_stops_at_the_pick_limit_with_an_error
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal})
+    limit = PodgenCLI::LanguagePipeline::MAX_GONE_PICKS
+
+    seen = run_screened(pipeline, episodes: (1..limit + 2).map { candidate(it) },
+      markings: [story_marking.merge(NOT_A_TALE)] * (limit + 2))
+
+    assert_equal 1, seen[:code]
+    assert_equal limit, seen[:acquired].length
+    assert_equal limit, seen[:excluded].length
+    assert_equal 0, seen[:trims]
+    assert_equal 1, @logger.errors.length, @logger.errors.inspect
+    assert_includes @logger.errors.first, "Source rejected by screening — \"Tale #{limit}\""
+    assert_includes seen[:stderr], "  - not a story"
+    refute Dir.exist?(archive_root), "nothing archived"
+  end
+
+  # P28-7: re-post detection by the narrated text.
+  def tale_text(seed) = (1..30).map { |i| "#{seed}a#{i} #{seed}b#{i} #{seed}c#{i} #{seed}d#{i} #{seed}e#{i} river." }.join(" ")
+
+  # STORY_LINES with the tale's middle line carrying +seed+'s text.
+  def tale_lines(seed) = STORY_LINES.map { (it[:index] == 3) ? it.merge(text: tale_text(seed)) : it }
+
+  def publish_transcript(basename, body)
+    File.write(File.join(@episodes_dir, "#{basename}_transcript.md"), "# Old title\n\n## Transcript\n\n#{body}\n")
+  end
+
+  def test_run_tale_already_published_is_excluded_before_the_cut_and_the_next_is_drawn
+    publish_transcript("test-2026-01-01", "Once upon a time #{tale_text("red")} The end")
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal})
+    sources = [tale_lines("red"), tale_lines("blue")]
+
+    seen = run_screened(pipeline, episodes: [candidate(1), candidate(2)], markings: [story_marking, story_marking],
+      lines: -> { {text: "", lines: sources.shift, events: []} })
+
+    assert_nil seen[:code], "the run went on past the trim"
+    assert_equal ["https://feed.example/tale-1.mp3"], seen[:excluded]
+    assert_equal 1, seen[:trims], "the re-post is never cut"
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_includes pipeline.warnings.first, "\"Tale 1\""
+    assert_includes pipeline.warnings.first, "already published as test-2026-01-01 (100 % of the text is the same"
+  end
+
+  def test_run_force_does_not_check_for_a_repost
+    publish_transcript("test-2026-01-01", "Once upon a time #{tale_text("red")} The end")
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, force: true, verbosity: :normal})
+
+    seen = run_screened(pipeline, episodes: [candidate(1)], markings: [story_marking], lines: tale_lines("red"))
+
+    assert_nil seen[:code]
+    assert_empty seen[:excluded]
+    assert_equal 1, seen[:trims]
+  end
+
+  # Whatever the trim path (here a flag-less run with no pre-pass), the
+  # final transcript is checked before anything is built from it.
+  def run_transcribed(pipeline, episodes:, transcripts:, trim: nil, at_transcribe: nil)
+    queue = episodes.dup
+    texts = transcripts.dup
+    seen = {excluded: [], acquired: [], built: 0}
+    source = Object.new
+    source.define_singleton_method(:exclude_url!) { |url| seen[:excluded] << url }
+    pipeline.instance_variable_set(:@episode_source, source)
+    pipeline.define_singleton_method(:acquire_episode) do
+      return 1 if queue.empty?
+      @episode = queue.shift
+      seen[:acquired] << @episode[:title]
+      nil
+    end
+    pipeline.define_singleton_method(:trim_source_audio) { instance_exec(&trim) if trim; nil }
+    pipeline.define_singleton_method(:discover_transcript) { nil }
+    pipeline.define_singleton_method(:transcribe) do
+      instance_exec(&at_transcribe) if at_transcribe
+      @reconciled_text = texts.shift
+      @transcription_result = {text: @reconciled_text}
+    end
+    pipeline.define_singleton_method(:clean_or_generate_description) do |*|
+      seen[:built] += 1
+      throw :transcribed
+    end
+    pipeline.stub(:validate_image_options, nil) do
+      pipeline.stub(:setup_staging, nil) do
+        _, seen[:stderr] = capture_io { seen[:code] = catch(:transcribed) { pipeline.run } }
+      end
+    end
+    seen
+  end
+
+  def test_run_final_transcript_already_published_is_excluded_and_the_next_is_drawn
+    publish_transcript("test-2026-01-01", tale_text("red"))
+    pipeline = build_pipeline(options: {verbosity: :normal})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: ["Hello. #{tale_text("red")} Bye.", tale_text("blue")])
+
+    assert_nil seen[:code]
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal ["https://feed.example/tale-1.mp3"], seen[:excluded]
+    assert_equal 1, seen[:built], "only the new tale is built"
+    assert_includes pipeline.warnings.first, "already published as test-2026-01-01"
+  end
+
+  # A redraw starts the next pick clean: no reference text, trim record or
+  # prompt state of the abandoned pick, and its cut file is still deleted.
+  def test_run_redraw_carries_nothing_of_the_abandoned_pick_into_the_next
+    publish_transcript("test-2026-01-01", tale_text("red"))
+    pipeline = build_pipeline(options: {verbosity: :normal})
+    cut_file = File.join(@tmpdir, "podgen_trimmed_first.mp3")
+    File.write(cut_file, "x")
+    first = true
+    trim = lambda do
+      if first
+        @youtube_captions = "show notes of the first pick"
+        @trim_method = "auto"
+        @listening_prompt = "review"
+        @trim_reject_reason = "listened"
+        @trimmer = Struct.new(:temp_files).new([cut_file])
+      else
+        @trimmer = Struct.new(:temp_files).new([])
+      end
+      first = false
+    end
+    carried = []
+    pipeline.define_singleton_method(:transcribe_audio) { |*| nil }
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: [tale_text("red"), tale_text("blue")], trim: trim,
+      at_transcribe: -> { carried << [@youtube_captions, @trim_method, @listening_prompt, @trim_reject_reason] })
+    pipeline.send(:cleanup_temp_files)
+
+    assert_equal ["Tale 1", "Tale 2"], seen[:acquired]
+    assert_equal [nil, nil, nil, nil], carried.last
+    refute_path_exists cut_file, "the abandoned pick's cut file is cleaned up with the run"
+  end
+
+  def test_run_final_transcript_of_a_named_file_already_published_is_an_error
+    publish_transcript("test-2026-01-01", tale_text("red"))
+    pipeline = build_pipeline(options: {verbosity: :normal, file: "tale.mp3"})
+
+    seen = run_transcribed(pipeline, episodes: [candidate(1), candidate(2)],
+      transcripts: [tale_text("red"), tale_text("blue")])
+
+    assert_equal 1, seen[:code]
+    assert_equal ["Tale 1"], seen[:acquired]
+    assert_empty seen[:excluded]
+    assert_equal 0, seen[:built]
+    assert_includes @logger.errors.first, "already published as test-2026-01-01"
+    assert_includes seen[:stderr], "--force to process it anyway"
+  end
+
+  # A named file has no next candidate: one error, exit 1, nothing
+  # excluded or recorded.
+  def test_run_screening_rejection_of_a_named_file_is_one_error_exit_1_and_nothing_recorded
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true, verbosity: :normal, file: "tale.mp3"},
+      config: build_config(skip: 38.0))
+
+    seen = run_screened(pipeline, episodes: [candidate(1), candidate(2)],
+      markings: [story_marking.merge(NOT_A_TALE), story_marking])
+
+    assert_equal 1, seen[:code]
+    assert_equal ["Tale 1"], seen[:acquired]
+    assert_empty seen[:excluded]
+    assert_equal 0, seen[:trims]
+    assert_equal 1, @logger.errors.length, @logger.errors.inspect
+    assert_includes @logger.errors.first, "Source rejected by screening"
+    assert_includes @logger.errors.first, "not a story (opens with the formula); not in "
+    assert_includes seen[:stderr], "Source rejected by screening"
+    assert_includes seen[:stderr], "  - not a story"
+    assert_empty pipeline.warnings
+    refute Dir.exist?(archive_root), "nothing archived"
+  end
+
+  def test_trim_source_audio_ask_nothing_no_transcribed_lines_is_rejected
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+
+    err = assert_raises(StoryScreen::Rejected) { run_story_trim(pipeline, lines: []) }
+
+    assert_match(/only 0:00 of the 5:00 source was transcribed as speech/, err.message)
   end
 
   def test_trim_source_audio_ask_nothing_marker_failure_uses_the_configured_trim_with_a_warning
@@ -2042,17 +2339,15 @@ class TestLanguagePipeline < Minitest::Test
     end
   end
 
-  def test_trim_source_audio_ask_nothing_engine_failure_or_no_lines_falls_back
-    [-> { raise "Scribe unavailable" }, []].each do |lines|
-      pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
+  def test_trim_source_audio_ask_nothing_engine_failure_falls_back
+    pipeline, _source = build_listening_pipeline(options: {ask_nothing: true}, config: build_config(skip: 38.0))
 
-      _result, seen = run_story_trim(pipeline, lines: lines)
+    _result, seen = run_story_trim(pipeline, lines: -> { raise "Scribe unavailable" })
 
-      assert_equal 38.0, seen[:skip]
-      assert_nil seen[:cut]
-      assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-      assert_empty seen[:calls][:marks] if lines.respond_to?(:call)
-    end
+    assert_equal 38.0, seen[:skip]
+    assert_nil seen[:cut]
+    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
+    assert_empty seen[:calls][:marks]
   end
 
   def test_trim_source_audio_ask_nothing_probe_failure_uses_the_configured_trim_with_a_warning
@@ -2148,6 +2443,26 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal "auto", story_record["method"]
   end
 
+  # P28-3: 100 means every cut is reviewed, whatever its rating.
+  def test_trim_source_audio_ask_review_100_reviews_every_cut
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 100})
+
+    _result, seen = run_story_trim(pipeline, inputs: ["\n"])
+
+    assert_equal 1, seen[:previews].length
+    assert_includes seen[:stderr], "Automatic trim rated 85 (--ask-review 100 reviews every cut)"
+    assert_equal "reviewed", story_record["method"]
+  end
+
+  def test_trim_source_audio_ask_review_n_passes_a_cut_rated_n
+    pipeline, _source = build_listening_pipeline(options: {ask_review: 85})
+
+    _result, seen = run_story_trim(pipeline)
+
+    assert_empty seen[:previews]
+    assert_equal "auto", story_record["method"]
+  end
+
   def test_trim_source_audio_ask_review_without_n_uses_the_show_trim_review
     pipeline, _source = build_listening_pipeline(options: {ask_review: true}, config: build_config(trim_review: 30))
 
@@ -2206,18 +2521,6 @@ class TestLanguagePipeline < Minitest::Test
 
     assert_equal "auto", story_record["method"]
     assert_empty pipeline.warnings
-  end
-
-  def test_trim_source_audio_ask_review_eof_under_the_floor_uses_the_configured_trim
-    pipeline, _source = build_listening_pipeline(options: {ask_review: 0}, config: build_config(skip: 38.0))
-
-    _result, seen = run_story_trim(pipeline, inputs: [nil], marking: short_story_marking,
-      lines: SHORT_STORY_LINES, duration: 420.0)
-
-    assert_equal 38.0, seen[:skip]
-    assert_equal 1, pipeline.warnings.length, pipeline.warnings.inspect
-    assert_includes pipeline.warnings.first, "configured skip/cut"
-    refute File.exist?(File.join(archive_root, "test-2026-03-10.trim.yml"))
   end
 
   # The record the pipeline writes is the record the marker's examples
