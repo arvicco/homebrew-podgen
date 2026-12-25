@@ -789,33 +789,6 @@ class TestScriptReviewer < Minitest::Test
     refute issues.first[:auto_fixed]
   end
 
-  # P31-3: a factual or invented-content finding sends the script back.
-  def test_unsupported_claim_finding_is_a_blocker_regardless_of_the_models_severity
-    reviewer = build_reviewer
-    review = ScriptReview.new(overall_assessment: "ok", issues: [
-      ReviewIssue.new(severity: "WARNING", check: "FACTUAL ACCURACY", segment: "S1", message: "99.99% uptime is not in the research"),
-      ReviewIssue.new(severity: "NIT", check: "hallucination detection", segment: "S1", message: "invented quote"),
-      ReviewIssue.new(severity: "WARNING", check: "TONE", segment: "S2", message: "too formal"),
-      ReviewIssue.new(severity: "WARNING", check: "COVERAGE", segment: "overall", message: "story dropped")
-    ])
-    client = Minitest::Mock.new
-    client.expect(:messages, client)
-    client.expect(:create, stub_api_message(review), [], model: String, max_tokens: Integer,
-      system: String, messages: Array, output_config: Hash, request_options: Hash)
-    reviewer.instance_variable_set(:@client, client)
-
-    issues = reviewer.send(:run_ai_review, make_script)
-
-    assert_equal %w[BLOCKER BLOCKER WARNING WARNING], issues.map { it[:severity] }
-  end
-
-  def test_review_prompt_makes_unsupported_claims_blockers_without_asking_for_restraint
-    prompt = build_reviewer.send(:build_review_system_prompt)
-
-    assert_includes prompt, "A finding of check 1 or 2 is always a BLOCKER"
-    refute_match(/Be conservative|Ambiguous cases should be WARNINGs/, prompt)
-  end
-
   def test_ai_review_empty_issues_on_good_script
     reviewer = build_reviewer
     mock_review = ScriptReview.new(

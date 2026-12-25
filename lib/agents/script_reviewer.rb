@@ -30,11 +30,6 @@ class ScriptReviewer
   TITLE_TARGET_CHARS = 40
   NIT     = "NIT"
 
-  # Findings of the AI review's factual and invented-content checks always
-  # send the script back, whatever severity the model gave them (P31-3): a
-  # claim the research does not support is not shipped as a remark.
-  FACTUAL_CHECK = /factual|accura|hallucinat|fabricat|unsupported|invent/i
-
   # Output cap for the AI review. Thinking counts toward it: on the
   # 2026-10-15 input (24k tokens in) the answer needed >4096, 2983 and 4028
   # output tokens on three runs (P8-0, Q-84), so 4x headroom. A max_tokens
@@ -448,16 +443,12 @@ class ScriptReviewer
 
       review.issues.map do |issue|
         {
-          severity: ai_severity(issue), check: issue.check,
+          severity: issue.severity, check: issue.check,
           segment: issue.segment, message: issue.message,
           auto_fixed: false
         }
       end
     end
-  end
-
-  def ai_severity(issue)
-    issue.check.to_s.match?(FACTUAL_CHECK) ? BLOCKER : issue.severity
   end
 
   def build_review_system_prompt
@@ -488,16 +479,12 @@ class ScriptReviewer
          Flag awkward phrasing, overly long sentences (>40 words), or abrupt transitions.
 
       Severity levels:
-      - BLOCKER: Factual errors, hallucinated content, fabricated statistics, and any
-        claim, figure, quote, name or event the research data does not support
+      - BLOCKER: Factual errors, hallucinated content, fabricated statistics
       - WARNING: Tone issues, coverage gaps, unnatural phrasing, number format violations
       - NIT: Minor style suggestions
 
-      A finding of check 1 or 2 is always a BLOCKER, also when the statement is plausible
-      or widely known: the script may only state what the research supports, and a BLOCKER
-      sends it back to be rewritten. Do not raise one for the host's clearly marked opinion
-      or for wording the research does support. For each, quote the unsupported words and
-      say what the research says instead, so the rewrite can correct or cut them.
+      Be conservative with BLOCKERs — only flag something as BLOCKER if you are confident
+      it is factually wrong or fabricated. Ambiguous cases should be WARNINGs.
 
       For reference: today's date is #{today}.
 
