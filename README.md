@@ -52,7 +52,7 @@ BLUESKY_HANDLE=...            # Optional: your-handle.bsky.social
 BLUESKY_APP_PASSWORD=...      # Optional: https://bsky.app/settings/app-passwords
 SOCIALDATA_API_KEY=...        # Optional: https://socialdata.tools
 OPENAI_API_KEY=...            # Required for language pipeline (Whisper transcription) and `translator: openai` languages
-OPENAI_TRANSLATION_MODEL=gpt-5 # Optional: OpenAI translation model for `translator: openai` languages (default: gpt-5)
+OPENAI_TRANSLATION_MODEL=gpt-6.2-sol # Optional: OpenAI translation model for `translator: openai` languages (default: gpt-6.2-sol)
 WHISPER_MODEL=gpt-4o-mini-transcribe  # Optional: default gpt-4o-mini-transcribe, alt whisper-1
 GROQ_API_KEY=...              # Optional: Groq transcription engine (language pipeline)
 GROQ_WHISPER_MODEL=whisper-large-v3   # Optional: Groq Whisper model (default: whisper-large-v3)
@@ -523,14 +523,14 @@ Add a `language` list to the `## Podcast` section in `podcasts/<name>/guidelines
 - language:
   - en
   - it: CITWdMEsnRduEUkNWXQv
-  - ja: rrBxvYLJSqEU0KHpFpRp translator: openai translation_model: gpt-5
+  - ja: rrBxvYLJSqEU0KHpFpRp translator: openai translation_model: gpt-6.2-sol
 ```
 
 - Each sub-item is a 2-letter language code (ISO 639-1)
 - Optionally append `: <voice_id>` to use a different ElevenLabs voice for that language
 - After the voice_id, append space-separated inline options:
   - `translator: openai` — translate via the OpenAI API instead of Claude (recommended for Japanese; requires `OPENAI_API_KEY`). Default `claude`.
-  - `translation_model: <model>` — override the translation model for that language (e.g. `gpt-5`, `claude-haiku-4-5-20251001`). Default: `OPENAI_TRANSLATION_MODEL` env var (default `gpt-5`) for `openai`; the translation role of the model registry for `claude` (`CLAUDE_TRANSLATION_MODEL`, else the opus line).
+  - `translation_model: <model>` — override the translation model for that language (e.g. `gpt-6.2-sol`, `claude-haiku-4-5-20251001`). Default: `OPENAI_TRANSLATION_MODEL` env var (default `gpt-6.2-sol`) for `openai`; the translation role of the model registry for `claude` (`CLAUDE_TRANSLATION_MODEL`, else the opus line).
 - If `language` is omitted, only English (`en`) is produced
 - English is never re-translated — the original script is used directly
 - Output files are suffixed by language: `ruby_world-2026-02-19.mp3` (English), `ruby_world-2026-02-19-it.mp3` (Italian), etc.

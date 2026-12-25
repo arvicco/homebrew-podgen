@@ -235,7 +235,7 @@ class TestTranslationAgent < Minitest::Test
 
   def test_openai_backend_uses_default_model_when_no_override
     agent = TranslationAgent.new(target_language: "jp", backend: "openai")
-    assert_equal "gpt-5", agent.instance_variable_get(:@openai_model)
+    assert_equal "gpt-6.2-sol", agent.instance_variable_get(:@openai_model)
   end
 
   def test_openai_backend_respects_model_override
@@ -283,7 +283,7 @@ class TestTranslationAgent < Minitest::Test
   # --- P4-4: one core — no OpenAI output cap, truncation check, shared log shape ---
 
   # No output cap on the OpenAI path: Responses API `max_output_tokens`
-  # counts reasoning tokens too, and the production ja translator (gpt-5)
+  # counts reasoning tokens too, and the production ja translator (a reasoning model)
   # reasons by default — a cap could truncate a long script and drop the
   # episode. Only the model's own ceiling can produce an incomplete response.
   def test_openai_backend_request_carries_no_max_output_tokens
