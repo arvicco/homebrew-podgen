@@ -244,7 +244,7 @@ module PodgenCLI
     def finish_run(code)
       warnings = (@language_pipeline ? @language_pipeline.warnings : @warnings) + @logger.logged_warnings
       @logger.log(RunOutcome.line(code: code, warnings: warnings, errors: @logger.error_count,
-        first_error: @logger.first_error || @refusal, lost: Array(@lost_languages)))
+        first_error: @logger.first_error || @refusal, lost: Array(@lost_languages), rewrites: @review_rewrites.to_i))
       code
     end
 
@@ -441,6 +441,7 @@ module PodgenCLI
 
         @logger.log("Script review: #{unfixed_blockers.length} blocker(s) found, re-generating (attempt #{attempt}/#{MAX_REVIEW_RETRIES})")
         feedback = unfixed_blockers.map { |b| "- #{b[:message]}" }.join("\n")
+        @review_rewrites = attempt
         script = regenerate_script_with_feedback(research_data, priority_urls, feedback)
       end
 

@@ -1213,6 +1213,27 @@ class TestGenerateCommand < Minitest::Test
     assert_includes messages, "  unresolved blocker: Wrong weekday"
   end
 
+  # P31-3: the outcome line counts the times the review sent the script back.
+  def test_review_script_counts_its_rewrites_for_the_outcome_line
+    cmd, _config = build_sl_en_command
+
+    review_with(cmd, [[BLOCKER_ISSUE], [BLOCKER_ISSUE], []])
+
+    assert_equal 2, cmd.instance_variable_get(:@review_rewrites)
+  end
+
+  def test_run_news_outcome_line_carries_the_rewrite_count
+    cmd = runnable_command("news")
+    cmd.singleton_class.send(:remove_method, :review_script)
+    cmd.define_singleton_method(:review_script) do |s, *|
+      @review_rewrites = 1
+      s
+    end
+    capture_io { cmd.run }
+
+    assert_equal "RUN-OUTCOME status=ok warnings=0 errors=0 rewrites=1", last_log_line
+  end
+
   def test_review_script_bundle_save_failure_counts_one_warning
     cmd, _config = build_sl_en_command
 
