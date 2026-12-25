@@ -1625,6 +1625,20 @@ class TestStatusCommand < Minitest::Test
     refute_equal cmd.send(:change_key, "alpha", "x.log: Warning: cover missing"), cmd.send(:change_key, "alpha", "x.log: Warning: feed missing")
   end
 
+  # Review fix: findings that differ only late in the text stay two findings,
+  # also when the text was cut in the middle.
+  def test_change_key_keeps_two_publish_warnings_of_one_show_apart
+    cmd = status_command(["--changes-since", state_file])
+    finding = ->(raw) { "publish warning in last 3 publishes (since 2026-10-08): #{cmd.send(:clip_middle, raw)}" }
+    twitter = finding.call("Warning: Twitter post failed: 402 Payment Required, the account has no credits left for this billing period at all")
+    bucket = finding.call("Warning: bucket sync failed: the remote answered 503 on 12 of 240 objects and the sync stopped before the feed was sent")
+
+    refute_equal cmd.send(:change_key, "alpha", twitter), cmd.send(:change_key, "alpha", bucket)
+    grown = finding.call("Warning: bucket sync failed: the remote answered 503 on 112 of 1240 objects and the sync stopped before the feed was sent")
+    assert_equal cmd.send(:change_key, "alpha", bucket), cmd.send(:change_key, "alpha", grown)
+    assert_equal "alpha|short text #", cmd.send(:change_key, "alpha", "short text 12")
+  end
+
   # Review fix: a state entry without the written fields is dropped, not a crash.
   def test_changes_since_state_entry_without_fields_reads_as_absent
     make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])

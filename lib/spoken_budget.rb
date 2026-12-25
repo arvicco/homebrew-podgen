@@ -22,7 +22,7 @@ module SpokenBudget
 
   # The Budget the guidelines text states, or nil.
   def self.from_guidelines(text)
-    m = text.to_s.gsub(/<!--.*?-->/m, "").gsub(/^[ \t]*```.*?^[ \t]*```[ \t]*$/m, "").match(TARGET_LENGTH)
+    m = text.to_s.gsub(/<!--.*?(?:-->|\z)/m, "").gsub(/^[ \t]*```.*?(?:^[ \t]*```[ \t]*$|\z)/m, "").match(TARGET_LENGTH)
     return nil unless m
 
     lo = m[1].to_i

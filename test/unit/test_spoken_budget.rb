@@ -27,6 +27,8 @@ class TestSpokenBudget < Minitest::Test
     assert_equal [11, 13], SpokenBudget.from_guidelines(commented).then { |b| [b.min_minutes, b.max_minutes] }
     assert_equal [11, 13], SpokenBudget.from_guidelines(fenced).then { |b| [b.min_minutes, b.max_minutes] }
     assert_nil SpokenBudget.from_guidelines("<!-- Target length: 3-4 minutes -->\n")
+    assert_nil SpokenBudget.from_guidelines("<!--\n- Target length: 3-4 minutes\n"), "an unclosed comment runs to the end"
+    assert_nil SpokenBudget.from_guidelines("```\nTarget length: 1-2 minutes\n"), "an unclosed fence runs to the end"
   end
 
   def test_from_guidelines_accepts_hyphen_and_to

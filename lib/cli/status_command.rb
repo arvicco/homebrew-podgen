@@ -272,13 +272,24 @@ module PodgenCLI
 
     def leveled(level, text) = text.start_with?(level) ? text : "#{level} #{text}"
 
-    # A finding's identity: the show plus the start of its text with digit
-    # runs normalised. Only the start, because the text is clipped upstream:
-    # a count growing by a digit shifts the clipped tail, and that must not
-    # make yesterday's finding a new one.
-    CHANGE_KEY_CHARS = 60
+    # A finding's identity: the show plus its text with digit runs
+    # normalised. The text was clipped upstream (clip at the end,
+    # clip_middle in the middle), and a count growing by a digit moves the
+    # cut by a character, so the characters next to the cut are left out of
+    # the key: the part before it is kept in whole steps of CLIP_STEP short
+    # of the cut, the part after it likewise from its end. A growing count
+    # then keeps its key (except when it moves the cut across a step, once),
+    # and findings that differ anywhere else stay apart.
+    CLIP_MARGIN = 8
+    CLIP_STEP = 16
 
-    def change_key(podcast, reason) = "#{podcast}|#{reason.gsub(/\d+/, "#")[0, CHANGE_KEY_CHARS]}"
+    def change_key(podcast, reason)
+      head, cut, tail = reason.gsub(/\d+/, "#").partition("...")
+      return "#{podcast}|#{head}" if cut.empty?
+
+      kept = ->(text) { [(text.length - CLIP_MARGIN) / CLIP_STEP, 0].max * CLIP_STEP }
+      "#{podcast}|#{head[0, kept.call(head)]}...#{tail[tail.length - kept.call(tail)..]}"
+    end
 
     # {key => finding} from the state file; empty when absent or not the
     # shape print_changes writes (every finding then reads as new).
