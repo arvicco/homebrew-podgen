@@ -9,7 +9,7 @@ require_relative "anthropic_client"
 module OpenAIClient
   private
 
-  def init_openai_client(env_key: "OPENAI_TRANSLATION_MODEL", default_model: "gpt-5", model_override: nil)
+  def init_openai_client(env_key: "OPENAI_TRANSLATION_MODEL", default_model: "gpt-6.2-sol", model_override: nil)
     api_key = ENV.fetch("OPENAI_API_KEY") { raise "OPENAI_API_KEY environment variable is not set" }
     # Same per-request bound as every Claude call (P10-1): the SDK default
     # is 600 s with 2 transport retries, inside the agent's own with_retries

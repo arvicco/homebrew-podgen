@@ -235,7 +235,7 @@ class TestTranslationAgent < Minitest::Test
 
   def test_openai_backend_uses_default_model_when_no_override
     agent = TranslationAgent.new(target_language: "jp", backend: "openai")
-    assert_equal "gpt-5", agent.instance_variable_get(:@openai_model)
+    assert_equal "gpt-6.2-sol", agent.instance_variable_get(:@openai_model)
   end
 
   def test_openai_backend_respects_model_override
