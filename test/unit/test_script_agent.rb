@@ -249,6 +249,7 @@ class TestScriptAgent < Minitest::Test
     assert_includes base, %(- 2026-12-23 "Miners Sell Into Strength" — segments: News Brief; Hashrate Climbs; Closing — closing began: "One prediction: fees stay low.")
     assert_includes base, %(- 2026-12-24 "ETF Week in Review" — segments: News Brief; ETF Flows — closing began: "Watch the funding rate.")
     assert_includes base, "Vary the closing"
+    assert_includes base, "This list is all you know of earlier episodes"
     assert_includes base, "lead with what is new since that episode's date"
   end
 

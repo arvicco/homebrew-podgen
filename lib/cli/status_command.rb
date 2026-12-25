@@ -249,7 +249,7 @@ module PodgenCLI
           next unless ALERT_LEVELS.include?(f[:level])
 
           podcast = consent?(f[:reason]) ? SHARED_PODCAST : r[:podcast]
-          current["#{podcast}|#{f[:reason].gsub(/\d+/, "#")}"] ||= f.merge(podcast: podcast)
+          current[change_key(podcast, f[:reason])] ||= f.merge(podcast: podcast)
         end
       end
       previous = read_changes_state
@@ -272,13 +272,23 @@ module PodgenCLI
 
     def leveled(level, text) = text.start_with?(level) ? text : "#{level} #{text}"
 
+    # A finding's identity: the show plus the start of its text with digit
+    # runs normalised. Only the start, because the text is clipped upstream:
+    # a count growing by a digit shifts the clipped tail, and that must not
+    # make yesterday's finding a new one.
+    CHANGE_KEY_CHARS = 60
+
+    def change_key(podcast, reason) = "#{podcast}|#{reason.gsub(/\d+/, "#")[0, CHANGE_KEY_CHARS]}"
+
     # {key => finding} from the state file; empty when absent or not the
     # shape print_changes writes (every finding then reads as new).
     def read_changes_state
       return {} unless File.exist?(@changes_since)
 
-      JSON.parse(File.read(@changes_since))["findings"].to_h { [it.fetch("key"), it] }
-    rescue JSON::ParserError, TypeError, NoMethodError, KeyError
+      JSON.parse(File.read(@changes_since))["findings"]
+        .select { |f| %w[key podcast level text].all? { f[it].is_a?(String) } }
+        .to_h { [it["key"], it] }
+    rescue JSON::ParserError, TypeError, NoMethodError
       {}
     end
 

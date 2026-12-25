@@ -3,7 +3,8 @@
 # The spoken-character budget a news script is written to, derived from the
 # guidelines' "Target length: N–M minutes" line. The voices read about 14.4
 # characters per second; about 20 s of each episode is jingles and pauses.
-# Only a whole-minute range on its own line is read: anything else gives no
+# Only a whole-minute range on its own line is read, outside HTML comments
+# and fenced code blocks (the first such line wins): anything else gives no
 # budget, and the prompt and review run as they do without one.
 module SpokenBudget
   CHARS_PER_SECOND = 14.4
@@ -21,7 +22,7 @@ module SpokenBudget
 
   # The Budget the guidelines text states, or nil.
   def self.from_guidelines(text)
-    m = text.to_s.match(TARGET_LENGTH)
+    m = text.to_s.gsub(/<!--.*?-->/m, "").gsub(/^[ \t]*```.*?^[ \t]*```[ \t]*$/m, "").match(TARGET_LENGTH)
     return nil unless m
 
     lo = m[1].to_i

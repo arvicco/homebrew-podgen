@@ -9,14 +9,15 @@ require "cli/validate_command"
 class TestModelCheck < Minitest::Test
   Config = Struct.new(:languages, :primary_language)
 
+  # The entries depend on the model variables: cleared, so a developer's
+  # own settings cannot change what these tests see.
   def setup
-    @saved = ENV.to_h.slice("OPENAI_TRANSLATION_MODEL")
-    ENV.delete("OPENAI_TRANSLATION_MODEL")
+    @saved = ENV.to_h
+    ENV.delete_if { |key, _| key == "OPENAI_TRANSLATION_MODEL" || key.match?(/\ACLAUDE_.*MODEL\z/) }
   end
 
   def teardown
-    ENV.delete("OPENAI_TRANSLATION_MODEL")
-    ENV.update(@saved)
+    ENV.replace(@saved)
   end
 
   def config
@@ -85,6 +86,21 @@ class TestModelCheck < Minitest::Test
       "  ✓ openai gpt-new is served — jp translation (built-in default)",
       "  ⚠ anthropic claude-x could not be asked (RuntimeError: no key) — role script"
     ], out.lines.map(&:chomp)
+  end
+
+  def test_validate_all_models_does_not_carry_one_shows_env_into_the_next
+    cmd = PodgenCLI::ValidateCommand.new(["--all", "--models"], {verbosity: :quiet})
+    seen = []
+    cmd.define_singleton_method(:run_single) do |name|
+      seen << [name, ENV["OPENAI_TRANSLATION_MODEL"]]
+      ENV["OPENAI_TRANSLATION_MODEL"] = "from-#{name}"
+      0
+    end
+
+    PodcastConfig.stub(:available, %w[one two]) { capture_io { cmd.run } }
+
+    assert_equal [["one", nil], ["two", nil]], seen
+    assert_nil ENV["OPENAI_TRANSLATION_MODEL"]
   end
 
   def test_validate_without_the_option_asks_nobody

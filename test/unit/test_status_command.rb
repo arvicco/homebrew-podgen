@@ -1614,6 +1614,30 @@ class TestStatusCommand < Minitest::Test
     assert_equal 1, JSON.parse(File.read(state_file))["findings"].size
   end
 
+  # Review fix: the reason is clipped upstream, so a count that grows by a
+  # digit shifts the clipped tail; the key reads only the start of the text.
+  def test_change_key_survives_a_digit_run_growing_inside_a_clipped_reason
+    cmd = status_command(["--changes-since", state_file])
+    long = ->(n) { cmd.send(:clip, "a-2026-10-10.log: Warning: the source answered late after #{n} attempts and the run went on with what it had so far") }
+    refute_equal long.call(9).gsub(/\d+/, "#"), long.call(10).gsub(/\d+/, "#"), "the clipped texts differ"
+
+    assert_equal cmd.send(:change_key, "alpha", long.call(9)), cmd.send(:change_key, "alpha", long.call(10))
+    refute_equal cmd.send(:change_key, "alpha", "x.log: Warning: cover missing"), cmd.send(:change_key, "alpha", "x.log: Warning: feed missing")
+  end
+
+  # Review fix: a state entry without the written fields is dropped, not a crash.
+  def test_changes_since_state_entry_without_fields_reads_as_absent
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    FileUtils.mkdir_p(File.dirname(state_file))
+    File.write(state_file, JSON.generate({findings: [{key: "x|y"}]}))
+
+    out, code = run_status("--changes-since", state_file)
+
+    assert_equal 1, code
+    assert_match(/\ANEW beta: OLD/, out)
+    assert_equal 1, out.lines.size
+  end
+
   def test_changes_since_shared_consent_is_one_finding
     make_pod("alpha", dates: fresh_dates, sections: YOUTUBE)
     make_pod("beta", dates: fresh_dates, sections: YOUTUBE)

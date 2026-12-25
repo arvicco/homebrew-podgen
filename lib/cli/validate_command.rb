@@ -58,7 +58,11 @@ module PodgenCLI
       worst = 0
       podcasts.each_with_index do |name, idx|
         puts if idx > 0
+        # --models reads the model ids from ENV, and a show's own .env is
+        # loaded over it: restored, so it does not answer for the next show.
+        env = ENV.to_h if @models
         code = run_single(name)
+        ENV.replace(env) if env
         worst = code if code > worst
       end
       worst

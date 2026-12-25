@@ -37,7 +37,7 @@ module RunOutcome
     first ? "#{text} first=#{flatten(first)}" : text
   end
 
-  # {status:, warnings:, errors:, first:} or nil when the line is no outcome.
+  # {status:, warnings:, errors:, rewrites:, first:} or nil when the line is no outcome.
   def parse(text)
     m = text.to_s.chomp.match(LINE_RE)
     return nil unless m

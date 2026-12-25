@@ -19,6 +19,16 @@ class TestSpokenBudget < Minitest::Test
     assert_equal 10_900, budget.max_chars
   end
 
+  # Review fix: a disabled line must not win over the live one.
+  def test_from_guidelines_ignores_lines_inside_comments_and_code_fences
+    commented = "<!--\n- Target length: 3-4 minutes\n-->\n- Target length: 11–13 minutes\n"
+    fenced = "```\nTarget length: 1-2 minutes\n```\n- Target length: 11–13 minutes\n"
+
+    assert_equal [11, 13], SpokenBudget.from_guidelines(commented).then { |b| [b.min_minutes, b.max_minutes] }
+    assert_equal [11, 13], SpokenBudget.from_guidelines(fenced).then { |b| [b.min_minutes, b.max_minutes] }
+    assert_nil SpokenBudget.from_guidelines("<!-- Target length: 3-4 minutes -->\n")
+  end
+
   def test_from_guidelines_accepts_hyphen_and_to
     assert_equal [8, 10], SpokenBudget.from_guidelines("- Target length: 8-10 minutes").then { |b| [b.min_minutes, b.max_minutes] }
     assert_equal [8, 10], SpokenBudget.from_guidelines("Target length: 8 to 10 min").then { |b| [b.min_minutes, b.max_minutes] }

@@ -46,14 +46,41 @@ send_telegram_alert() {
 # Only the findings new, changed or cleared since the last run (the state
 # lives in output/status_last.json); stderr stays in the launchd log, so a
 # failed check with no output is named by its exit code.
-CHANGES="$(bundle exec ruby bin/podgen --quiet status --changes-since output/status_last.json)"
+# One message holds 4096 characters: longer text goes out in parts, and all
+# of them must arrive.
+send_telegram_long() {
+  local rest="$1"
+  while [ -n "$rest" ]; do
+    send_telegram_alert "${rest:0:3900}" || return 1
+    rest="${rest:3900}"
+  done
+}
+
+# The state as it was, to put back when the changes could not be sent: a
+# finding nobody was told about must read as new again on the next run.
+STATE_FILE="output/status_last.json"
+HAD_STATE=false
+PREVIOUS_STATE=""
+if [ -f "$STATE_FILE" ]; then
+  HAD_STATE=true
+  PREVIOUS_STATE="$(< "$STATE_FILE")"
+fi
+
+CHANGES="$(bundle exec ruby bin/podgen --quiet status --changes-since "$STATE_FILE")"
 STATUS_EXIT=$?
 
 echo "$CHANGES"
 
 if [ -n "$CHANGES" ]; then
-  send_telegram_alert "podgen status changes (exit $STATUS_EXIT):
-$CHANGES"
+  if ! send_telegram_long "podgen status changes (exit $STATUS_EXIT):
+$CHANGES"; then
+    echo "Warning: status changes not sent; the saved findings are put back" >&2
+    if [ "$HAD_STATE" = true ]; then
+      printf '%s\n' "$PREVIOUS_STATE" > "$STATE_FILE"
+    else
+      printf '{"findings":[]}\n' > "$STATE_FILE"
+    fi
+  fi
 elif [ $STATUS_EXIT -ne 0 ]; then
   send_telegram_alert "podgen status --changes-since failed (exit $STATUS_EXIT); see the launchd stderr log"
 fi
@@ -68,7 +95,7 @@ LAST_BOARD=0
 if [ $((NOW - LAST_BOARD)) -ge $((7 * 86400)) ]; then
   BOARD="$(bundle exec ruby bin/podgen --quiet status 2>&1)"
   BOARD_EXIT=$?
-  send_telegram_alert "podgen status weekly board (exit $BOARD_EXIT):
+  send_telegram_long "podgen status weekly board (exit $BOARD_EXIT):
 $BOARD" && echo "$NOW" > "$BOARD_STAMP"
 fi
 

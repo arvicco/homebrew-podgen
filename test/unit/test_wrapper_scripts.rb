@@ -70,8 +70,21 @@ class TestWrapperScripts < Minitest::Test
     assert status.success?
     alert = calls.grep(/\Acurl /)
     assert_equal 1, alert.size
-    assert_includes alert.first, "`No episode for es: model m is not served`"
+    assert_includes alert.first, "text=⚠️ podgen generate for myshow: No episode for es: model m is not served"
     assert_equal 2, calls.grep(/\Abundle /).size, "generate, then publish"
+  end
+
+  # The outcome text is the run's own words: sent url-encoded as plain text,
+  # so an ampersand cannot split the form and a backtick cannot break parsing.
+  def test_run_sh_outcome_alert_is_plain_text_and_url_encoded
+    stub("curl", %({ printf 'curl'; printf ' [%s]' "$@"; echo; } >> "#{@log}"))
+    write_run_log("myshow", "[2026-01-02 07:00:00] RUN-OUTCOME status=error warnings=1 errors=1 first=Language es failed: GET https://x.test/a?b=1&c=2 the model `m` is gone")
+
+    run_script("run.sh", "myshow", "--telegram", env: {"TELEGRAM_BOT_TOKEN" => "t", "TELEGRAM_CHAT_ID" => "c"})
+
+    alert = File.readlines(@log, chomp: true).grep(/\Acurl/).first
+    assert_includes alert, "[--data-urlencode] [text=⚠️ podgen generate for myshow: Language es failed: GET https://x.test/a?b=1&c=2 the model `m` is gone]"
+    refute_includes alert, "parse_mode"
   end
 
   def test_run_sh_sends_no_alert_for_a_warn_outcome
@@ -114,11 +127,11 @@ class TestWrapperScripts < Minitest::Test
     stub("bundle", <<~SH)
       echo "bundle $*" >> "#{@log}"
       case "$*" in
-        *--changes-since*) [ -n "$STUB_CHANGES" ] && echo "$STUB_CHANGES"; exit "${STUB_EXIT:-0}" ;;
+        *--changes-since*) echo NEWSTATE > output/status_last.json; [ -n "$STUB_CHANGES" ] && echo "$STUB_CHANGES"; exit "${STUB_EXIT:-0}" ;;
         *) echo "myshow  OK  newest 2026-10-10 (1d old)"; exit 0 ;;
       esac
     SH
-    stub("curl", %(echo "curl $*" >> "#{@log}"))
+    stub("curl", %(echo "curl $*" >> "#{@log}"\nexit "${STUB_CURL_EXIT:-0}"))
   end
 
   def board_stamp = File.join(@dir, "output", "status_board_sent")
@@ -138,6 +151,39 @@ class TestWrapperScripts < Minitest::Test
     sent = calls.grep(/\Acurl /)
     assert_equal 1, sent.size, calls.inspect
     assert_includes calls.join("\n"), "NEW myshow: WARN x"
+  end
+
+  # Review fix: the check saves its findings before anything is sent; when
+  # the send fails they are put back, so the finding is new again next time.
+  def test_run_status_sh_puts_the_saved_findings_back_when_the_send_fails
+    stub_status_run
+    File.write(board_stamp, "#{Time.now.to_i}\n")
+    state = File.join(@dir, "output", "status_last.json")
+    File.write(state, "OLDSTATE\n")
+
+    run_script("run_status.sh", env: status_env("STUB_CHANGES" => "NEW myshow: WARN x", "STUB_EXIT" => "1", "STUB_CURL_EXIT" => "22"))
+    assert_equal "OLDSTATE\n", File.read(state)
+
+    run_script("run_status.sh", env: status_env("STUB_CHANGES" => "NEW myshow: WARN x", "STUB_EXIT" => "1"))
+    assert_equal "NEWSTATE\n", File.read(state), "a delivered change keeps the new findings"
+  end
+
+  def test_run_status_sh_without_an_earlier_state_leaves_an_empty_one_when_the_send_fails
+    stub_status_run
+    File.write(board_stamp, "#{Time.now.to_i}\n")
+
+    run_script("run_status.sh", env: status_env("STUB_CHANGES" => "NEW myshow: WARN x", "STUB_EXIT" => "1", "STUB_CURL_EXIT" => "22"))
+
+    assert_equal %({"findings":[]}\n), File.read(File.join(@dir, "output", "status_last.json"))
+  end
+
+  def test_run_status_sh_sends_long_changes_in_parts
+    stub_status_run
+    File.write(board_stamp, "#{Time.now.to_i}\n")
+
+    run_script("run_status.sh", env: status_env("STUB_CHANGES" => "NEW myshow: WARN #{"x" * 8000}", "STUB_EXIT" => "1"))
+
+    assert_equal 3, calls.grep(/\Acurl /).size
   end
 
   def test_run_status_sh_sends_nothing_when_nothing_changed

@@ -195,6 +195,8 @@ class ScriptAgent
       Vary the closing: do not open it the way these closings open.
       When a story continues from one of these episodes, lead with what is new since that episode's date
       instead of presenting it as fresh news.
+      This list is all you know of earlier episodes: say nothing about what they covered
+      or claimed beyond it, and take every fact from today's research.
     RECENT
   end
 
