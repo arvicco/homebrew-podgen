@@ -283,7 +283,7 @@ class TestTranslationAgent < Minitest::Test
   # --- P4-4: one core — no OpenAI output cap, truncation check, shared log shape ---
 
   # No output cap on the OpenAI path: Responses API `max_output_tokens`
-  # counts reasoning tokens too, and the production ja translator (gpt-5)
+  # counts reasoning tokens too, and the production ja translator (a reasoning model)
   # reasons by default — a cap could truncate a long script and drop the
   # episode. Only the model's own ceiling can produce an incomplete response.
   def test_openai_backend_request_carries_no_max_output_tokens
