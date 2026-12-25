@@ -118,7 +118,7 @@ ruby bin/podgen <command> [options]
 | `podgen analytics <sub>`              | Manage Cloudflare analytics Worker                       |
 | `podgen validate <podcast>`           | Validate config and output                               |
 | `podgen validate <podcast> --models`  | Also send one minimal request to each configured chat model |
-| `podgen status [podcast]`             | One-line OK/OLD/WARN/DORMANT/UNPUBLISHED verdict per podcast (exit 1 if any OLD/WARN) |
+| `podgen status [podcast]`             | One-line OK/OLD/WARN/DORMANT/UNPUBLISHED verdict per podcast (exit 1 if any OLD/WARN); `--changes-since FILE` prints only what changed |
 | `podgen list`                         | List available podcasts                                  |
 | `podgen add <podcast> <url>`          | Queue a priority link for the next episode               |
 | `podgen links <podcast>`              | List or manage queued priority links                     |
@@ -1267,7 +1267,7 @@ Once started, the wrappers (`scripts/run.sh`, `scripts/run_uploads.sh`) hold the
 ### podgen status (content-progress check)
 
 `podgen status` prints one line per podcast (podcasts with an installed launchd
-scheduler first). It is read-only; its one network read fetches each
+scheduler first). It is read-only (except `--changes-since`, below); its one network read fetches each
 podcast's served `base_url/feed.xml` and translated `feed-<code>.xml` (skipped with `--offline` or without a
 `base_url`).
 
@@ -1435,6 +1435,41 @@ After the rows, one line per installed launchd job gives its UTC time
 no longer fires at the UTC time it was written for (the device zone changed) or
 was written without one; re-install it. These lines do not change the exit code.
 
+Under each WARN/OLD/UNPUBLISHED row, one `→ next:` line per distinct hint names the
+command or act that clears its findings (a fixed table, `NEXT_HINTS` in
+`lib/cli/status_command.rb`): `podgen generate my_show` for OLD
+(`--ask-trim` added for a language show), `podgen publish my_show --youtube`
+for stalled YouTube uploads, `top up the X API credits, or remove ## Twitter
+from guidelines.md` for a Twitter warning, `read the run log in logs/my_show/,
+fix the cause, then podgen generate my_show` for a run-log finding, and so on;
+a finding no rule names gets no line. Conditions shared by every show print
+once after the rows instead of on each row: the YouTube consent sentence
+(the rows read `youtube consent: see below`) with its hint, `from a terminal,
+move ~/.config/podgen/youtube_token.json aside, then podgen publish <podcast>
+--youtube` (no command re-consents a token that still refreshes: without the
+token the next terminal upload opens the consent page — and uploads what is
+pending), and `Daily check not scheduled`.
+
+`--changes-since FILE` prints only what changed since the last run that
+used the same FILE, one line per finding, and writes the current findings
+to FILE (atomically; the daily check uses `output/status_last.json`):
+
+```
+NEW my_show: WARN a-2026-10-10.log: Warning: cover missing → next: read the run log in logs/my_show/, fix the cause, then podgen generate my_show
+CHANGED old_show: (was WARN) OLD — newest episode 2026-09-04 is 37 days old (cadence ~1d, threshold 2d) → next: podgen generate old_show
+CLEARED other_show: WARN served feed behind local by 5d (served 2026-10-05, local 2026-10-10)
+```
+
+Only WARN and OLD findings count. A finding's key is its show plus its text
+with every run of digits read as one: a count that grows, an age that rises
+or a later log date is the same finding, so the same board on the next day
+prints nothing. CHANGED is the same key at another level; the shared consent
+finding is one finding of `all shows`. A missing or unreadable FILE reads as
+empty (every finding is NEW). Exit code in this mode: `1` when a finding is
+NEW or CHANGED, `0` otherwise (only CLEARED lines, or nothing). It takes no
+podcast argument and no `--json`. Without `--changes-since`, status reads only
+and writes nothing.
+
 Exit code is `0` when every podcast is OK, DORMANT or UNPUBLISHED, `1` otherwise (`2` for an unknown
 podcast), so a scheduled run can alert on non-zero. `--json` prints a stable
 array; keys are only ever added, never renamed or removed:
@@ -1455,13 +1490,20 @@ entry per platform (`youtube`, `lingq`) of the same shape, with
 `last_uploaded` and `holes` (the count of mid-gap untracked episodes); `youtube` adds `catching_up` (boolean; `stalled` is then
 `false`), `recent_uploads` (the batch log's count over the last 7 days) and
 `behind` (eligible episodes not yet tracked) and `queued_behind` (the show
-it waits behind, or `null`).
+it waits behind, or `null`). `next` is the row's array of distinct `→ next:`
+hints (`[]` when none; the consent hint too, though the board prints it in
+the footer).
 
 The daily check is installed by the owner only (`podgen status --install-hint`
 prints the command): `bin/podgen schedule --status-check --time HH:MM` (UTC) writes
 and loads `com.podcastagent.status`, which runs `scripts/run_status.sh`. That
-wrapper sends the summary to Telegram (`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`
-in `.env`) only when the exit code is non-zero.
+wrapper runs `podgen status --changes-since output/status_last.json` and sends
+its lines to Telegram (`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` in `.env`)
+when there are any — nothing when nothing changed; a run that fails with no
+output is sent as its exit code (its stderr stays in the launchd log). Once a
+week it also sends the full board, whatever its verdicts; the time of the
+last one sent is kept in `output/status_board_sent`. The first run (no state
+file yet) sends every current finding as NEW.
 
 ### Scheduled batch uploads across multiple pods
 
@@ -1882,7 +1924,7 @@ podgen/
 ├── scripts/
 │   ├── run.sh                # launchd wrapper: generate, optional publish + Telegram alert
 │   ├── run_uploads.sh        # launchd wrapper: podgen uploads
-│   ├── run_status.sh         # launchd wrapper: podgen status → Telegram on non-zero
+│   ├── run_status.sh         # launchd wrapper: status changes (+ weekly board) → Telegram
 │   ├── prod_guard.sh         # Dev-loop hook: yield while a production generate or the uploads batch runs, or near an installed job's UTC time
 │   ├── serve.rb              # WEBrick static file server
 │   ├── tell_web.rb           # Tell Web UI launcher

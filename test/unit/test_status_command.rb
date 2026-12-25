@@ -9,7 +9,7 @@ require "served_feed"
 
 class TestStatusCommand < Minitest::Test
   TODAY = Date.new(2026, 10, 11)
-  JSON_KEYS = %w[podcast verdict newest age_days reasons announcements uploads].sort.freeze
+  JSON_KEYS = %w[podcast verdict newest age_days reasons announcements uploads next].sort.freeze
 
   def setup
     @tmpdir = Dir.mktmpdir("podgen_status")
@@ -1550,6 +1550,141 @@ class TestStatusCommand < Minitest::Test
     assert_includes out, "WARN schedule uploads: no UTC time recorded"
   end
 
+  # --- --changes-since: only new, changed and cleared findings ---
+
+  def state_file = File.join(@tmpdir, "output", "status_last.json")
+
+  def test_changes_since_reports_only_new_findings
+    make_pod("alpha", dates: fresh_dates)
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 1, code
+    assert_equal 1, out.lines.size, out
+    assert_match(/\ANEW beta: OLD — newest episode 2026-09-04 is 37 days old.* → next: podgen generate beta$/, out)
+
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 0, code
+    assert_equal "", out
+
+    write_log("alpha", "a-2026-10-10.log", ["[2026-10-10 06:00:01] Warning: cover missing",
+      "[2026-10-10 06:00:09] END done"], mtime: Time.new(2026, 10, 10, 6))
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 1, code
+    assert_equal ["NEW alpha: WARN a-2026-10-10.log: Warning: cover missing → next: read the run log in " \
+      "logs/alpha/, fix the cause, then podgen generate alpha"], out.lines.map(&:chomp)
+  end
+
+  def test_changes_since_digits_alone_do_not_make_a_new_finding
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    run_status("--changes-since", state_file)
+    @today = TODAY + 1
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 0, code
+    assert_equal "", out
+  end
+
+  def test_changes_since_reports_cleared_finding_with_exit_zero
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    run_status("--changes-since", state_file)
+    make_pod("beta", dates: fresh_dates)
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 0, code
+    assert_match(/\ACLEARED beta: OLD — newest episode 2026-09-04 is 37 days old/, out)
+    assert_equal 1, out.lines.size
+  end
+
+  def test_changes_since_reports_changed_level
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    run_status("--changes-since", state_file)
+    state = JSON.parse(File.read(state_file))
+    state["findings"].each { it["level"] = "WARN" }
+    File.write(state_file, JSON.generate(state))
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 1, code
+    assert_match(/\ACHANGED beta: \(was WARN\) OLD — newest episode 2026-09-04/, out)
+  end
+
+  def test_changes_since_unreadable_state_reads_as_empty
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    FileUtils.mkdir_p(File.dirname(state_file))
+    File.write(state_file, "not json")
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 1, code
+    assert_match(/\ANEW beta: OLD/, out)
+    assert_equal 1, JSON.parse(File.read(state_file))["findings"].size
+  end
+
+  def test_changes_since_shared_consent_is_one_finding
+    make_pod("alpha", dates: fresh_dates, sections: YOUTUBE)
+    make_pod("beta", dates: fresh_dates, sections: YOUTUBE)
+    File.write(@token_file, "{}\n")
+    YouTubeConsent.record!(@token_file, Time.new(2026, 10, 5, 10, 30))
+    out, code = run_status("--changes-since", state_file)
+    assert_equal 1, code
+    assert_equal 1, out.lines.size, out
+    assert_includes out, "NEW all shows: WARN #{CONSENT_WARN} → next: "
+  end
+
+  def test_run_without_changes_since_writes_no_state_file
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    run_status
+    refute File.exist?(state_file)
+  end
+
+  def test_changes_since_refuses_json_and_a_podcast_argument
+    assert_raises(OptionParser::ParseError) { status_command(["--changes-since", state_file, "--json"]) }
+    assert_raises(OptionParser::ParseError) { status_command(["--changes-since", state_file, "alpha"]) }
+  end
+
+  # --- shared conditions in the footer, "→ next:" hints ---
+
+  def test_shared_consent_finding_printed_once_in_footer
+    make_pod("alpha", dates: fresh_dates, sections: YOUTUBE)
+    make_pod("beta", dates: fresh_dates, sections: YOUTUBE)
+    File.write(@token_file, "{}\n")
+    YouTubeConsent.record!(@token_file, Time.new(2026, 10, 5, 10, 30))
+    out, code = run_status
+    assert_equal 1, code
+    assert_match(/^alpha\s+WARN\s+youtube consent: see below$/, out)
+    assert_match(/^beta\s+WARN\s+youtube consent: see below$/, out)
+    assert_equal 1, out.scan(CONSENT_WARN).size, out
+    assert_operator out.index(CONSENT_WARN), :>, out.index("beta")
+    assert_includes out, "→ next: from a terminal, move #{@token_file} aside, then podgen publish <podcast> --youtube"
+  end
+
+  def test_board_old_row_names_generate_as_next
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    out, = run_status
+    assert_match(/^beta\s+OLD\s+.*\n\s+→ next: podgen generate beta$/, out)
+  end
+
+  def test_board_old_language_row_names_ask_trim_as_next
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04], extra: "- type: language\n")
+    out, = run_status
+    assert_includes out, "→ next: podgen generate beta --ask-trim"
+  end
+
+  def test_board_twitter_publish_warning_names_credits_as_next
+    make_pod("alpha", dates: fresh_dates, sections: TWITTER)
+    write_publish_log(publishes(%w[2026-10-08 2026-10-09 2026-10-10], CREDITS))
+    out, = run_status
+    assert_includes out, "→ next: top up the X API credits, or remove ## Twitter from guidelines.md"
+  end
+
+  def test_board_ok_row_has_no_next_line
+    make_pod("alpha", dates: fresh_dates)
+    out, = run_status
+    refute_includes out, "→ next:"
+  end
+
+  def test_run_json_next_key_lists_hints
+    make_pod("alpha", dates: fresh_dates)
+    make_pod("beta", dates: %w[2026-09-01 2026-09-02 2026-09-03 2026-09-04])
+    rows = JSON.parse(run_status("--json").first)
+    assert_equal [], rows.find { it["podcast"] == "alpha" }["next"]
+    assert_equal ["podgen generate beta"], rows.find { it["podcast"] == "beta" }["next"]
+  end
+
   # --- --json (frozen shape, CLAUDE.md rule 5) ---
 
   def test_run_json_key_set_is_pinned
@@ -1622,7 +1757,7 @@ class TestStatusCommand < Minitest::Test
     fetcher = @feed_fetcher || ->(url) { flunk "unexpected served-feed fetch: #{url}" }
     served_feed = ServedFeed.new(fetcher: fetcher)
     served_feed.define_singleton_method(:sleep) { |_| nil } # retry backoff
-    PodgenCLI::StatusCommand.new(args, {}, plist_dir: @plist_dir, today: TODAY, served_feed: served_feed,
+    PodgenCLI::StatusCommand.new(args, {}, plist_dir: @plist_dir, today: @today || TODAY, served_feed: served_feed,
       youtube_token_file: @token_file, now: @now || Time.new(2026, 10, 11, 7))
   end
 
