@@ -351,7 +351,7 @@ podgen generate <podcast_name>
 
 1. Topics — Claude turns the guidelines (and `queue.yml` fallbacks) into today's topics, each with a short keyword query for Hacker News
 2. Research — every enabled source runs per topic (Exa, Hacker News, RSS, Claude web search, Bluesky, X); results are merged, deduplicated and cached for 24 h; a topic with no findings is dropped with a warning, and when no topic has any the run fails before a script is written; queued priority links are added
-3. Script — Claude writes the episode from the research, following `## Format`, `## Tone` and `## Links`
+3. Script — Claude writes the episode from the research, following `## Format`, `## Tone` and `## Links`. A `Target length: N–M minutes` line in the guidelines becomes a spoken-character budget in the prompt (about 14.4 characters per second, less about 20 s of jingles and pauses: 11–13 minutes is about 9,200–10,900 characters), and a script outside it draws a review WARNING. The prompt also lists the last 5 episodes' titles, segment names and closing first sentences (from each `*_script.json`) so the closing varies and a continuing story leads with what is new
 4. Review — deterministic checks plus an AI review against the research (see [Script review](#script-review)); blockers send the script back for a rewrite, warnings are logged and kept
 5. Voice — ElevenLabs TTS per segment, with the pronunciation dictionary applied
 6. Assemble — intro/outro jingles, loudness normalization, 192 kbps MP3 with ID3 title/artist
@@ -1797,6 +1797,7 @@ podgen/
 │   ├── episode_scanner.rb    # Publishable episodes (mp3 + transcript) for the publishers
 │   ├── script_artifact.rb    # Canonical script JSON read/write
 │   ├── script_renderer.rb    # Script JSON → markdown view (## Links)
+│   ├── spoken_budget.rb      # Target length → spoken-character budget (script prompt + review)
 │   ├── legacy_script_parser.rb # Markdown script → JSON for pre-JSON episodes
 │   ├── timestamp_persister.rb # Word/segment timestamps → _timestamps.json
 │   ├── subtitle_generator.rb # _timestamps.json → .srt

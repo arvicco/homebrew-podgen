@@ -549,6 +549,54 @@ class TestGenerateCommand < Minitest::Test
     assert_empty priority_urls
   end
 
+  # --- recent episodes reach the script prompt ---
+
+  RECENT = [{ date: "2026-12-24", title: "T", segments: ["Closing"], closing: "Bye." }].freeze
+
+  def script_step_command(history)
+    cmd = build_command
+    cmd.instance_variable_set(:@dry_run, false)
+    cmd.instance_variable_set(:@today, Date.new(2026, 12, 25))
+    cmd.instance_variable_set(:@guidelines, "G")
+    cmd.instance_variable_set(:@warnings, [])
+    cmd.instance_variable_set(:@logger, StubGenLogger.new)
+    cmd.instance_variable_set(:@history, history)
+    config = Object.new
+    episodes_dir = @episodes_dir
+    config.define_singleton_method(:episodes_dir) { episodes_dir }
+    config.define_singleton_method(:name) { "show" }
+    config.define_singleton_method(:script_path) { |_d| File.join(episodes_dir, "show-2026-12-25_script.md") }
+    config.define_singleton_method(:links_enabled?) { false }
+    cmd.instance_variable_set(:@config, config)
+    cmd
+  end
+
+  def recent_history(recent)
+    Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |dir, name| (dir && name == "show") ? recent : [] } }
+  end
+
+  def test_generate_script_passes_recent_episodes_to_script_agent
+    cmd = script_step_command(recent_history(RECENT))
+    calls = []
+    fake_agent = Object.new.tap { |a| a.define_singleton_method(:generate) { |_data| { title: "T", segments: [] } } }
+
+    ScriptAgent.stub(:new, ->(**kw) { (calls << kw) && fake_agent }) do
+      cmd.send(:generate_script, ["Topic"], [], [])
+      cmd.send(:regenerate_script_with_feedback, [], [], "- fix")
+    end
+
+    assert_equal [RECENT, RECENT], calls.map { |kw| kw[:recent_episodes] }
+  end
+
+  def test_recent_script_summaries_unreadable_history_is_a_warning_not_a_failure
+    history = Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |*| raise Psych::SyntaxError.new("h", 1, 1, 0, "bad", "ctx") } }
+    cmd = script_step_command(history)
+
+    assert_equal [], cmd.send(:recent_script_summaries)
+    assert_equal 1, cmd.instance_variable_get(:@warnings).length
+    assert_includes cmd.instance_variable_get(:@warnings).first, "recent episodes not read"
+  end
+
   # --- P3-1: TopicAgent hn_queries reach the HN source ---
 
   def test_generate_then_research_threads_topic_agent_hn_queries_to_source_manager

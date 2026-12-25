@@ -5,6 +5,7 @@ require_relative "../anthropic_client"
 require_relative "../loggable"
 require_relative "../retryable"
 require_relative "../usage_logger"
+require_relative "../spoken_budget"
 
 class ReviewIssue < Anthropic::BaseModel
   required :severity, String
@@ -155,6 +156,7 @@ class ScriptReviewer
       check_forbidden_phrases
       check_number_format
       check_priority_urls
+      check_spoken_length
     ]
 
     checks.each do |check|
@@ -386,6 +388,21 @@ class ScriptReviewer
     end
 
     [deep_copy(script), issues]
+  end
+
+  # A script outside the guidelines' spoken-character budget is reported,
+  # never a blocker: a regenerated script is no surer to land inside it.
+  # No target length in the guidelines, no check.
+  def check_spoken_length(script)
+    budget = SpokenBudget.from_guidelines(@guidelines)
+    chars = SpokenBudget.spoken_chars(script)
+    return [deep_copy(script), []] if budget.nil? || budget.cover?(chars)
+
+    [deep_copy(script), [{
+      severity: WARNING, check: "spoken_length", segment: "overall",
+      message: "Spoken text is #{SpokenBudget.delimit(chars)} characters, outside the budget of #{budget.describe}",
+      auto_fixed: false
+    }]]
   end
 
   # --- Layer 2: AI Review ---

@@ -373,13 +373,25 @@ module PodgenCLI
           script_path: @config.script_path(@today),
           logger: @logger,
           priority_urls: priority_urls,
-          links_config: @config.links_enabled? ? @config.links_config : nil
+          links_config: @config.links_enabled? ? @config.links_config : nil,
+          recent_episodes: recent_script_summaries
         )
         script_agent.generate(research_data)
       end
       @logger.log("Script generated: \"#{script[:title]}\" (#{script[:segments].length} segments)")
       @logger.phase_end("Script")
       script
+    end
+
+    # The last episodes' titles, segment names and closings for the script
+    # prompt (EpisodeHistory#recent_scripts), read once per run.
+    def recent_script_summaries
+      @recent_script_summaries ||= @history.recent_scripts(@config.episodes_dir, @config.name)
+    rescue => e # skippable: the prompt goes without its recent-episodes block
+      msg = "Warning: recent episodes not read for the script prompt: #{e.class}: #{e.message}"
+      @logger.log(msg)
+      @warnings << msg
+      @recent_script_summaries = []
     end
 
     MAX_REVIEW_RETRIES = 2
@@ -465,7 +477,8 @@ module PodgenCLI
         script_path: @config.script_path(@today),
         logger: @logger,
         priority_urls: priority_urls,
-        links_config: @config.links_enabled? ? @config.links_config : nil
+        links_config: @config.links_enabled? ? @config.links_config : nil,
+        recent_episodes: recent_script_summaries
       )
       augmented_data = research_data + [{
         topic: "REVIEWER FEEDBACK — You MUST fix these issues in the new script",
