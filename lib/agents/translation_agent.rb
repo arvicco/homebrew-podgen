@@ -5,6 +5,7 @@ require_relative "../openai_client"
 require_relative "../loggable"
 require_relative "../retryable"
 require_relative "../language_names"
+require_relative "../model_not_served_error"
 
 class TranslatedSegment < Anthropic::BaseModel
   required :name, String
@@ -35,6 +36,7 @@ class TranslationAgent
   MAX_RETRIES = 3
   MAX_OUTPUT_TOKENS = 16384
   SUPPORTED_BACKENDS = %w[claude openai].freeze
+  VENDORS = {"claude" => "anthropic", "openai" => "openai"}.freeze
   # Each backend retries only its own SDK's transient API errors.
   BACKEND_API_ERRORS = {
     "claude" => ANTHROPIC_RETRIABLE,
@@ -55,6 +57,7 @@ class TranslationAgent
       init_anthropic_client(role: :translation)
       @model = model_override if model_override
     end
+    @model_fix = model_fix(model_override)
   end
 
   # Input: { title:, segments: [{ name:, text: }] }
@@ -71,7 +74,7 @@ class TranslationAgent
     user_message = "Translate this podcast script to #{@language_name}:\n\n#{format_script_for_translation(script)}"
 
     with_retries(max: MAX_RETRIES, on: [*BACKEND_API_ERRORS.fetch(@backend), StructuredOutputError]) do
-      response, elapsed = measure_time { send(:"#{@backend}_request", system_prompt, user_message) }
+      response, elapsed = measure_time { backend_request(system_prompt, user_message) }
 
       stop_reason, usage = send(:"#{@backend}_stop_and_usage", response)
       log_generation(elapsed, stop_reason, usage)
@@ -93,6 +96,38 @@ class TranslationAgent
 
   def backend_model
     (@backend == "openai") ? @openai_model : @model
+  end
+
+  # A 404 that names the model is not transient and not this language's
+  # fault: one ModelNotServedError naming the setting that chose the model,
+  # instead of the SDK's error body (P31-1).
+  def backend_request(system_prompt, user_message)
+    send(:"#{@backend}_request", system_prompt, user_message)
+  rescue OpenAI::Errors::NotFoundError, Anthropic::Errors::NotFoundError => e
+    raise unless model_not_served?(e)
+
+    raise ModelNotServedError.new(model: backend_model, vendor: VENDORS.fetch(@backend), fix: @model_fix)
+  end
+
+  # OpenAI answers 404 for other missing resources too and marks this one
+  # with a code; a 404 on Anthropic's messages endpoint is the model.
+  def model_not_served?(error)
+    return true if error.is_a?(Anthropic::Errors::NotFoundError)
+
+    code = error.code if error.respond_to?(:code)
+    code ||= error.body.dig(:error, :code) if error.body.is_a?(Hash) && error.body[:error].is_a?(Hash)
+    code.to_s == "model_not_found"
+  end
+
+  # What to change, by where the model id came from.
+  def model_fix(model_override)
+    if model_override
+      "change translation_model in guidelines.md"
+    elsif @backend == "openai"
+      ENV.key?(OpenAIClient::TRANSLATION_MODEL_ENV) ? "change #{OpenAIClient::TRANSLATION_MODEL_ENV}" : "set translation_model in guidelines.md"
+    else
+      "set #{ClaudeModels.role_env(:translation)}"
+    end
   end
 
   # usage: { input:, output:, cache_create:, cache_read: }, or nil when the

@@ -117,6 +117,7 @@ ruby bin/podgen <command> [options]
 | `podgen stats <podcast>`              | Show podcast statistics and download analytics           |
 | `podgen analytics <sub>`              | Manage Cloudflare analytics Worker                       |
 | `podgen validate <podcast>`           | Validate config and output                               |
+| `podgen validate <podcast> --models`  | Also send one minimal request to each configured chat model |
 | `podgen status [podcast]`             | One-line OK/OLD/WARN/DORMANT/UNPUBLISHED verdict per podcast (exit 1 if any OLD/WARN) |
 | `podgen list`                         | List available podcasts                                  |
 | `podgen add <podcast> <url>`          | Queue a priority link for the next episode               |
@@ -532,6 +533,8 @@ Add a `language` list to the `## Podcast` section in `podcasts/<name>/guidelines
   - `translator: openai` — translate via the OpenAI API instead of Claude (recommended for Japanese; requires `OPENAI_API_KEY`). Default `claude`.
   - `translation_model: <model>` — override the translation model for that language (e.g. `gpt-6.2-sol`, `claude-haiku-4-5-20251001`). Default: `OPENAI_TRANSLATION_MODEL` env var (default `gpt-6.2-sol`) for `openai`; the translation role of the model registry for `claude` (`CLAUDE_TRANSLATION_MODEL`, else the opus line).
 - If `language` is omitted, only English (`en`) is produced
+- A language whose episode could not be built does not stop the others, and the run still exits 0 so they ship; its log ends with `RUN-OUTCOME status=error`, which `podgen status` shows as a failed run. When the cause is a model the vendor no longer serves (vendors retire models), the run says so once: `No episode for es, it: model <id> is not served by openai — change translation_model in guidelines.md`.
+- `podgen validate <podcast> --models` checks this ahead of a run: it sends one minimal request (a few tokens) to each distinct chat model the show would use — the Claude model registry and every translation model — and reports each as served, not served (exit 2) or not askable (exit 1). A vendor's model list is not used: it can keep naming a model after requests to it have started to fail. Transcription, speech and image models are not asked.
 - English is never re-translated — the original script is used directly
 - Output files are suffixed by language: `ruby_world-2026-02-19.mp3` (English), `ruby_world-2026-02-19-it.mp3` (Italian), etc.
 - A single-language podcast can write it inline: `- language: es` under `## Podcast` (the `language:` under `## Audio` is only the transcription language)
@@ -1222,7 +1225,7 @@ podgen schedule fulgur_news --time 18:00 --publish --telegram
 | -------------- | ------------------------------------------------------ |
 | `--time HH:MM` | UTC time to run in 24h format (default: `06:00`)       |
 | `--publish`    | Run `podgen publish` after a successful generate       |
-| `--telegram`   | Send Telegram alert on generate or publish failure     |
+| `--telegram`   | Send Telegram alert on generate or publish failure, and when a run lost a language |
 | `--test`       | Send a test Telegram message and exit                  |
 | `--remove`     | Unload and delete the scheduler for this podcast       |
 | `--status`     | Report scheduled time, loaded/running state, last run  |
@@ -1735,6 +1738,8 @@ podgen/
 │   ├── claude_models.rb      # Model registry: lines, roles, per-role effort, ENV overrides
 │   ├── anthropic_client.rb   # Shared Anthropic client setup, text extraction, structured-output checks
 │   ├── openai_client.rb      # Shared OpenAI client setup (transcription, translation)
+│   ├── model_check.rb        # validate --models: one minimal request per configured chat model
+│   ├── model_not_served_error.rb # A 404 naming the model: retired or mistyped, never retried
 │   ├── usage_logger.rb       # Token/cache usage log lines for every Claude call
 │   ├── agents/
 │   │   ├── topic_agent.rb         # Claude topic generation (+ Hacker News keyword queries)

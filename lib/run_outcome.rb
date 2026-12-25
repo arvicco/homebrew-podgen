@@ -4,8 +4,10 @@
 #
 #   RUN-OUTCOME status=ok|warn|error warnings=N errors=M[ first=<text>]
 #
-# status: error when the run exited non-zero, warn when it succeeded with
-# warnings or logged errors, ok otherwise. warnings counts the run's
+# status: error when the run exited non-zero or lost a configured language
+# (P31-1: the exit code stays 0 so the episodes that were built still ship,
+# but a feed that got nothing is a failure, not a remark), warn when it
+# succeeded with warnings or logged errors, ok otherwise. warnings counts the run's
 # degradations (the end-of-run summary plus logged library warnings),
 # errors counts ERROR log entries. first is the first error for an error
 # run (else the first warning) and the first warning otherwise (else the
@@ -19,8 +21,8 @@ module RunOutcome
 
   module_function
 
-  def line(code:, warnings:, errors:, first_error: nil)
-    status = if code != 0
+  def line(code:, warnings:, errors:, first_error: nil, lost: [])
+    status = if code != 0 || lost.any?
       "error"
     elsif warnings.any? || errors.positive?
       "warn"

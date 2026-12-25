@@ -58,6 +58,31 @@ class TestWrapperScripts < Minitest::Test
     assert_equal 1, calls.size, "no publish after a failed generate"
   end
 
+  # P31-1: a generate that exits 0 after losing a language ends its log with
+  # an error outcome; the wrapper alerts and still publishes what was built.
+  def test_run_sh_alerts_on_an_error_outcome_of_a_run_that_exited_zero
+    stub("curl", %(echo "curl $*" >> "#{@log}"))
+    write_run_log("myshow", "[2026-01-02 07:00:00] RUN-OUTCOME status=error warnings=1 errors=1 first=No episode for es: model m is not served")
+
+    _out, _err, status = run_script("run.sh", "myshow", "--publish", "--telegram",
+      env: {"TELEGRAM_BOT_TOKEN" => "t", "TELEGRAM_CHAT_ID" => "c"})
+
+    assert status.success?
+    alert = calls.grep(/\Acurl /)
+    assert_equal 1, alert.size
+    assert_includes alert.first, "`No episode for es: model m is not served`"
+    assert_equal 2, calls.grep(/\Abundle /).size, "generate, then publish"
+  end
+
+  def test_run_sh_sends_no_alert_for_a_warn_outcome
+    stub("curl", %(echo "curl $*" >> "#{@log}"))
+    write_run_log("myshow", "[2026-01-02 07:00:00] RUN-OUTCOME status=warn warnings=1 errors=0 first=a remark")
+
+    run_script("run.sh", "myshow", "--telegram", env: {"TELEGRAM_BOT_TOKEN" => "t", "TELEGRAM_CHAT_ID" => "c"})
+
+    assert_empty calls.grep(/\Acurl /)
+  end
+
   def test_run_uploads_sh_runs_under_caffeinate_and_keeps_exit_code
     stub_caffeinate
     _out, _err, status = run_script("run_uploads.sh", "bajke,fiabe", "--max", "6", env: {"STUB_EXIT" => "2"})
@@ -88,6 +113,11 @@ class TestWrapperScripts < Minitest::Test
     path = File.join(@bin, name)
     File.write(path, "#!/bin/bash\n#{body}\n")
     File.chmod(0o755, path)
+  end
+
+  def write_run_log(show, last_line)
+    FileUtils.mkdir_p(File.join(@dir, "logs", show))
+    File.write(File.join(@dir, "logs", show, "#{show}-2026-01-02.log"), "[2026-01-02 06:59:00] started\n#{last_line}\n")
   end
 
   def stub_caffeinate

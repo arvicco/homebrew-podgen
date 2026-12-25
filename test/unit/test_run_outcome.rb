@@ -18,6 +18,12 @@ class TestRunOutcome < Minitest::Test
     assert_equal "RUN-OUTCOME status=warn warnings=0 errors=1 first=boom", line
   end
 
+  def test_line_lost_language_on_exit_zero_is_error_naming_the_first_error
+    line = RunOutcome.line(code: 0, warnings: ["No episode for es: m"], errors: 1, first_error: "No episode for es: m", lost: ["es"])
+
+    assert_equal "RUN-OUTCOME status=error warnings=1 errors=1 first=No episode for es: m", line
+  end
+
   def test_line_nonzero_code_is_error
     line = RunOutcome.line(code: 1, warnings: [], errors: 2, first_error: "RuntimeError: TTS quota")
     assert_equal "RUN-OUTCOME status=error warnings=0 errors=2 first=RuntimeError: TTS quota", line

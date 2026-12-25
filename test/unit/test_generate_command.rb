@@ -592,6 +592,60 @@ class TestGenerateCommand < Minitest::Test
     assert_equal "RUN-OUTCOME status=warn warnings=1 errors=1 first=Language es failed: RuntimeError: x", last_log_line
   end
 
+  # --- P31-1: a configured language without an episode ---
+
+  def test_run_news_with_a_lost_language_exits_zero_with_an_error_outcome
+    cmd = runnable_command("news")
+    cmd.singleton_class.send(:remove_method, :produce_episodes)
+    cmd.define_singleton_method(:produce_episodes) do |_script, _research|
+      @lost_languages = ["es"]
+      @logger.error("No episode for es: model m is not served by openai — change translation_model in guidelines.md")
+      @warnings << "No episode for es: model m is not served by openai — change translation_model in guidelines.md"
+      ["/x/pod-2026-10-10.mp3"]
+    end
+    code = nil
+    capture_io { code = cmd.run }
+
+    assert_equal 0, code, "the built episodes still ship"
+    assert_equal "RUN-OUTCOME status=error warnings=1 errors=1 first=No episode for es: model m is not served by openai — " \
+      "change translation_model in guidelines.md", last_log_line
+  end
+
+  def test_produce_episodes_names_a_model_not_served_once_without_a_trace
+    cmd, = build_sl_en_command
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| nil }
+    not_served = ModelNotServedError.new(model: "gpt-5", vendor: "openai", fix: "change translation_model in guidelines.md")
+    translator_new = ->(**) { Object.new.tap { |t| t.define_singleton_method(:translate) { |_| raise not_served } } }
+
+    paths = nil
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, translator_new) { capture_io { paths = cmd.send(:produce_episodes, sl_script, []) } }
+    end
+
+    line = "No episode for en: model gpt-5 is not served by openai — change translation_model in guidelines.md"
+    assert_equal ["mypod-2026-01-15.mp3"], paths.map { |p| File.basename(p) }
+    assert_equal [line], cmd.instance_variable_get(:@warnings)
+    assert_equal ["en"], cmd.instance_variable_get(:@lost_languages)
+    logged = cmd.instance_variable_get(:@logger).messages
+    assert_equal 1, logged.count(line)
+    assert_empty logged.grep(/\.rb:\d+:in /), "no trace for a sound request"
+  end
+
+  def test_produce_episodes_counts_any_failed_language_as_lost
+    cmd, = build_sl_en_command
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| nil }
+    translator_new = ->(**) { Object.new.tap { |t| t.define_singleton_method(:translate) { |_| raise "boom" } } }
+
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, translator_new) { capture_io { cmd.send(:produce_episodes, sl_script, []) } }
+    end
+
+    assert_equal ["Language en failed: boom"], cmd.instance_variable_get(:@warnings)
+    assert_equal ["en"], cmd.instance_variable_get(:@lost_languages)
+  end
+
   def test_run_news_clean_ends_log_with_ok_outcome
     cmd = runnable_command("news")
     capture_io { cmd.run }

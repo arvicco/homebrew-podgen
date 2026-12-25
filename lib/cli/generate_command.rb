@@ -244,7 +244,7 @@ module PodgenCLI
     def finish_run(code)
       warnings = (@language_pipeline ? @language_pipeline.warnings : @warnings) + @logger.logged_warnings
       @logger.log(RunOutcome.line(code: code, warnings: warnings, errors: @logger.error_count,
-        first_error: @logger.first_error || @refusal))
+        first_error: @logger.first_error || @refusal, lost: Array(@lost_languages)))
       code
     end
 
@@ -484,6 +484,10 @@ module PodgenCLI
       intro_path = File.join(@config.podcast_dir, "intro.mp3")
       outro_path = File.join(@config.podcast_dir, "outro.mp3")
       output_paths = []
+      # A configured language without an episode makes the run's outcome an
+      # error (P31-1); the exit code is untouched, the others still ship.
+      @lost_languages = []
+      not_served = Hash.new { |h, k| h[k] = [] }
 
       languages.each do |lang|
         lang_code = lang["code"]
@@ -492,7 +496,11 @@ module PodgenCLI
           output_paths << output_path
           @logger.log("\u2713 Episode ready (#{lang_code}): #{output_path}")
           puts "\u2713 Episode ready (#{lang_code}): #{output_path}" unless @options[:verbosity] == :quiet
+        rescue ModelNotServedError => e # skippable per-language: named once below, for every language it cost
+          @lost_languages << lang_code
+          not_served[e.message] << lang_code
         rescue => e # skippable per-language: other languages still ship; all failing raises below
+          @lost_languages << lang_code
           @logger.error("Language #{lang_code} failed: #{e.class}: #{e.message}")
           @logger.error(e.backtrace.first(5).join("\n"))
           msg = "Language #{lang_code} failed: #{e.message}"
@@ -501,8 +509,21 @@ module PodgenCLI
         end
       end
 
+      report_models_not_served(not_served)
+
       raise "All languages failed — no episodes produced" if output_paths.empty?
       output_paths
+    end
+
+    # One line per model the vendor does not serve, naming the languages it
+    # cost and the setting to change: no trace, the request itself was sound.
+    def report_models_not_served(not_served)
+      not_served.each do |reason, codes|
+        msg = "No episode for #{codes.join(", ")}: #{reason}"
+        @logger.error(msg)
+        @warnings << msg
+        $stderr.puts "✗ #{msg}" unless @options[:verbosity] == :quiet
+      end
     end
 
     def produce_single_language(script, lang, base_name, intro_path, outro_path)

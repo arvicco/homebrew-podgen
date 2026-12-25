@@ -6,6 +6,7 @@ root = File.expand_path("../..", __dir__)
 
 require_relative File.join(root, "lib", "podcast_config")
 require_relative File.join(root, "lib", "podcast_validator")
+require_relative File.join(root, "lib", "model_check")
 
 module PodgenCLI
   class ValidateCommand
@@ -13,7 +14,9 @@ module PodgenCLI
       @options = options
       @all = false
       @allow_missing_dictionary = false
+      @models = false
       OptionParser.new do |opts|
+        opts.on("--models", "Also ask the vendors whether the configured chat models are served (network, a few tokens)") { @models = true }
         opts.on("--all", "Validate all podcasts") { @all = true }
         opts.on("--allow-missing-dictionary", "A missing hunspell dictionary is a warning, not an error") do
           @allow_missing_dictionary = true
@@ -80,13 +83,35 @@ module PodgenCLI
         puts "#{result.passes.length} passed, #{result.warnings.length} warning#{'s' unless result.warnings.length == 1}, #{result.errors.length} error#{'s' unless result.errors.length == 1}"
       end
 
-      if !result.errors.empty?
+      model_code = @models ? report_models(config, quiet) : 0
+      config_code = if !result.errors.empty?
         2
       elsif !result.warnings.empty?
         1
       else
         0
       end
+      [config_code, model_code].max
+    end
+
+    # --models: one line per distinct model. A model the vendor does not
+    # serve is an error (2); a vendor that could not be asked a warning (1).
+    def report_models(config, quiet)
+      results = ModelCheck.new(config).run
+      results.each do |r|
+        next if quiet
+
+        name = "#{r.entry.vendor} #{r.entry.model}"
+        used = r.entry.used_by.join(", ")
+        case r.state
+        when :served then puts "  ✓ #{name} is served — #{used}"
+        when :not_served then puts "  ✗ #{name} is not served — #{used}"
+        else puts "  ⚠ #{name} could not be asked (#{r.detail}) — #{used}"
+        end
+      end
+      return 2 if results.any? { it.state == :not_served }
+
+      (results.any? { it.state == :unknown }) ? 1 : 0
     end
   end
 end

@@ -76,6 +76,26 @@ if [ $GEN_EXIT -ne 0 ]; then
   exit $GEN_EXIT
 fi
 
+# ── A run that exits 0 can still have lost a configured language: the
+# outcome line its log ends with says so. Alert, then publish what was built.
+# Bash builtins only: the newest log of the show, its last outcome line. ──
+if [ "$TELEGRAM" = true ]; then
+  LAST_LOG=""
+  for f in "logs/$PODCAST_NAME"/*.log; do
+    [ -f "$f" ] || continue
+    if [ -z "$LAST_LOG" ] || [ "$f" -nt "$LAST_LOG" ]; then LAST_LOG="$f"; fi
+  done
+  OUTCOME=""
+  if [ -n "$LAST_LOG" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ "$line" == *"RUN-OUTCOME "* ]] && OUTCOME="${line#*RUN-OUTCOME }"
+    done < "$LAST_LOG"
+  fi
+  if [[ "$OUTCOME" == status=error* ]]; then
+    send_telegram_alert "⚠️ *podgen generate* for \`$PODCAST_NAME\`: \`${OUTCOME#* first=}\`"
+  fi
+fi
+
 # ── Run publish (only if generate succeeded) ──
 if [ "$PUBLISH" = true ]; then
   echo "$(date '+%Y/%m/%d %H:%M:%S') podgen publish $PODCAST_NAME begin" >&2
