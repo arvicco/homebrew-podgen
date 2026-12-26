@@ -219,6 +219,37 @@ class TestYouTubeUploader < Minitest::Test
     FileUtils.rm_rf(dir) if dir
   end
 
+  # The token file holds a refresh token: every store write (the consent
+  # exchange and each refresh) leaves it readable by its owner only.
+  def test_stored_token_file_is_mode_0600
+    dir = Dir.mktmpdir("podgen_yt_token")
+    token_file = File.join(dir, "youtube_token.json")
+    token = JSON.generate(client_id: "test-id", access_token: "a", refresh_token: "r")
+    store = nil
+    authorizer = Object.new
+    authorizer.define_singleton_method(:get_credentials) { |_| nil }
+    authorizer.define_singleton_method(:get_and_store_credentials_from_code) do |**|
+      store.store("default", token)
+      :creds
+    end
+    build = lambda do |_client, _scope, token_store|
+      store = token_store
+      authorizer
+    end
+    uploader = YouTubeUploader.new(consent: ->(_a) { ["code", "http://127.0.0.1:1"] }, token_file: token_file)
+
+    with_youtube_env do
+      Google::Auth::UserAuthorizer.stub(:new, build) { uploader.authorize! }
+    end
+    assert_equal 0o600, File.stat(token_file).mode & 0o777, "the consent exchange writes a private file"
+
+    File.chmod(0o644, token_file)
+    store.store("default", token)
+    assert_equal 0o600, File.stat(token_file).mode & 0o777, "a refresh rewrite leaves the file private"
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   def test_consent_token_file_is_the_uploaders
     assert_equal YouTubeUploader::TOKEN_FILE, YouTubeConsent::TOKEN_FILE
   end
