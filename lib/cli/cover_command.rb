@@ -114,6 +114,10 @@ module PodgenCLI
       return 1 unless base_image
 
       output = File.expand_path(@output_path || File.join(config.podcast_dir, "cover_preview.jpg"))
+      if @dry_run
+        puts "[dry-run] Would generate cover: #{output}"
+        return 0
+      end
 
       CoverAgent.new.generate(
         title: @title,

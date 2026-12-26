@@ -166,7 +166,7 @@ podgen scrap fulgur_news 26b                 # short — current year/month, suf
 | --------------- | ------------------------------------------------------------------------ |
 | `-v, --verbose` | Verbose output                                                           |
 | `-q, --quiet`   | Suppress terminal output (errors still shown, full detail in log file)   |
-| `--dry-run`     | Validate config and skip API calls + file output                         |
+| `--dry-run`     | Validate config and skip API calls + file output (a run log may still be written). Honoured by `generate`, `translate`, `scrap`, `publish` (still regenerates the local feed and site), `list`, `reformat`, `revocab`, `cover`, `unpublish`, `tweet`, `restore`; every other command refuses it with exit 2 and runs nothing |
 | `--lingq`       | Enable LingQ upload (generate) or publish to LingQ (publish)             |
 | `-V, --version` | Print version                                                            |
 | `-h, --help`    | Show help                                                                |
@@ -1986,7 +1986,7 @@ live only in the installed plists.
 Owner-only commands (`publish`, `unpublish`, `uploads`, `tweet`, `schedule`,
 `analytics`, `generate --youtube/--lingq`, and `test lingq_upload`, whose
 script creates a real LingQ lesson) refuse to run inside a Claude
-Code session (`CLAUDECODE=1`) with exit 2. Only `generate`, `publish`,
+Code session (`CLAUDECODE=1`) with exit 2. Of these only `generate`, `publish`,
 `unpublish` and `tweet` honour dry-run, so only their dry runs pass: the
 global `podgen --dry-run <command>`, or `--dry-run` right after the podcast
 name (`unpublish` takes the global flag only). `uploads`, `schedule` and
