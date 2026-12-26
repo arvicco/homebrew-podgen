@@ -169,6 +169,7 @@ module PodgenCLI
       @story = nil
       @prepass_transcript = nil
       @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil
+      @engine_record = nil
     end
 
     # Raises StoryScreen::Rejected when +text+ repeats an episode already
@@ -1328,6 +1329,7 @@ module PodgenCLI
         **held
       )
       result = manager.transcribe(audio_path, captions: captions)
+      @engine_record = Transcription::EngineTranscripts.record(result, engine_codes)
 
       if engine_codes.length > 1
         # Comparison mode — stash per-engine results for save_transcript and outro trim
@@ -1445,6 +1447,7 @@ module PodgenCLI
       else
         logger.log("Transcript saved to #{transcript_path}")
       end
+      save_engine_record(base_name)
 
       # Save per-engine transcripts only in verbose mode (for comparison/debugging)
       return unless @comparison_results&.any? && @options[:verbosity] == :verbose
@@ -1460,6 +1463,18 @@ module PodgenCLI
           logger.log("Comparison engine '#{code}' failed: #{error}")
         end
       end
+    end
+
+    # Each engine's raw text, model id and error, beside episodes/ (P34-1),
+    # whatever the verbosity; a failed write costs the record, not the episode.
+    def save_engine_record(base_name)
+      return unless @engine_record
+
+      path = Transcription::EngineTranscripts.path(@config.episodes_dir, base_name)
+      Transcription::EngineTranscripts.write(path, @engine_record)
+      logger.log("Engine transcripts saved to #{path}")
+    rescue => e # skippable: the record is for measurement; the episode goes on without it
+      warn!("Engine transcripts not saved (#{e.class}: #{e.message})")
     end
 
     def write_transcript_file(path, episode, transcript)

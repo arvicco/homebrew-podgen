@@ -4,6 +4,7 @@ require_relative "openai_engine"
 require_relative "elevenlabs_engine"
 require_relative "groq_engine"
 require_relative "transcript_merger"
+require_relative "engine_transcripts"
 require_relative "../loggable"
 
 module Transcription
@@ -23,15 +24,19 @@ module Transcription
       @target_language = target_language
       @logger = logger
       @precomputed = precomputed
+      @models = {}
+      @models_lock = Mutex.new
     end
 
-    # Single engine: returns { text:, segments:, speech_start:, speech_end:, cleaned: }
-    # Comparison mode (2+ engines): returns { primary:, all: { "open" => {...}, ... }, errors: {}, reconciled: }
+    # Single engine: returns { text:, segments:, speech_start:, speech_end:, cleaned:, models: }
+    # Comparison mode (2+ engines): returns { primary:, all: { "open" => {...}, ... }, errors: {}, reconciled:, models: }
+    # models: { code => the engine's model id } for every engine asked (P34-1)
     # Optional captions: plain text from YouTube auto-captions (used as reference)
     def transcribe(audio_path, captions: nil)
       if @engine_codes.length == 1
         result = run_engine(@engine_codes.first, audio_path)
         result[:cleaned] = run_cleanup(result[:text], captions: captions)
+        result[:models] = @models.dup
         result
       else
         transcribe_comparison(audio_path, captions: captions)
@@ -79,7 +84,8 @@ module Transcription
         primary: primary_result,
         all: results,
         errors: errors,
-        reconciled: nil
+        reconciled: nil,
+        models: @models.dup
       }
 
       # Reconcile if 2+ sources available (engines + optional captions)
@@ -100,10 +106,28 @@ module Transcription
 
     def run_engine(code, audio_path)
       held = @precomputed[code]
-      return build_engine(code).transcribe(audio_path) unless held
+      unless held
+        engine = build_engine(code)
+        note_model(code, engine.model)
+        return engine.transcribe(audio_path)
+      end
 
       log("Engine '#{code}': using the transcript already held, no second request")
+      note_model(code, held_model(code))
       held
+    end
+
+    def note_model(code, model)
+      @models_lock.synchronize { @models[code] = model }
+    end
+
+    # A held result needs no request; its engine is built only to name the
+    # model, and a build that fails (no key) leaves the model unnamed.
+    def held_model(code)
+      build_engine(code).model
+    rescue => e # skippable: the held text stands; the record names no model
+      log("Engine '#{code}': model id unknown (#{e.class})")
+      nil
     end
 
     def run_cleanup(text, captions: nil)

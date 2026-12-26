@@ -1029,6 +1029,32 @@ class TestLanguagePipeline < Minitest::Test
     assert_includes err.message, "reconciliation failed"
   end
 
+  # P34-1: a normal (non-verbose) three-engine run keeps each engine's text,
+  # model id and error beside episodes/; staging, and so episodes/, gain
+  # nothing beyond the transcript.
+  def test_save_transcript_three_engine_run_keeps_the_engine_record_outside_episodes
+    pipeline = build_pipeline(config: StubConfig.new(**@config.to_h.merge(transcription_engines: %w[open elab groq])))
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      { all: { "open" => { text: "open raw" }, "groq" => { text: "groq raw", words: [] } },
+        errors: { "elab" => "RuntimeError: elab down" }, reconciled: "merged", primary: { text: "open raw" },
+        models: { "open" => "model-o", "elab" => "model-e", "groq" => "model-g" } }
+    end
+    pipeline.send(:setup_staging)
+    Transcription::EngineManager.stub(:new, fake_manager) do
+      pipeline.send(:transcribe_audio, "/fake/audio.mp3")
+    end
+
+    pipeline.send(:save_transcript, { title: "T", description: "D" }, "merged", "test-2026-03-10")
+
+    record = JSON.parse(File.read(File.join(@tmpdir, "engine_transcripts", "test-2026-03-10.json")))
+    assert_equal({ "engines" => { "open" => { "model" => "model-o", "text" => "open raw" },
+                                  "groq" => { "model" => "model-g", "text" => "groq raw" } },
+                   "errors" => { "elab" => "RuntimeError: elab down" } }, record)
+    assert_equal ["test-2026-03-10_transcript.md"], Dir.children(File.join(@tmpdir, "episodes_staged"))
+    assert_empty Dir.children(@episodes_dir)
+  end
+
   def test_log_completion_with_warnings_shows_warning_marker
     pipeline = build_pipeline
     pipeline.instance_variable_set(:@pipeline_start, Time.now - 1)

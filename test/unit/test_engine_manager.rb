@@ -5,9 +5,10 @@ require "transcription/engine_manager"
 
 # Mock engine that returns configurable results
 class MockTranscriptionEngine
-  attr_reader :transcribe_called
+  attr_reader :transcribe_called, :model
 
-  def initialize(result: nil, error: nil, delay: 0)
+  def initialize(result: nil, error: nil, delay: 0, model: nil)
+    @model = model
     @result = result
     @error = error
     @delay = delay
@@ -154,6 +155,55 @@ class TestEngineManager < Minitest::Test
     refute mock_elab.transcribe_called
     assert_equal "elab text", output[:text]
     assert_equal "cleaned", output[:cleaned]
+  end
+
+  # P34-1: the model id of every engine asked comes from the engine itself.
+  def test_comparison_mode_result_names_each_engine_model
+    manager = build_manager(%w[open elab groq])
+    stub_engine(manager, "open", MockTranscriptionEngine.new(result: { text: "o" }, model: "model-o"))
+    stub_engine(manager, "elab", MockTranscriptionEngine.new(error: RuntimeError.new("down"), model: "model-e"))
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g" }, model: "model-g"))
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    assert_equal({ "open" => "model-o", "elab" => "model-e", "groq" => "model-g" }, output[:models])
+  end
+
+  def test_comparison_mode_precomputed_engine_model_is_named_without_a_request
+    mock_elab = MockTranscriptionEngine.new(result: { text: "second request" }, model: "model-e")
+    manager = Transcription::EngineManager.new(engine_codes: %w[elab groq], language: "sl",
+      precomputed: { "elab" => { text: "elab text", segments: [] } })
+    stub_engine(manager, "elab", mock_elab)
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g" }, model: "model-g"))
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    refute mock_elab.transcribe_called
+    assert_equal({ "elab" => "model-e", "groq" => "model-g" }, output[:models])
+  end
+
+  def test_single_engine_result_names_its_model
+    manager = build_manager(["groq"])
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g", segments: [] }, model: "model-g"))
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    assert_equal({ "groq" => "model-g" }, output[:models])
+  end
+
+  def test_real_engines_expose_their_configured_model
+    saved = ENV.to_h.slice("OPENAI_API_KEY", "GROQ_API_KEY", "ELEVENLABS_API_KEY")
+    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { ENV[it] ||= "test-key" }
+
+    models = Transcription::EngineManager::REGISTRY.transform_values { it.new(language: "sl").model }
+
+    assert_equal %w[open elab groq], models.keys
+    assert(models.values.all? { it.is_a?(String) && !it.empty? }, models.inspect)
+  ensure
+    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { |k| saved.key?(k) ? ENV[k] = saved[k] : ENV.delete(k) }
   end
 
   def test_comparison_mode_falls_back_when_primary_fails

@@ -480,6 +480,7 @@ class YouTubePublisher
       target_language: @config.target_language
     )
     result = manager.transcribe(mp3_path)
+    keep_engine_record(result, engine_code, base_name)
     segments, engine_code = TimestampPersister.extract_segments(result, engine_codes: [engine_code], language: language)
 
     if segments && !segments.empty?
@@ -494,6 +495,15 @@ class YouTubePublisher
     end
   rescue => e # skippable: video uploads without subtitles; regen can add them later
     say_err "  ⚠ #{base_name}: retranscription failed (#{e.class}: #{e.message}), uploading without subtitles"
+  end
+
+  # The re-transcription joins the episode's engine record (P34-1), beside
+  # the engines of the generate run; a failed write never costs the subtitles.
+  def keep_engine_record(result, engine_code, base_name)
+    path = Transcription::EngineTranscripts.path(@config.episodes_dir, base_name)
+    Transcription::EngineTranscripts.write(path, Transcription::EngineTranscripts.record(result, [engine_code]), merge: true)
+  rescue => e # skippable: the record is for measurement; subtitles go on without it
+    say_err "  ⚠ #{base_name}: engine transcript not kept (#{e.class}: #{e.message})"
   end
 
   def pick_timestamp_engine

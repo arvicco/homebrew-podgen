@@ -566,6 +566,35 @@ class TestYouTubePublisher < Minitest::Test
     assert_empty uploader.uploads
   end
 
+  # P34-1: the re-transcription for subtitles keeps its engine's text and
+  # model in the episode's engine record, beside the other engines.
+  def test_upload_episode_retranscription_keeps_the_engine_record
+    base = "ep-2026-01-15"
+    seed_ep(base)
+    config = stub_config(youtube_enabled: true)
+    config.transcription_engines = %w[groq]
+    record_path = File.join(@tmpdir, "engine_transcripts", "#{base}.json")
+    FileUtils.mkdir_p(File.dirname(record_path))
+    File.write(record_path, JSON.generate({"engines" => {"open" => {"model" => "m-o", "text" => "open"}}, "errors" => {}}))
+    manager = Object.new
+    manager.define_singleton_method(:transcribe) do |*, **|
+      {text: "groq raw", cleaned: "clean", models: {"groq" => "model-g"},
+       segments: [{start: 0.0, end: 1.0, text: "groq raw"}]}
+    end
+
+    skipped = Struct.new(:status, :message).new(:no_api_key, "")
+    Transcription::EngineManager.stub(:new, ->(**) { manager }) do
+      SubtitleReconciliationRunner.stub(:run, ->(**) { skipped }) do
+        capture_io { build_publisher(config: config, uploader: stub_uploader).upload_episode(ep_hash(base)) }
+      end
+    end
+
+    assert_equal({"engines" => {"open" => {"model" => "m-o", "text" => "open"},
+                                "groq" => {"model" => "model-g", "text" => "groq raw"}}, "errors" => {}},
+      JSON.parse(File.read(record_path)))
+    assert File.exist?(File.join(@episodes_dir, "#{base}_timestamps.json"))
+  end
+
   def test_upload_episode_caller_metadata_wins_over_transcript_file
     seed_ep("ep-2026-01-15")
     uploader = stub_uploader
