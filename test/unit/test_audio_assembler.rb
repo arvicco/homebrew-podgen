@@ -2,6 +2,7 @@
 
 require_relative "../test_helper"
 require "audio_assembler"
+require "voicer"
 
 class TestAudioAssembler < Minitest::Test
   # --- Constants ---
@@ -12,6 +13,31 @@ class TestAudioAssembler < Minitest::Test
 
   def test_bitrate
     assert_equal "192k", AudioAssembler::BITRATE
+  end
+
+  # The news voicing stage (Voicer: generate, voice and the language-feed
+  # command) encodes at 128 kbps; an assembler built without a bitrate
+  # (the language pipeline) keeps 192 kbps.
+  def test_news_pipeline_encodes_at_128k
+    tts_kw = asm_kw = nil
+    tts = Object.new.tap { |t| t.define_singleton_method(:synthesize) { |_s| [] } }
+    asm = Object.new.tap { |a| a.define_singleton_method(:assemble) { |*_a, **_k| } }
+    TTSAgent.stub(:new, ->(**kw) { (tts_kw = kw) && tts }) do
+      AudioAssembler.stub(:new, ->(**kw) { (asm_kw = kw) && asm }) do
+        Voicer.new.voice(segments: [], output_path: "o.mp3", voice_id: "v", title: "T", author: "A")
+      end
+    end
+    news = RecordingAssembler.new(stderr: LOUDNORM_JSON, **asm_kw.except(:logger))
+    language = RecordingAssembler.new(stderr: LOUDNORM_JSON)
+
+    [news, language].each do |assembler|
+      assembler.send(:concatenate, ["a.mp3", "b.mp3"], "out.mp3")
+      assembler.send(:loudnorm_apply, "in.mp3", "out.mp3", {})
+    end
+
+    assert_equal "128k", tts_kw[:bitrate]
+    assert_equal ["128k", "128k"], news.calls.map { |args| args[args.index("-b:a") + 1] }
+    assert_equal ["192k", "192k"], language.calls.map { |args| args[args.index("-b:a") + 1] }
   end
 
   def test_target_lufs
@@ -675,11 +701,11 @@ class TestAudioAssembler < Minitest::Test
 
     attr_reader :calls
 
-    def initialize(stderr: "", success: true)
+    def initialize(stderr: "", success: true, **kw)
       @stderr = stderr
       @success = success
       @calls = []
-      super()
+      super(**kw)
     end
 
     private

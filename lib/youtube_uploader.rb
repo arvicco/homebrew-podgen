@@ -100,6 +100,28 @@ class YouTubeUploader
     end
   end
 
+  # The token file holds a refresh token. googleauth creates it on the
+  # first read and writes it with the process umask (0644 by default); it
+  # is set to 0600 when the store opens and after every read and write
+  # (the consent exchange and each refresh alike).
+  class PrivateFileTokenStore < Google::Auth::Stores::FileTokenStore
+    def initialize(options = {})
+      super
+      @path = options[:file]
+      close_mode
+    end
+
+    def load(id) = super.tap { close_mode }
+
+    def store(id, token) = super.tap { close_mode }
+
+    private
+
+    def close_mode
+      File.chmod(0o600, @path) if File.exist?(@path)
+    end
+  end
+
   # token_file: injectable so tests never touch the owner's real token.
   def initialize(logger: nil, consent: nil, token_file: TOKEN_FILE)
     @logger = logger
@@ -119,7 +141,7 @@ class YouTubeUploader
     FileUtils.mkdir_p(File.dirname(@token_file))
 
     client_id_obj = Google::Auth::ClientId.new(client_id, client_secret)
-    token_store = Google::Auth::Stores::FileTokenStore.new(file: @token_file)
+    token_store = PrivateFileTokenStore.new(file: @token_file)
     authorizer = Google::Auth::UserAuthorizer.new(client_id_obj, SCOPE, token_store)
 
     credentials = authorizer.get_credentials("default")

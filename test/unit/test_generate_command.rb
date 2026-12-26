@@ -588,6 +588,35 @@ class TestGenerateCommand < Minitest::Test
     assert_equal [RECENT, RECENT], calls.map { |kw| kw[:recent_episodes] }
   end
 
+  def test_run_date_reaches_topic_research_and_script_steps
+    history = recent_history(RECENT)
+    history.define_singleton_method(:recent_topics_summary) { nil }
+    history.define_singleton_method(:recent_urls) { Set.new }
+    cmd = script_step_command(history)
+    config = cmd.instance_variable_get(:@config)
+    config.define_singleton_method(:sources) { { "exa" => true } }
+    kwargs = Hash.new { |h, k| h[k] = [] }
+    topic_agent = Struct.new(:generate, :hn_queries).new(["Topic"], {})
+    manager = Object.new.tap { |m| m.define_singleton_method(:research) { |ts| ts.map { |t| { topic: t, findings: [{ url: "https://e.x/1" }] } } } }
+    script_agent = Object.new.tap { |a| a.define_singleton_method(:generate) { |_data| { title: "T", segments: [] } } }
+
+    TopicAgent.stub(:new, ->(**kw) { (kwargs[:topic] << kw) && topic_agent }) do
+      SourceManager.stub(:new, ->(**kw) { (kwargs[:research] << kw) && manager }) do
+        ScriptAgent.stub(:new, ->(**kw) { (kwargs[:script] << kw) && script_agent }) do
+          topics = cmd.send(:generate_topics)
+          data = cmd.send(:research_topics, topics)
+          cmd.send(:generate_script, topics, data, [])
+          cmd.send(:regenerate_script_with_feedback, data, [], "- fix")
+        end
+      end
+    end
+
+    run_date = Date.new(2026, 12, 25)
+    assert_equal [run_date], kwargs[:topic].map { |kw| kw[:date] }
+    assert_equal [run_date], kwargs[:research].map { |kw| kw[:date] }
+    assert_equal [run_date, run_date], kwargs[:script].map { |kw| kw[:date] }
+  end
+
   def test_recent_script_summaries_unreadable_history_is_a_warning_not_a_failure
     history = Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |*| raise Psych::SyntaxError.new("h", 1, 1, 0, "bad", "ctx") } }
     cmd = script_step_command(history)
@@ -1129,6 +1158,62 @@ class TestGenerateCommand < Minitest::Test
     assert_equal ["en"], translated_to, "the primary (sl) script is voiced as-is; only en is translated"
     assert_equal %w[mypod-2026-01-15.mp3 mypod-2026-01-15-en.mp3], paths.map { |p| File.basename(p) }
     assert File.exist?(File.join(config.episodes_dir, "mypod-2026-01-15-en_script.md"))
+  end
+
+  # A non-primary language script gets the reviewer's language-neutral
+  # mechanical fixes before it is voiced; findings are logged, the language
+  # still ships and the primary script is untouched.
+  def test_produce_episodes_language_script_gets_mechanical_fixes_before_voicing
+    cmd, = build_sl_en_command
+    voiced = {}
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |segments:, lang_code:, **| voiced[lang_code] = segments.map { |s| s[:text] } }
+    translator_new = lambda do |**|
+      Object.new.tap do |t|
+        t.define_singleton_method(:translate) { |s| s.merge(segments: [{ name: "Intro", text: "Good **day**. [pause] Hello." }]) }
+      end
+    end
+    primary = { title: "Naslov", segments: [{ name: "Uvod", text: "Dober **dan**." }], sources: [] }
+
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, translator_new) { capture_io { cmd.send(:produce_episodes, primary, []) } }
+    end
+
+    assert_equal ["Good day. Hello."], voiced["en"]
+    assert_equal ["Dober **dan**."], voiced["sl"], "the primary script is the review's business, not this check's"
+    assert_empty cmd.instance_variable_get(:@lost_languages)
+    messages = cmd.instance_variable_get(:@logger).messages
+    assert_includes messages, "  WARNING (en): [markdown] Markdown formatting stripped from segment text [auto-fixed]"
+    assert_includes messages, "  WARNING (en): [stage_direction] Stage direction removed from segment text [auto-fixed]"
+  end
+
+  def test_non_primary_language_uses_its_own_pls_when_present
+    cmd, config = build_sl_en_command
+    File.write(File.join(config.podcast_dir, "pronunciation.pls"), "<lexicon/>")
+    File.write(File.join(config.podcast_dir, "pronunciation-en.pls"), "<lexicon/>")
+    File.write(File.join(config.podcast_dir, "pronunciation-sl.pls"), "<lexicon/>")
+
+    assert_equal({ "sl" => "pronunciation.pls", "en" => "pronunciation-en.pls" }, voiced_pls_files(cmd))
+  end
+
+  def test_non_primary_language_without_its_own_pls_uses_the_configured_file
+    cmd, config = build_sl_en_command
+    File.write(File.join(config.podcast_dir, "pronunciation.pls"), "<lexicon/>")
+
+    assert_equal({ "sl" => "pronunciation.pls", "en" => "pronunciation.pls" }, voiced_pls_files(cmd))
+  end
+
+  def voiced_pls_files(cmd)
+    pls = {}
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |pronunciation_pls_path:, lang_code:, **| pls[lang_code] = File.basename(pronunciation_pls_path.to_s) }
+    translator = Object.new.tap { |t| t.define_singleton_method(:translate) { |s| s } }
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, ->(**) { translator }) do
+        capture_io { cmd.send(:produce_episodes, sl_script, []) }
+      end
+    end
+    pls
   end
 
   def test_finalize_sl_primary_records_sl_and_en_language_keys

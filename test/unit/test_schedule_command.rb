@@ -8,9 +8,6 @@ require "cli"
 require "cli/schedule_command"
 
 class TestScheduleCommand < Minitest::Test
-  TEST_LABEL = "com.podcastagent.test_pod"
-  TEST_PLIST = File.join(Dir.home, "Library", "LaunchAgents", "#{TEST_LABEL}.plist")
-
   def setup
     @tmpdir = Dir.mktmpdir("podgen_sched_test")
     build_test_podcast(@tmpdir)
@@ -25,12 +22,6 @@ class TestScheduleCommand < Minitest::Test
     ENV["TZ"] = @saved_tz
     ENV.delete("PODGEN_ROOT")
     FileUtils.rm_rf(@tmpdir)
-    cleanup_launchd
-  end
-
-  def cleanup_launchd
-    system("launchctl", "unload", TEST_PLIST, err: File::NULL, out: File::NULL)
-    File.delete(TEST_PLIST) if File.exist?(TEST_PLIST)
   end
 
   # ── plist_read key guard ──

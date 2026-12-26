@@ -328,6 +328,14 @@ class TestCoverCommand < Minitest::Test
     assert_equal expected, captured[:output_path]
   end
 
+  def test_title_alone_dry_run_generates_no_preview
+    captured = capture_cover_agent_call do
+      assert_equal 0, PodgenCLI::CoverCommand.new(["testpod", "--title", "Preview Title"], {dry_run: true}).run
+    end
+
+    assert_empty captured
+  end
+
   def test_title_with_explicit_output_uses_output_path
     out_path = File.join(@tmpdir, "my_preview.jpg")
     captured = capture_cover_agent_call do

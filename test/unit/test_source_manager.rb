@@ -201,6 +201,14 @@ class TestSourceManager < Minitest::Test
     assert_equal keywords, hn.instance_variable_get(:@hn_queries)
   end
 
+  def test_enabled_sources_passes_run_date_to_exa
+    manager = SourceManager.new(source_config: { "exa" => true }, date: Date.new(2026, 3, 4))
+
+    exa = manager.send(:enabled_sources).to_h["exa"]
+
+    assert_equal Date.new(2026, 3, 4), exa.instance_variable_get(:@date)
+  end
+
   def test_research_total_source_failure_is_not_cached
     manager = build_manager
     cache = FakeCache.new

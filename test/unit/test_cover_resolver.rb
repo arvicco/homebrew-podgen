@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "minitest/mock"
 require "cover_resolver"
 
 class TestCoverResolver < Minitest::Test
@@ -98,13 +99,17 @@ class TestCoverResolver < Minitest::Test
   end
 
   def test_cleanup_ignores_non_temp_files
-    non_tmp = File.join(Dir.home, "podgen_test_cover_#{Process.pid}.jpg")
+    dir = Dir.mktmpdir("podgen_cover_keep")
+    non_tmp = File.join(dir, "cover.jpg")
     File.write(non_tmp, "keep")
 
-    CoverResolver.cleanup(non_tmp)
+    # The file's directory stands outside what the resolver takes for tmpdir.
+    Dir.stub :tmpdir, File.join(dir, "elsewhere") do
+      CoverResolver.cleanup(non_tmp)
+    end
     assert File.exist?(non_tmp), "Should not delete files outside tmpdir"
   ensure
-    File.delete(non_tmp) if non_tmp && File.exist?(non_tmp)
+    FileUtils.rm_rf(dir) if dir
   end
 
   def test_cleanup_ignores_nil

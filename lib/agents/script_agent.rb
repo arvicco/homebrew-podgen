@@ -38,8 +38,9 @@ class ScriptAgent
 
   # recent_episodes: [{ date:, title:, segments: [name, ...], closing: }]
   # (EpisodeHistory#recent_scripts), oldest first.
-  def initialize(guidelines:, script_path:, logger: nil, priority_urls: [], links_config: nil, recent_episodes: [])
+  def initialize(guidelines:, script_path:, logger: nil, priority_urls: [], links_config: nil, recent_episodes: [], date: Date.today)
     @logger = logger
+    @date = date
     init_anthropic_client(role: :script)
     @guidelines = guidelines
     @script_path = script_path
@@ -95,7 +96,7 @@ class ScriptAgent
   private
 
   def build_system_prompt
-    today = Date.today.strftime("%Y-%m-%d (%A)")
+    today = @date.strftime("%Y-%m-%d (%A)")
     base_prompt = <<~PROMPT
       You are an expert podcast scriptwriter.
       Generate a complete podcast script following the provided guidelines exactly.

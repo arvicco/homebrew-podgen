@@ -13,6 +13,15 @@ TTS requests automatically.
 The dictionary ID and version are cached in `podcasts/<name>/pronunciation.yml`.
 Delete this file to force a re-upload.
 
+## Per-language files
+
+`pronunciation.pls` serves the primary language. A non-primary language `xx`
+(any configured language after the first) uses
+`podcasts/<name>/pronunciation-xx.pls` when that file exists, and
+`pronunciation.pls` otherwise; set its `xml:lang` to match. Its dictionary is
+cached in `pronunciation-xx.yml`. `generate`, `voice` and `translate` all
+follow this rule.
+
 ## PLS file format
 
 PLS (Pronunciation Lexicon Specification) is a W3C XML standard. Each `<lexeme>`

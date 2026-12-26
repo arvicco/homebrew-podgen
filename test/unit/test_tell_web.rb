@@ -7,6 +7,7 @@ require File.join(spec.gem_dir, "lib", "logger")
 
 require_relative "../test_helper"
 require "rack/test"
+require "open3"
 require "tell/web"
 
 # One-time class-level configuration
@@ -364,5 +365,43 @@ class TestTellWeb < Minitest::Test
     assert_equal 200, last_response.status
     assert_includes last_response.body, "<title>Tell</title>"
     assert_includes last_response.body, "speak()"
+  end
+
+  # --- gloss colorization (page JS, run under node) ---
+
+  def test_colorize_gloss_escapes_markup_between_matches
+    skip_unless_command("node")
+    text = "Ciao(interj) <img src=x onerror=alert(1)> mondo(n)"
+
+    plain, translated = run_colorize_gloss(text)
+
+    [plain, translated].each do |html|
+      refute_includes html, "<img"
+      assert_includes html, "&lt;img src=x "
+      assert_includes html, '<span class="word pos-n">mondo</span>'
+    end
+  end
+
+  private
+
+  # Extracts the gloss colorization block from the served page and runs
+  # colorizeGloss under node; esc() mirrors the DOM textContent/innerHTML
+  # round trip the page uses.
+  def run_colorize_gloss(text)
+    get "/"
+    js = last_response.body[/^const POS_MAP.*?(?=^\/\/ --- History ---)/m]
+    refute_nil js, "gloss colorization block not found in the page"
+    script = <<~JS
+      function esc(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;').replace(/\\u00a0/g, '&nbsp;');
+      }
+      #{js}
+      const t = #{JSON.generate(text)};
+      process.stdout.write(JSON.stringify([colorizeGloss(t, false), colorizeGloss(t, true)]));
+    JS
+    out, err, status = Open3.capture3("node", stdin_data: script)
+    assert status.success?, "node failed: #{err}"
+    JSON.parse(out)
   end
 end

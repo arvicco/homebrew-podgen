@@ -57,8 +57,9 @@ class TTSAgent
   # Backwards-compat alias for callers/tests that referenced the constant.
   MAX_CHARS = DEFAULT_MAX_CHARS
 
-  def initialize(logger: nil, voice_id_override: nil, model_id_override: nil, pronunciation_pls_path: nil)
+  def initialize(logger: nil, voice_id_override: nil, model_id_override: nil, pronunciation_pls_path: nil, bitrate: AudioAssembler::BITRATE)
     @logger = logger
+    @bitrate = bitrate
     @api_key = ENV.fetch("ELEVENLABS_API_KEY") { raise "ELEVENLABS_API_KEY environment variable is not set" }
     @voice_id = voice_id_override || ENV.fetch("ELEVENLABS_VOICE_ID") { raise "ELEVENLABS_VOICE_ID environment variable is not set" }
     @model_id = model_id_override || ENV.fetch("ELEVENLABS_MODEL_ID", DEFAULT_MODEL_ID)
@@ -185,7 +186,7 @@ class TTSAgent
 
     silenced_path = "#{path}.silenced.mp3"
     af = "volume=enable='gt(t,#{speech_end})':volume=0"
-    cmd = ["ffmpeg", "-y", "-i", path, "-af", af, "-c:a", "libmp3lame", "-b:a", "192k", silenced_path]
+    cmd = ["ffmpeg", "-y", "-i", path, "-af", af, "-c:a", "libmp3lame", "-b:a", @bitrate, silenced_path]
     _out, err, status = Open3.capture3(*cmd)
 
     unless status.success?

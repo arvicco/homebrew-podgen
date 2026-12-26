@@ -18,7 +18,8 @@ class ResearchAgent
   # down for the rest of the call: later topics get one attempt each.
   NETWORK_ERRORS = [Faraday::TimeoutError, Faraday::ConnectionFailed].freeze
 
-  def initialize(results_per_topic: RESULTS_PER_TOPIC, exclude_urls: Set.new, category: "news", logger: nil)
+  def initialize(results_per_topic: RESULTS_PER_TOPIC, exclude_urls: Set.new, category: "news", logger: nil, date: Date.today)
+    @date = date
     @results_per_topic = results_per_topic
     @exclude_urls = exclude_urls
     @category = category
@@ -56,7 +57,7 @@ class ResearchAgent
       type: "auto",
       category: @category,
       summary: { query: "Summarize this article's key points for a podcast segment" },
-      start_published_date: (Date.today - 7).iso8601
+      start_published_date: (@date - 7).iso8601
     )
 
     all = results.results.map do |r|

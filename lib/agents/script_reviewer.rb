@@ -52,12 +52,17 @@ class ScriptReviewer
   # run date (the other year, about six months out) is no issue.
   WEEKDAY_MATCH_WINDOW_DAYS = 185
 
-  WEEKDAY_PATTERN = /\b(#{WEEKDAYS.join("|")})\b(,?\s+)(#{MONTHS.join("|")})\s+(\d{1,2})(st|nd|rd|th)?\b/i
+  # An optional year after the day ("Tuesday, November 5, 2024") is read:
+  # a date with its year is judged against that year only.
+  WEEKDAY_PATTERN = /\b(#{WEEKDAYS.join("|")})\b(,?\s+)(#{MONTHS.join("|")})\s+(\d{1,2})(st|nd|rd|th)?\b(?:,?\s+((?:19|20)\d{2})\b)?/i
 
   # A phrase is a stage direction only when it is the whole sentence (at a
   # line start, after . ! ? or an ellipsis, or after a closing quote that
   # ends a sentence; ending in . ! ? or at the text end): "The Fed's long
-  # pause on rates" is content and stays (Q-113, P16-5).
+  # pause on rates" is content and stays (P16-5). Only spaces and
+  # tabs before the phrase go with it: a line break before it stays.
+  # A removed direction leaves REMOVAL_MARK until #close_removals runs.
+  REMOVAL_MARK = "\u0000"
   STAGE_DIRECTION_PHRASES = [
     /\w+\s+seconds?\s+pause\s+here/,
     /\d+\s+seconds?\s+pause\s+here/,
@@ -67,7 +72,7 @@ class ScriptReviewer
     /silence\s+here/,
     /long\s+pause/,
     /short\s+pause/
-  ].map { |core| /(?:^|(?<=[.!?…]|[.!?]["”]))\s*#{core.source}(?:[.!?]+|(?=\s*\z))(?=\s|\z)/i }.freeze
+  ].map { |core| /(?:^|(?<=[.!?…#{REMOVAL_MARK}]|[.!?]["”]))[ \t]*#{core.source}(?:[.!?]+|(?=\s*\z))(?=\s|\z)/i }.freeze
 
   STAGE_DIRECTION_BRACKETS = /\[([^\]]*\b(?:pause|beat|silence|breath|wait|sigh|laugh)\b[^\]]*)\]/i
   # A parenthetical is a direction only when every token is a direction
@@ -101,7 +106,9 @@ class ScriptReviewer
   ].freeze
 
   MARKDOWN_BOLD = /\*\*(.+?)\*\*/
-  MARKDOWN_ITALIC = /(?<!\*)\*([^*]+?)\*(?!\*)/
+  # Italics need a non-space character inside each asterisk and no Latin
+  # letter or digit outside it: "5 * 3 * 2" is arithmetic, "Q*Mart" a name.
+  MARKDOWN_ITALIC = /(?<![*\w])\*(?=[^*\s])([^*]+?)(?<=[^*\s])\*(?![*\w])/
   MARKDOWN_LINK = /\[([^\]]+)\]\([^)]+\)/
   MARKDOWN_CODE = /`([^`]+)`/
   MARKDOWN_HEADING = /^\#{1,6}\s+/
@@ -145,9 +152,6 @@ class ScriptReviewer
 
   # Run only deterministic checks (no API call). Useful for testing.
   def run_deterministic_checks(script)
-    corrected = deep_copy(script)
-    all_issues = []
-
     checks = %i[
       check_weekday
       check_title_length
@@ -159,15 +163,42 @@ class ScriptReviewer
       check_spoken_length
     ]
 
-    checks.each do |check|
-      corrected, issues = send(check, corrected)
-      all_issues.concat(issues)
-    end
+    run_checks(deep_copy(script), checks)
+  end
 
-    [corrected, all_issues]
+  # The checks that hold in any language, for a non-primary language
+  # script (no API call): stage directions and Markdown. The weekday,
+  # forbidden-phrase and number checks read English words, the title
+  # target and the spoken-length budget are English character counts, and
+  # the sources are the primary script's copies, already checked there.
+  LANGUAGE_SCRIPT_CHECKS = %i[check_stage_directions check_markdown].freeze
+
+  def run_language_script_checks(script)
+    run_checks(deep_copy(script), LANGUAGE_SCRIPT_CHECKS)
+  end
+
+  # The same checks for a caller that has no reviewer: they call no model,
+  # so no client is built. Each finding is one log line; the checked
+  # script is returned.
+  def self.check_language_script(script, lang_code:, logger: nil)
+    checked, issues = allocate.run_language_script_checks(script)
+    issues.each do |issue|
+      fixed = issue[:auto_fixed] ? " [auto-fixed]" : ""
+      logger&.log("  #{issue[:severity]} (#{lang_code}): [#{issue[:check]}] #{issue[:message]}#{fixed}")
+    end
+    checked
   end
 
   private
+
+  def run_checks(script, checks)
+    all_issues = []
+    checks.each do |check|
+      script, issues = send(check, script)
+      all_issues.concat(issues)
+    end
+    [script, all_issues]
+  end
 
   # --- Layer 1: Deterministic Checks ---
 
@@ -178,20 +209,43 @@ class ScriptReviewer
     corrected[:segments].each do |seg|
       seg[:text] = seg[:text].gsub(WEEKDAY_PATTERN) do |match|
         stated_weekday = $1
-        separator = $2
         month_name = $3
         day = $4.to_i
-        suffix = $5 || ""
+        year = $6&.to_i
 
         month_num = MONTHS.index { |m| m.casecmp(month_name) == 0 }&.+(1)
         next match unless month_num
+
+        # A stated year leaves no doubt which date is meant: it is judged
+        # against that year alone. Far from the run date the script is
+        # recalling an event, and a mismatch is reported, never rewritten;
+        # near it the date is the episode's own and takes the fix below.
+        if year
+          stated = begin
+            Date.new(year, month_num, day)
+          rescue Date::Error
+            nil
+          end
+          next match unless stated
+
+          if (stated - @date).abs > WEEKDAY_FIX_MAX_DAYS
+            unless stated.strftime("%A").casecmp?(stated_weekday)
+              issues << {
+                severity: WARNING, check: "weekday", segment: seg[:name],
+                message: "Wrong weekday: '#{stated_weekday}, #{month_name} #{day}, #{year}' is a #{stated.strftime("%A")} in #{year} (not auto-fixed)",
+                auto_fixed: false
+              }
+            end
+            next match
+          end
+        end
 
         # A date near a year boundary ("Wednesday, December 31" said on
         # January 2) belongs to the adjacent year: judge against the
         # candidate nearest to the run date, never against any year that
         # happens to fit — one year shifts a weekday by one, so "any of
         # three years" would pass most off-by-one errors (Q-113, CRPR).
-        candidates = (-1..1).filter_map do |offset|
+        candidates = stated ? [stated] : (-1..1).filter_map do |offset|
           Date.new(@date.year + offset, month_num, day)
         rescue Date::Error
           nil
@@ -224,7 +278,7 @@ class ScriptReviewer
               message: "Wrong weekday: '#{stated_weekday}, #{month_name} #{day}' should be '#{correct_weekday}, #{month_name} #{day}'",
               auto_fixed: true
             }
-            "#{correct_weekday}#{separator}#{month_name} #{day}#{suffix}"
+            "#{correct_weekday}#{match[stated_weekday.length..]}" # the weekday alone changes; a stated year stays
           end
         rescue Date::Error
           match
@@ -267,30 +321,14 @@ class ScriptReviewer
       original = seg[:text]
       removed_something = false
 
-      # Remove bracketed/parenthesized stage directions
-      [STAGE_DIRECTION_BRACKETS, STAGE_DIRECTION_PARENS].each do |pattern|
+      # Each removal leaves a mark; the cleanup below works at the marks only.
+      [STAGE_DIRECTION_BRACKETS, STAGE_DIRECTION_PARENS, *STAGE_DIRECTION_PHRASES].each do |pattern|
         before = seg[:text]
-        seg[:text] = seg[:text].gsub(pattern, "")
+        seg[:text] = seg[:text].gsub(pattern, REMOVAL_MARK)
         removed_something = true if seg[:text] != before
       end
 
-      # Remove inline stage direction phrases
-      STAGE_DIRECTION_PHRASES.each do |pattern|
-        before = seg[:text]
-        seg[:text] = seg[:text].gsub(pattern, "")
-        removed_something = true if seg[:text] != before
-      end
-
-      # Only run cleanup when we actually removed something — never touch clean text.
-      # Letter-only post-period regex prevents shooting holes in decimals (30.6) or
-      # abbreviations (U.S.).
-      if removed_something
-        seg[:text] = seg[:text]
-          .gsub(/\.([a-zA-Z])/, '. \1')
-          .gsub(/\s{2,}/, " ")
-          .gsub(/\.\s*\./, ".")
-          .strip
-      end
+      seg[:text] = close_removals(seg[:text]) if removed_something
 
       if seg[:text] != original
         issues << {
@@ -302,6 +340,23 @@ class ScriptReviewer
     end
 
     [corrected, issues]
+  end
+
+  # Closes the gap each removal left, looking only at its mark and the
+  # characters touching it: paragraph breaks (the TTS splitter's first cut),
+  # ellipses and dotted names elsewhere in the text stay as written.
+  def close_removals(text)
+    mark = REMOVAL_MARK
+    text
+      .gsub(/[ \t]*#{mark}(?:[ \t]*#{mark})*[ \t]*/, mark) # one mark per gap, no spaces around it
+      .gsub(/(\n*)^((?:#{mark}\n(?:[ \t]*\n)*)+)/) do     # lines that held only directions go as one gap; of the
+        breaks = $2.split(mark).map { |piece| piece.count("\n") } # breaks before, between and after them
+        $1.empty? ? "" : "\n" * [$1.size, *breaks].max    # the largest stays
+      end
+      .gsub(/(?<!\.)\.#{mark}\.(?!\.)/, ".")             # "said. (beat). Then" keeps one period
+      .gsub(/^#{mark}|#{mark}$|#{mark}(?=[,.;:!?])/, "")   # nothing at a line edge or before punctuation
+      .gsub(mark, " ")
+      .strip
   end
 
   def check_markdown(script)
@@ -441,9 +496,11 @@ class ScriptReviewer
 
       log("AI review: #{review.overall_assessment}")
 
+      # Severity is free text in the schema: read in its canonical form, so
+      # "Blocker" is a BLOCKER for every comparison downstream.
       review.issues.map do |issue|
         {
-          severity: issue.severity, check: issue.check,
+          severity: issue.severity.to_s.strip.upcase, check: issue.check,
           segment: issue.segment, message: issue.message,
           auto_fixed: false
         }

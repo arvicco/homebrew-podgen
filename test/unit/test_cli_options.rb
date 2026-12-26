@@ -313,6 +313,57 @@ class TestCLIOptions < Minitest::Test
     assert_equal 0, code
   end
 
+  # ── P32-4: the global --dry-run is honoured or refused, never ignored ──
+
+  def test_global_dry_run_refused_by_move_and_files_untouched
+    out_dir = File.join(@tmpdir, "output", "test_pod")
+    mp3 = File.join(out_dir, "episodes", "test_pod-2026-05-16.mp3")
+    history = File.join(out_dir, "history.yml")
+    File.write(mp3, "ID3 audio")
+    history_yaml = YAML.dump([{"date" => "2026-05-16", "title" => "T", "basename" => "test_pod-2026-05-16", "topics" => [], "urls" => []}])
+    File.write(history, history_yaml)
+
+    code, out, err = run_cli("--dry-run", "move", "test_pod", "2026-05-16", "2026-05-20")
+
+    assert_equal 2, code
+    assert_equal "", out
+    assert_equal "--dry-run is not honoured by move\n", err
+    assert_equal "ID3 audio", File.read(mp3)
+    refute File.exist?(File.join(out_dir, "episodes", "test_pod-2026-05-20.mp3"))
+    assert_equal history_yaml, File.read(history)
+  end
+
+  def test_global_dry_run_refusal_never_builds_the_command
+    built = false
+    fake = ->(*) {
+      built = true
+      FakeCommand
+    }
+
+    code, _, err = PodgenCLI.stub(:const_get, fake) { run_cli("--dry-run", "backup") }
+
+    assert_equal 2, code
+    assert_equal "--dry-run is not honoured by backup\n", err
+    refute built
+  end
+
+  def test_every_command_is_in_exactly_one_dry_run_list
+    honoured = PodgenCLI::DRY_RUN_HONOURED
+    ignored = PodgenCLI::DRY_RUN_IGNORED
+
+    PodgenCLI::COMMANDS.each_key do |name|
+      assert_equal 1, [honoured, ignored].select { it.include?(name) }.size, name
+    end
+    assert_empty (honoured + ignored) - PodgenCLI::COMMANDS.keys
+  end
+
+  def test_commands_that_ignore_dry_run_run_without_it
+    code, _, err = PodgenCLI.stub(:const_get, FakeCommand) { run_cli("move", "test_pod", "2026-05-16", "2026-05-20") }
+
+    assert_equal 0, code
+    assert_equal "", err
+  end
+
   def test_generate_accepts_skip_and_cut
     cmd = PodgenCLI::GenerateCommand.new(
       ["--skip", "5", "--cut", "10", "test_pod"],

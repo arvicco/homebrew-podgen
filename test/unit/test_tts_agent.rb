@@ -363,6 +363,22 @@ class TestTTSAgent < Minitest::Test
     assert ffmpeg_called, "Small legitimate tail (0.89s) should still be trimmed"
   end
 
+  def test_trim_trailing_audio_encodes_at_the_given_bitrate
+    argv = {}
+    [[{}, "default"], [{ bitrate: "128k" }, "news"]].each do |kw, label|
+      agent = TTSAgent.new(**kw)
+      agent.define_singleton_method(:probe_duration) { |_| 132.32 }
+      Open3.stub :capture3, ->(*args) { (argv[label] = args) && ["", "", Struct.new(:success?).new(true)] } do
+        FileUtils.stub :mv, ->(_src, _dst) { } do
+          agent.send(:trim_trailing_audio, "/fake/path.mp3", { "character_end_times_seconds" => [10.0, 131.43] })
+        end
+      end
+    end
+
+    assert_equal "192k", argv["default"][argv["default"].index("-b:a") + 1]
+    assert_equal "128k", argv["news"][argv["news"].index("-b:a") + 1]
+  end
+
   def test_trim_trailing_audio_skips_entirely_for_eleven_v3
     # Regression: eleven_v3 routinely under-reports character_end_times_seconds
     # by 0.5–1.5s for full episodes. The MAX_TRIM_SECONDS guard only catches

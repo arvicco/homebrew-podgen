@@ -166,7 +166,7 @@ podgen scrap fulgur_news 26b                 # short — current year/month, suf
 | --------------- | ------------------------------------------------------------------------ |
 | `-v, --verbose` | Verbose output                                                           |
 | `-q, --quiet`   | Suppress terminal output (errors still shown, full detail in log file)   |
-| `--dry-run`     | Validate config and skip API calls + file output                         |
+| `--dry-run`     | Validate config and skip API calls + file output (a run log may still be written). Honoured by `generate`, `translate`, `scrap`, `publish` (still regenerates the local feed and site), `list`, `reformat`, `revocab`, `cover`, `unpublish`, `tweet`, `restore`; every other command refuses it with exit 2 and runs nothing |
 | `--lingq`       | Enable LingQ upload (generate) or publish to LingQ (publish)             |
 | `-V, --version` | Print version                                                            |
 | `-h, --help`    | Show help                                                                |
@@ -354,12 +354,12 @@ podgen generate <podcast_name>
 3. Script — Claude writes the episode from the research, following `## Format`, `## Tone` and `## Links`. A `Target length: N–M minutes` line in the guidelines becomes a spoken-character budget in the prompt (about 14.4 characters per second, less about 20 s of jingles and pauses: 11–13 minutes is about 9,200–10,900 characters), and a script outside it draws a review WARNING. The prompt also lists the last 5 episodes' titles, segment names and closing first sentences (from each `*_script.json`) so the closing varies and a continuing story leads with what is new
 4. Review — deterministic checks plus an AI review against the research (see [Script review](#script-review)); blockers send the script back for a rewrite, warnings are logged and kept
 5. Voice — ElevenLabs TTS per segment, with the pronunciation dictionary applied
-6. Assemble — intro/outro jingles, loudness normalization, 192 kbps MP3 with ID3 title/artist
+6. Assemble — intro/outro jingles, loudness normalization, 128 kbps mono MP3 (the rate the TTS voices arrive at; the language pipeline writes 192 kbps) with ID3 title/artist
 7. Per extra language: translate the reviewed script (Claude or OpenAI), then voice and assemble again with that language's voice
 
 Measured on a four-language episode (2026-10-12): the English MP3 is ready about 8 minutes after the start (two review rounds), each additional language takes 5–6 minutes more.
 
-Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` (10–15 min, ~20 MB at 192 kbps) plus `<name>-YYYY-MM-DD_script.json` / `.md`, and `-<lang>` siblings per language
+Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` (10–15 min, ~10–14 MB at 128 kbps) plus `<name>-YYYY-MM-DD_script.json` / `.md`, and `-<lang>` siblings per language
 
 ### Language pipeline
 
@@ -790,6 +790,8 @@ Two ways to upload:
 
 Both modes track uploads in `output/<podcast>/uploads.yml` (keyed by platform and collection/playlist ID), so running publish after generate skips already-uploaded episodes. Switching `collection` in your config uploads to the new collection without losing previous tracking.
 
+When LingQ answers that a lesson with the episode's URL already exists, the lesson is recorded as this episode's only if its title matches the episode's title (case and surrounding spaces aside). Otherwise the upload is a counted failure naming both titles and the lesson id, and it repeats on every run until the lesson on LingQ is retitled to match (the next run records it) or deleted (the next run uploads the episode).
+
 Per-episode covers provided via `--image` are saved as `{base_name}_cover.{ext}` in the episodes directory. The publish command uses these per-episode covers when available, falling back to cover generation for episodes without one.
 
 ### YouTube Publishing
@@ -929,7 +931,7 @@ podgen cover lahko_noc                                        # all episodes
 podgen cover lahko_noc 2026-04-07                             # specific episode (also: --date)
 podgen cover lahko_noc 2026-04-07 --title "New Title"         # override the rendered title
 podgen cover lahko_noc --missing-only                         # only episodes without a cover
-podgen cover lahko_noc --dry-run                              # preview without writing files
+podgen --dry-run cover lahko_noc                              # preview without writing files (global flag, before the command)
 podgen cover lahko_noc --title "Custom Title"                 # manual preview into <podcast_dir>/cover_preview.jpg
 podgen cover lahko_noc 2026-04-07 --image auto                # search web, rank with Claude vision, fall back to overlay
 podgen cover lahko_noc --image auto                           # batch — auto-search every episode (~$0.02 each)
@@ -940,7 +942,6 @@ podgen cover --clean                                          # same, across all
 | Flag                | Description                                          |
 | ------------------- | ---------------------------------------------------- |
 | `--missing-only`    | Skip episodes that already have a cover              |
-| `--dry-run`         | Preview without writing files                        |
 | `--base-image PATH` | Override `base_image` from `## Image`                |
 | `--output PATH`     | Output path (manual mode)                            |
 | `--font NAME`       | Override font family                                 |
@@ -1042,9 +1043,10 @@ When enabled, the script agent asks Claude to list every source it referenced wh
 
 ### Script review
 
-Every news script is reviewed before it is voiced. Deterministic checks run first. Three of them apply a mechanical fix and log it as auto-fixed: a weekday that does not match its date is corrected (a date more than 120 days from the run date, which either year may mean, is only reported as a WARNING), stage directions (`[pause]`, `(laughs)`) are removed, and leftover Markdown is stripped. The others only report: forbidden filler phrases, spelled-out magnitudes ("two million"), a missing title, a title over the target length, and queued priority links that went unused. Then Claude reviews the script against the research under six headings — FACTUAL ACCURACY, HALLUCINATION DETECTION, COVERAGE, TONE, NUMBER FORMAT, NATURAL FLOW — and reports each finding as a BLOCKER, a WARNING or a NIT.
+Every news script is reviewed before it is voiced. Deterministic checks run first. Three of them apply a mechanical fix and log it as auto-fixed: a weekday that does not match its date is corrected (a date more than 120 days from the run date, which either year may mean, is only reported as a WARNING, and so is a wrong weekday in a date that states a year that far from the run date, e.g. `Thursday, November 5, 2024` read in 2026), stage directions (`[pause]`, `(laughs)`) are removed without touching the rest of the segment (paragraph breaks, `...`, `Node.js` stay), and leftover Markdown is stripped (spaced asterisks such as `5 * 3 * 2` are not italics). The others only report: forbidden filler phrases, spelled-out magnitudes ("two million"), a missing title, a title over the target length, and queued priority links that went unused. Then Claude reviews the script against the research under six headings — FACTUAL ACCURACY, HALLUCINATION DETECTION, COVERAGE, TONE, NUMBER FORMAT, NATURAL FLOW — and reports each finding as a BLOCKER, a WARNING or a NIT.
 
-- An unfixed BLOCKER sends the script back to the writer with the findings; up to two rewrites, after which the run continues with a warning in the log. The run's `RUN-OUTCOME` line carries `rewrites=N` when there were any.
+- Each other-language script gets the stage-direction and Markdown fixes before it is voiced, in a full run and in `podgen translate`; its findings are logged as `WARNING (<lang>): [...]` and never hold the language back. The translator re-asks (up to three retries) when a segment comes back empty or under 40 % of the source segment's characters (15 % for Japanese, Chinese and Korean; source segments under 100 characters are checked for emptiness only).
+- An unfixed BLOCKER (the severity is read case-insensitively) sends the script back to the writer with the findings; up to two rewrites, after which the run continues with a warning in the log. The run's `RUN-OUTCOME` line carries `rewrites=N` when there were any.
 - A WARNING or NIT is logged (the indented `WARNING: [...]` / `NIT: [...]` lines in the run log) and the script is kept as written.
 - Beyond the three mechanical fixes above, the reviewer never rewrites content. Titles in particular are never truncated: the writer is asked for about 40 characters, and a longer title is warned about and kept whole.
 
@@ -1131,7 +1133,7 @@ To re-annotate vocabulary on previously published episodes:
 ```bash
 podgen revocab <podcast> [episode-id]     # specific episode or all
 podgen revocab <podcast> --missing-only   # only episodes without vocabulary
-podgen revocab <podcast> --dry-run        # preview without changes
+podgen --dry-run revocab <podcast>        # preview without changes (global flag, before the command)
 podgen revocab <podcast> --from 2026-09-01 --to 2026-09-30 --limit 10  # date range (inclusive), earliest N
 podgen revocab <podcast> --no-ledger      # ignore earlier episodes (no re-exposure rule, no key words)
 podgen revocab <podcast> --no-cache       # enrich every lemma afresh; vocab_cache.yml neither read nor written
@@ -1969,6 +1971,16 @@ bundle exec rake fixtures:record  # re-record the network sources' test fixtures
 bundle exec ruby bin/podgen status  # OK/OLD/WARN per podcast; the daily check sends this output to Telegram, so log lines must stay secret-free
 ```
 
+The gate tiers (unit, offline integration) never load `.env` and refuse a
+TCP connection the test process itself opens through `TCPSocket` or
+`Socket.tcp` (what `Net::HTTP` and the API clients use) to a host other than
+loopback (`test/support/network_tripwire.rb`): a test that loses its stub
+fails with `NetworkTripwire::Refused` instead of sending a request. Child
+processes a test starts and raw `Socket#connect` calls are not covered. Only
+a run that includes `test/api/` (`rake test`,
+`rake test:api`, or a single file from that directory) loads `.env` and
+runs without the tripwire.
+
 The repository is public, so the gate also scans every tracked file
 (`test/unit/test_tracked_tree_hygiene.rb`): no home directory path, no 7–8 digit
 id outside its placeholder allow-list (recorded fixtures exempt), and no clock
@@ -1977,8 +1989,9 @@ lines. Use `HH:MM`, `<pod>` and placeholder ids in examples; schedule times
 live only in the installed plists.
 
 Owner-only commands (`publish`, `unpublish`, `uploads`, `tweet`, `schedule`,
-`analytics`, and `generate --youtube/--lingq`) refuse to run inside a Claude
-Code session (`CLAUDECODE=1`) with exit 2. Only `generate`, `publish`,
+`analytics`, `generate --youtube/--lingq`, and `test lingq_upload`, whose
+script creates a real LingQ lesson) refuse to run inside a Claude
+Code session (`CLAUDECODE=1`) with exit 2. Of these only `generate`, `publish`,
 `unpublish` and `tweet` honour dry-run, so only their dry runs pass: the
 global `podgen --dry-run <command>`, or `--dry-run` right after the podcast
 name (`unpublish` takes the global flag only). `uploads`, `schedule` and

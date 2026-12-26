@@ -33,6 +33,16 @@ class TestTopicAgent < Minitest::Test
     assert_includes user_msg, today_day
   end
 
+  def test_prompt_uses_given_run_date
+    agent = TopicAgent.new(guidelines: "Guidelines", date: Date.new(2026, 3, 4))
+    agent.define_singleton_method(:sleep) { |_| }
+    client = stub_client(agent, ["q1"])
+
+    agent.generate
+    user_msg = client.last_call[:messages].first[:content]
+    assert_includes user_msg, "Wednesday, March 4, 2026 (2026-03-04)"
+  end
+
   def test_prompt_includes_recent_topics
     agent = build_agent("Guidelines", recent_topics: "AI, blockchain")
     client = stub_client(agent, ["q1"])

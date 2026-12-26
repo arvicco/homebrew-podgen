@@ -450,7 +450,7 @@ class TestStatusCommand < Minitest::Test
     path = File.join(@tmpdir, "elsewhere.log")
     File.write(path, publishes(%w[2026-10-08 2026-10-09 2026-10-10], CREDITS).join("\n"))
     code = nil
-    out, = capture_io { code = PodgenCLI::StatusCommand.new([], {}, plist_dir: @plist_dir, today: TODAY, publish_log: path).run }
+    out, = capture_io { code = status_command([], publish_log: path).run }
     assert_equal 1, code
     assert_match(/credits depleted/, out)
   end
@@ -1791,12 +1791,12 @@ class TestStatusCommand < Minitest::Test
   def fresh_dates = %w[2026-10-07 2026-10-08 2026-10-09 2026-10-10]
 
   # The served-feed fetcher is always a fake: no status test touches the network.
-  def status_command(args)
+  def status_command(args, **extra)
     fetcher = @feed_fetcher || ->(url) { flunk "unexpected served-feed fetch: #{url}" }
     served_feed = ServedFeed.new(fetcher: fetcher)
     served_feed.define_singleton_method(:sleep) { |_| nil } # retry backoff
     PodgenCLI::StatusCommand.new(args, {}, plist_dir: @plist_dir, today: @today || TODAY, served_feed: served_feed,
-      youtube_token_file: @token_file, now: @now || Time.new(2026, 10, 11, 7))
+      youtube_token_file: @token_file, now: @now || Time.new(2026, 10, 11, 7), **extra)
   end
 
   def publish_entries = status_command([]).send(:publish_entries)

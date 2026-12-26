@@ -139,6 +139,44 @@ class TestScriptReviewer < Minitest::Test
     assert_equal text, corrected[:segments].first[:text]
   end
 
+  # A weekday with an explicit year is judged against that year only: a
+  # correct historical date stays as written.
+  def test_check_weekday_explicit_year_is_not_rewritten
+    text = "On Tuesday, November 5, 2024, voters went to the polls."
+    script = make_script(opening: text)
+
+    corrected, issues = build_reviewer(date: Date.new(2026, 11, 14)).run_deterministic_checks(script)
+
+    assert_empty issues.select { |i| i[:check] == "weekday" }
+    assert_equal text, corrected[:segments].first[:text]
+  end
+
+  # A stated year near the run date is the episode's own date, not a
+  # recalled event: a wrong weekday there is fixed like one without a year.
+  def test_check_weekday_wrong_with_a_stated_year_near_the_run_date_is_fixed
+    script = make_script(opening: "On Wednesday, December 24, 2026 the market closed early.")
+
+    corrected, issues = build_reviewer(date: Date.new(2026, 12, 25)).run_deterministic_checks(script)
+
+    assert_equal "On Thursday, December 24, 2026 the market closed early.", corrected[:segments].first[:text]
+    weekday_issues = issues.select { |i| i[:check] == "weekday" }
+    assert_equal [true], weekday_issues.map { |i| i[:auto_fixed] }
+  end
+
+  def test_check_weekday_wrong_with_explicit_year_reported_not_rewritten
+    text = "On Thursday, November 5th 2024, voters went to the polls."
+    script = make_script(opening: text)
+
+    corrected, issues = build_reviewer(date: Date.new(2026, 11, 14)).run_deterministic_checks(script)
+
+    weekday_issues = issues.select { |i| i[:check] == "weekday" }
+    assert_equal 1, weekday_issues.length
+    assert_equal ScriptReviewer::WARNING, weekday_issues.first[:severity]
+    refute weekday_issues.first[:auto_fixed]
+    assert_includes weekday_issues.first[:message], "Tuesday in 2024"
+    assert_equal text, corrected[:segments].first[:text]
+  end
+
   def test_check_weekday_does_not_mutate_original
     script = make_script(opening: "Saturday, April 7th, and Bitcoin is up.")
     original_text = script[:segments].first[:text].dup
@@ -436,6 +474,71 @@ class TestScriptReviewer < Minitest::Test
     end
   end
 
+  # The cleanup after a removal touches only the place of the removal:
+  # paragraph breaks (the TTS splitter's first cut), ellipses and dotted
+  # names elsewhere in the segment stay as written.
+  def test_check_stage_directions_removal_keeps_paragraphs_ellipses_and_dotted_names
+    text = "Node.js shipped a release... and then?\n\nMarkets rose. (beat) Then they fell.\n\nThe end."
+    script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+    corrected, issues = build_reviewer.run_deterministic_checks(script)
+
+    assert_equal 1, issues.count { |i| i[:check] == "stage_direction" }
+    assert_equal "Node.js shipped a release... and then?\n\nMarkets rose. Then they fell.\n\nThe end.",
+      corrected[:segments].first[:text]
+  end
+
+  def test_check_stage_directions_paragraph_of_a_direction_alone_removed_with_its_break
+    text = "First paragraph.\n\nPause here.\n\nSecond paragraph.\n\n[pause]"
+    script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+    corrected, _ = build_reviewer.run_deterministic_checks(script)
+
+    assert_equal "First paragraph.\n\nSecond paragraph.", corrected[:segments].first[:text]
+  end
+
+  def test_check_stage_directions_direction_line_under_text_keeps_the_paragraph_break
+    text = "Intro ends.\n[pause]\n\nNext paragraph.\nSame paragraph.\n[pause]\nStill the same."
+    script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+    corrected, _ = build_reviewer.run_deterministic_checks(script)
+
+    assert_equal "Intro ends.\n\nNext paragraph.\nSame paragraph.\nStill the same.", corrected[:segments].first[:text]
+  end
+
+  # Direction lines in a row are one gap: the largest break before, between
+  # or after them stays.
+  def test_check_stage_directions_consecutive_direction_lines_keep_the_paragraph_break
+    {
+      "A.\n[pause]\n(beat)\n\nB." => "A.\n\nB.",
+      "A.\n\n[pause]\n(beat)\nB." => "A.\n\nB.",
+      "A.\n[pause]\n\n(beat)\nB." => "A.\n\nB.",
+      "A.\n[pause]\n(beat)\nB." => "A.\nB.",
+      "[pause]\n(beat)\n\nB." => "B."
+    }.each do |text, expected|
+      script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+      corrected, _ = build_reviewer.run_deterministic_checks(script)
+
+      assert_equal expected, corrected[:segments].first[:text], text.inspect
+    end
+  end
+
+  # The language-script checks call no model, so they need no API key: a
+  # show whose other languages come from another vendor can still run them.
+  def test_check_language_script_runs_without_a_client_and_logs_each_fix
+    logger = Struct.new(:messages) { def log(msg) = messages << msg }.new([])
+    script = make_script(segments: [{ name: "Segment 1", text: "Buon **giorno**. [pause] Ciao." }])
+
+    checked = Anthropic::Client.stub(:new, ->(**) { flunk "no client is needed" }) do
+      ScriptReviewer.check_language_script(script, lang_code: "it", logger: logger)
+    end
+
+    assert_equal "Buon giorno. Ciao.", checked[:segments].first[:text]
+    assert_includes logger.messages, "  WARNING (it): [markdown] Markdown formatting stripped from segment text [auto-fixed]"
+    assert_includes logger.messages, "  WARNING (it): [stage_direction] Stage direction removed from segment text [auto-fixed]"
+  end
+
   def test_check_stage_directions_clean_text_no_issue
     script = make_script(segments: [
       { name: "Opening", text: "Bitcoin rallied to $70,000 on strong ETF inflows." }
@@ -515,6 +618,35 @@ class TestScriptReviewer < Minitest::Test
     corrected, _ = reviewer.run_deterministic_checks(script)
 
     assert_equal "The STRC token surged.", corrected[:segments].first[:text]
+  end
+
+  def test_check_markdown_italic_stripped
+    script = make_script(segments: [{ name: "Segment 1", text: "This is *very* important." }])
+
+    corrected, _ = build_reviewer.run_deterministic_checks(script)
+
+    assert_equal "This is very important.", corrected[:segments].first[:text]
+  end
+
+  # Italics need a non-space character next to each asterisk; spaced
+  # asterisks are arithmetic, not markup.
+  def test_check_markdown_spaced_asterisks_kept
+    text = "The formula is 5 * 3 * 2, which gives 30."
+    script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+    corrected, issues = build_reviewer.run_deterministic_checks(script)
+
+    assert_empty issues.select { |i| i[:check] == "markdown" }
+    assert_equal text, corrected[:segments].first[:text]
+  end
+
+  def test_check_markdown_asterisks_inside_words_kept
+    text = "Shares of Q*Mart rose, and Q*Mart users cheered."
+    script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+    corrected, _ = build_reviewer.run_deterministic_checks(script)
+
+    assert_equal text, corrected[:segments].first[:text]
   end
 
   def test_check_markdown_clean_text_no_issue
@@ -787,6 +919,42 @@ class TestScriptReviewer < Minitest::Test
     assert_equal "hallucination", issues.first[:check]
     assert_includes issues.first[:message], "ETF inflows"
     refute issues.first[:auto_fixed]
+  end
+
+  # The AI review's severity is free text: a mixed-case "Blocker" is read
+  # as BLOCKER, so the review fails and the script is sent back.
+  def test_review_mixed_case_ai_blocker_fails_the_review
+    reviewer = build_reviewer
+    review = ScriptReview.new(
+      issues: [ReviewIssue.new(severity: " Blocker ", check: "hallucination", segment: "Opening", message: "Made up")],
+      overall_assessment: "One fabricated claim"
+    )
+    reviewer.instance_variable_set(:@client, FakeReviewClient.new([parsed_message(review)]))
+
+    result = nil
+    capture_io { result = reviewer.review(make_script) }
+
+    refute result[:passed]
+    assert_equal [ScriptReviewer::BLOCKER], result[:issues].select { |i| i[:check] == "hallucination" }.map { |i| i[:severity] }
+  end
+
+  # --- run_language_script_checks (non-primary language scripts) ---
+
+  def test_language_script_checks_fix_markup_and_skip_primary_only_checks
+    script = make_script(title: "Un titolo molto lungo che supera di gran lunga quaranta caratteri",
+      segments: [
+        { name: "Apertura", text: "Saturday, April 7th. Una notizia **importante**. [pause] Poi altro." },
+        { name: "Chiusura", text: "Four hundred million, five hundred million, six hundred million, seven hundred million. Stay tuned." }
+      ])
+    reviewer = ScriptReviewer.new(date: @date, research_data: [], priority_urls: ["https://example.com/missing"],
+      guidelines: LENGTH_GUIDELINES, logger: nil)
+
+    corrected, issues = reviewer.run_language_script_checks(script)
+
+    assert_equal %w[markdown stage_direction], issues.map { |i| i[:check] }.sort
+    assert issues.all? { |i| i[:severity] == ScriptReviewer::WARNING && i[:auto_fixed] }
+    assert_equal "Saturday, April 7th. Una notizia importante. Poi altro.", corrected[:segments].first[:text]
+    assert_equal script[:segments].last[:text], corrected[:segments].last[:text]
   end
 
   def test_ai_review_empty_issues_on_good_script

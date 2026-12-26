@@ -130,9 +130,9 @@ class TestLingQPublisher < Minitest::Test
   # Drives the real agent with HTTParty stubbed at the boundary.
 
   def test_upload_loop_lesson_already_exists_records_lesson_id_and_is_not_an_error
-    seed_ep("my_show-2026-05-14")
+    seed_ep("my_show-2026-05-14", title: "The Test Story")
     body = { "originalUrl" => [
-      "A lesson with the same URL already exists", "Il Re dei Gamberetti",
+      "A lesson with the same URL already exists", " the test story",
       "https://www.lingq.com/en/learn/it/web/editor/7654321"
     ] }.to_json
     publisher = build_publisher(config: stub_config(lingq_enabled: true), agent: real_agent)
@@ -148,6 +148,49 @@ class TestLingQPublisher < Minitest::Test
     data = YAML.load_file(@uploads_path)
     assert_equal({"lingq" => {"mycollection" => {"my_show-2026-05-14" => 7654321}}}, data)
     assert_includes out, "LingQ: lesson already exists (7654321) — recorded"
+  end
+
+  # A reused basename sends the URL of another episode's lesson: LingQ
+  # names that lesson, whose title differs. It is not this episode's.
+  def test_publish_lesson_exists_with_other_title_records_nothing
+    seed_ep("my_show-2026-05-14", title: "This story")
+    agent = stub_agent do |a|
+      a.upload_with do |**_kw|
+        raise LingQAgent::LessonExists.new("A lesson with the same URL already exists", lesson_id: 7, title: "Other story")
+      end
+    end
+    publisher = build_publisher(config: stub_config(lingq_enabled: true), agent: agent)
+
+    result = nil
+    out, err = capture_io { result = publisher.run }
+
+    refute File.exist?(@uploads_path), "no ledger row for another episode's lesson"
+    assert_equal 1, result.errors.length
+    error = result.errors.first
+    assert_equal :upload, error[:type]
+    assert_equal "my_show-2026-05-14", error[:base]
+    assert_equal 'LingQ already holds lesson 7 "Other story" for this URL; this episode is "This story", not recorded',
+      error[:message]
+    assert_includes err, error[:message]
+    refute_includes out, "recorded"
+  end
+
+  def test_publish_lesson_exists_without_title_records_nothing
+    seed_ep("my_show-2026-05-14", title: "This story")
+    body = { "originalUrl" => [
+      "A lesson with the same URL already exists", "https://www.lingq.com/en/learn/it/web/editor/7654321"
+    ] }.to_json
+    publisher = build_publisher(config: stub_config(lingq_enabled: true), agent: real_agent)
+
+    result = nil
+    HTTParty.stub(:post, Struct.new(:code, :body).new(400, body)) do
+      capture_io { result = publisher.run }
+    end
+
+    refute File.exist?(@uploads_path), "an unnamed lesson cannot be matched to this episode"
+    assert_equal [:upload], result.errors.map { |e| e[:type] }
+    assert_equal "LingQ already holds lesson 7654321 (no title in the answer) for this URL; " \
+                 'this episode is "This story", not recorded', result.errors.first[:message]
   end
 
   def test_upload_loop_other_400_is_still_an_upload_error_and_records_nothing
@@ -377,10 +420,10 @@ class TestLingQPublisher < Minitest::Test
     )
   end
 
-  def seed_ep(base)
+  def seed_ep(base, title: "Title #{base}")
     File.write(File.join(@episodes_dir, "#{base}.mp3"), "x" * 100)
     File.write(File.join(@episodes_dir, "#{base}_transcript.md"),
-               "# Title #{base}\n\nDescription.\n\n## Transcript\n\nBody text.\n")
+               "# #{title}\n\nDescription.\n\n## Transcript\n\nBody text.\n")
   end
 
   def build_publisher(config:, agent: nil, options: {}, episode_id: nil, image_fetcher: nil)

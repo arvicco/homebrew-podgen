@@ -895,8 +895,7 @@ function colorizeGloss(text, translate) {
   const re = translate ? GLOSS_TR_RE : GLOSS_RE;
   re.lastIndex = 0;
 
-  return text.replace(re, function() {
-    const a = arguments;
+  const render = function(a) {
     if (translate) {
       if (a[1]) {
         const pc = posClass(a[4]);
@@ -928,7 +927,17 @@ function colorizeGloss(text, translate) {
         return s;
       }
     }
-  });
+  };
+
+  // Escape the text between matches too: the result goes into innerHTML.
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    out += esc(text.slice(last, m.index)) + render(m);
+    last = re.lastIndex;
+  }
+  return out + esc(text.slice(last));
 }
 
 // --- History ---

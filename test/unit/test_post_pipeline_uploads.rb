@@ -120,7 +120,7 @@ class TestPostPipelineUploads < Minitest::Test
     uploads = build_uploads
     agent = Object.new
     agent.define_singleton_method(:upload) do |**_|
-      raise LingQAgent::LessonExists.new("A lesson with the same URL already exists", lesson_id: 4242)
+      raise LingQAgent::LessonExists.new("A lesson with the same URL already exists", lesson_id: 4242, title: "t ")
     end
 
     LingQAgent.stub(:new, ->(**_) { agent }) do
@@ -135,13 +135,34 @@ class TestPostPipelineUploads < Minitest::Test
     refute(@logger.messages.any? { |m| m.include?("Warning") }, @logger.messages.inspect)
   end
 
+  # Another episode's lesson (its title differs) is never recorded as this
+  # episode's: a counted warning naming both titles and the lesson id.
+  def test_lingq_lesson_exists_with_other_title_records_nothing_and_warns
+    uploads = build_uploads
+    agent = Object.new
+    agent.define_singleton_method(:upload) do |**_|
+      raise LingQAgent::LessonExists.new("A lesson with the same URL already exists", lesson_id: 7, title: "Other story")
+    end
+
+    LingQAgent.stub(:new, ->(**_) { agent }) do
+      uploads.upload_to_lingq(episode: {title: "This story"}, transcript: "x",
+        audio_path: "/tmp/a.mp3", base_name: "ep-2026-03-10")
+    end
+
+    refute File.exist?(File.join(@tmpdir, "uploads.yml")), "no ledger row for another episode's lesson"
+    message = 'LingQ already holds lesson 7 "Other story" for this URL; this episode is "This story", not recorded'
+    assert_equal ["LingQ upload failed (#{message})"], uploads.warnings
+    assert_includes @logger.messages, "Warning: LingQ upload failed: #{message} (non-fatal, continuing)"
+    refute(@logger.messages.any? { |m| m.include?("Recorded LingQ upload") }, @logger.messages.inspect)
+  end
+
   # CRPR round 1 W1: recording the existing lesson is the same skippable
   # side effect; a failing tracker write must not escape the generate.
   def test_lingq_lesson_exists_with_failing_tracker_write_is_skippable_warning
     uploads = build_uploads
     agent = Object.new
     agent.define_singleton_method(:upload) do |**_|
-      raise LingQAgent::LessonExists.new("A lesson with the same URL already exists", lesson_id: 4242)
+      raise LingQAgent::LessonExists.new("A lesson with the same URL already exists", lesson_id: 4242, title: "T")
     end
     tracker = Object.new
     tracker.define_singleton_method(:verify!) { nil }

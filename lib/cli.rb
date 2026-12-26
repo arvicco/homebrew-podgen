@@ -56,18 +56,33 @@ module PodgenCLI
   # upload to listener-facing services.
   OWNER_ACTIONS = %w[publish unpublish uploads tweet schedule analytics].freeze
   OWNER_FLAGS = %w[--youtube --lingq].freeze
+  # `podgen test <name>` whose script creates a real LingQ lesson; TestCommand
+  # takes the first argument as the test name, unparsed.
+  OWNER_TEST_SCRIPT = "lingq_upload"
 
-  # Owner commands whose run honours --dry-run. uploads, schedule and
-  # analytics ignore it, so no dry-run flag ever exempts them.
-  DRY_RUN_HONOURED = %w[generate publish unpublish tweet].freeze
+  # Every command is in exactly one of these two lists (P32-4). A command
+  # honours the global --dry-run when, with it set, it calls no paid or
+  # outward API and writes nothing but its run log (publish still
+  # regenerates the local feed and site before its dry sync); `list` only
+  # reads. Under the global flag an ignoring command is refused before it
+  # is built.
+  DRY_RUN_HONOURED = %w[generate translate scrap publish list reformat revocab cover unpublish tweet restore].freeze
+  DRY_RUN_IGNORED = %w[render voice move rss site stats validate status test schedule uploads analytics
+    add links vocab exclude regen init fork backup].freeze
+
+  # Guarded commands whose dry run lifts the agent-session guard: uploads,
+  # schedule, analytics and `test` ignore dry-run, and a dry run never
+  # lifts `restore --force`.
+  DRY_RUN_EXEMPT = (DRY_RUN_HONOURED & (OWNER_ACTIONS + ["generate"])).freeze
 
   DRY_RUN_HINT = "note: --dry-run was read as an option value or is not honoured by this command; " \
     "put it right after the podcast name (generate/publish/tweet) or before the command " \
-    "(podgen --dry-run <command>, honoured by generate/publish/unpublish/tweet only)"
+    "(podgen --dry-run <command>; of the guarded commands only generate/publish/unpublish/tweet honour it)"
 
   def self.owner_action?(command_name, argv, options)
     return true if OWNER_ACTIONS.include?(command_name)
     return restore_force?(argv) if command_name == "restore"
+    return argv.first == OWNER_TEST_SCRIPT if command_name == "test"
     return false unless command_name == "generate"
     return true if options[:lingq]
 
@@ -131,7 +146,7 @@ module PodgenCLI
   # global flag only. The token rule answers only when the dry parse fails
   # (the command would then refuse to run anyway).
   def self.dry_run_exempt?(command_name, argv, options)
-    return false unless DRY_RUN_HONOURED.include?(command_name)
+    return false unless DRY_RUN_EXEMPT.include?(command_name)
     return true if options[:dry_run]
     return !!generate_dry_parse(argv)&.dig(:dry_run) if command_name == "generate"
     return false if command_name == "unpublish" # no local --dry-run: global flag only
@@ -239,6 +254,11 @@ module PodgenCLI
     if refuse_owner_action?(command_name, argv, options)
       $stderr.puts "podgen: '#{command_name}' is an owner action; refusing inside an agent session (CLAUDECODE=1; PODGEN_OWNER=1 overrides)"
       $stderr.puts DRY_RUN_HINT if options[:dry_run] || argv.include?("--dry-run")
+      return 2
+    end
+
+    if options[:dry_run] && !DRY_RUN_HONOURED.include?(command_name)
+      $stderr.puts "--dry-run is not honoured by #{command_name}"
       return 2
     end
 
