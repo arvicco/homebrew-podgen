@@ -135,7 +135,7 @@ module PodgenCLI
     # %{m} the pattern's first group.
     NEXT_HINTS = [
       [/\A#{CONSENT_PREFIX}|YouTube not authorized/,
-        "from a terminal, move %{token} aside, then podgen publish <podcast> --youtube"],
+        "from a terminal: podgen youtube-auth"],
       [/YouTube upload quota exceeded/, "none: the next uploads batch resumes once the daily YouTube quota resets"],
       [/YouTube uploaded without captions/, "none: the next YouTube upload run adds the owed captions"],
       [/\A(youtube|lingq)(?: uploads |: )/, "podgen publish %{show} --%{m}"],
@@ -779,7 +779,7 @@ module PodgenCLI
       return nil if age < CONSENT_WARN_DAYS
 
       "youtube consent #{age} d old — the token expires on day 7 while the OAuth app is in testing; " \
-        "re-consent from a terminal"
+        "re-consent from a terminal: podgen youtube-auth"
     end
 
     # The other pod with the most YouTube uploads in the batch log's window,

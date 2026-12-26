@@ -185,6 +185,76 @@ class TestYouTubeUploader < Minitest::Test
     FileUtils.rm_rf(dir) if dir
   end
 
+  # P34-7: a renewal while the stored token still refreshes. Without force
+  # the valid token is used as is and the consent page never opens.
+  def test_authorize_force_consent_with_valid_token_runs_consent_and_records_time
+    dir = Dir.mktmpdir("podgen_yt_token")
+    token_file = File.join(dir, "youtube_token.json")
+    File.write(token_file, "{}\n")
+    YouTubeConsent.record!(token_file, Time.now - (6 * 86_400))
+    valid = Object.new
+    valid.define_singleton_method(:expired?) { false }
+    exchanged = []
+    authorizer = Object.new
+    authorizer.define_singleton_method(:get_credentials) { |_| valid }
+    authorizer.define_singleton_method(:get_and_store_credentials_from_code) do |**kw|
+      exchanged << kw
+      :fresh
+    end
+    deleted = []
+    store = Object.new
+    store.define_singleton_method(:delete) { |id| deleted << id }
+    consented = 0
+    consent = ->(_a) {
+      consented += 1
+      ["code", "http://127.0.0.1:1"]
+    }
+    uploader = YouTubeUploader.new(consent: consent, token_file: token_file)
+
+    with_youtube_env do
+      Google::Auth::UserAuthorizer.stub(:new, authorizer) do
+        Google::Auth::Stores::FileTokenStore.stub(:new, store) { uploader.authorize!(force: true) }
+      end
+    end
+
+    assert_equal 1, consented, "the consent runs although the token is valid"
+    assert_equal ["default"], deleted, "the stored grant is dropped first"
+    assert_equal "code", exchanged.first[:code]
+    assert_in_delta Time.now, YouTubeConsent.time(token_file), 60, "the consent time is rewritten"
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  def test_authorize_force_consent_without_terminal_refuses_and_keeps_the_token
+    dir = Dir.mktmpdir("podgen_yt_token")
+    token_file = File.join(dir, "youtube_token.json")
+    File.write(token_file, "{}\n")
+    at = Time.now - (6 * 86_400)
+    YouTubeConsent.record!(token_file, at)
+    valid = Object.new
+    valid.define_singleton_method(:expired?) { false }
+    authorizer = Object.new
+    authorizer.define_singleton_method(:get_credentials) { |_| valid }
+    store = Object.new
+    store.define_singleton_method(:delete) { |_| flunk "a refused renewal must keep the token" }
+    consent = Object.new
+    consent.define_singleton_method(:interactive?) { false }
+    consent.define_singleton_method(:call) { |_| flunk "consent must not run without a terminal" }
+    uploader = YouTubeUploader.new(consent: consent, token_file: token_file)
+
+    with_youtube_env do
+      Google::Auth::UserAuthorizer.stub(:new, authorizer) do
+        Google::Auth::Stores::FileTokenStore.stub(:new, store) do
+          assert_raises(YouTubeUploader::NotInteractive) { uploader.authorize!(force: true) }
+        end
+      end
+    end
+
+    assert_equal at.to_i, YouTubeConsent.time(token_file).to_i, "the consent record is untouched"
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   def test_authorize_rejected_grant_clears_the_consent_time
     _store, _logs = refresh_failing_with(Signet::AuthorizationError.new("invalid_grant"), interactive: false,
       consent_at: Time.now - 86_400) do |run, token_file|

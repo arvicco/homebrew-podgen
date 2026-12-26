@@ -24,6 +24,7 @@ module PodgenCLI
     "test"      => ["Run a standalone test script",                                      "cli/test_command",      "TestCommand",      "<name> [args]"],
     "schedule"  => ["Install launchd scheduler (--time, --publish, --telegram)",         "cli/schedule_command",  "ScheduleCommand",  "<podcast>"],
     "uploads"   => ["Per-pod regen+R2+LingQ then YT batch across pods (--mode, --max)",  "cli/uploads_command",   "UploadsCommand",   "<pod1,pod2,...>"],
+    "youtube-auth" => ["Renew the YouTube consent from a terminal (token still valid)", "cli/youtube_auth_command", "YoutubeAuthCommand", ""],
     "analytics" => ["Manage download analytics Worker",                                  "cli/analytics_command", "AnalyticsCommand", "<setup|deploy|tail|status>"],
     "add"       => ["Queue a priority link for next episode",                            "cli/add_command",       "AddCommand",       "<podcast> <url> [--note ...]"],
     "links"     => ["List or manage queued priority links",                              "cli/links_command",     "LinksCommand",     "<podcast> [--remove|--clear]"],
@@ -54,7 +55,7 @@ module PodgenCLI
 
   # Owner-only commands (CLAUDE.md golden rule 3) and the generate flags that
   # upload to listener-facing services.
-  OWNER_ACTIONS = %w[publish unpublish uploads tweet schedule analytics].freeze
+  OWNER_ACTIONS = %w[publish unpublish uploads tweet schedule analytics youtube-auth].freeze
   OWNER_FLAGS = %w[--youtube --lingq].freeze
   # `podgen test <name>` whose script creates a real LingQ lesson; TestCommand
   # takes the first argument as the test name, unparsed.
@@ -68,7 +69,7 @@ module PodgenCLI
   # is built.
   DRY_RUN_HONOURED = %w[generate translate scrap publish list reformat revocab cover unpublish tweet restore].freeze
   DRY_RUN_IGNORED = %w[render voice move rss site stats validate status test schedule uploads analytics
-    add links vocab exclude regen init fork backup].freeze
+    add links vocab exclude regen init fork backup youtube-auth].freeze
 
   # Guarded commands whose dry run lifts the agent-session guard: uploads,
   # schedule, analytics and `test` ignore dry-run, and a dry run never

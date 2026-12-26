@@ -905,7 +905,7 @@ class TestStatusCommand < Minitest::Test
   # --- YouTube consent age (Q-102, P11-2) ---
 
   CONSENT_WARN = "youtube consent 6 d old — the token expires on day 7 while the OAuth app is in testing; " \
-    "re-consent from a terminal"
+    "re-consent from a terminal: podgen youtube-auth"
 
   def test_run_youtube_consent_six_days_old_reports_warn
     make_pod("alpha", dates: fresh_dates, sections: YOUTUBE)
@@ -1687,7 +1687,7 @@ class TestStatusCommand < Minitest::Test
     assert_match(/^beta\s+WARN\s+youtube consent: see below$/, out)
     assert_equal 1, out.scan(CONSENT_WARN).size, out
     assert_operator out.index(CONSENT_WARN), :>, out.index("beta")
-    assert_includes out, "→ next: from a terminal, move #{@token_file} aside, then podgen publish <podcast> --youtube"
+    assert_includes out, "→ next: from a terminal: podgen youtube-auth"
   end
 
   def test_board_old_row_names_generate_as_next

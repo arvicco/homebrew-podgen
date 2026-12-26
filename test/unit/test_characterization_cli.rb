@@ -37,6 +37,7 @@ class TestCharacterizationCLI < Minitest::Test
       test <name> [args]             Run a standalone test script
       schedule <podcast>             Install launchd scheduler (--time, --publish, --telegram)
       uploads <pod1,pod2,...>        Per-pod regen+R2+LingQ then YT batch across pods (--mode, --max)
+      youtube-auth                   Renew the YouTube consent from a terminal (token still valid)
       analytics <setup|deploy|tail|status>  Manage download analytics Worker
       add <podcast> <url> [--note ...]  Queue a priority link for next episode
       links <podcast> [--remove|--clear]  List or manage queued priority links
@@ -144,10 +145,10 @@ class TestCharacterizationCLI < Minitest::Test
 
   # --- COMMANDS is the single source of the help screen (P4-6) ---
 
-  def test_commands_hash_lists_31_commands_in_pinned_order
+  def test_commands_hash_lists_32_commands_in_pinned_order
     expected = %w[
       generate translate render voice scrap move rss site publish stats
-      validate status list test schedule uploads analytics add links vocab
+      validate status list test schedule uploads youtube-auth analytics add links vocab
       revocab reformat exclude cover regen init fork unpublish tweet
       backup restore
     ]
@@ -185,15 +186,16 @@ class TestCharacterizationCLI < Minitest::Test
 
   def test_commands_entries_require_paths_and_class_names_follow_convention
     PodgenCLI::COMMANDS.each do |name, (_desc, path, klass)|
-      assert_equal "cli/#{name}_command", path
-      assert_equal "#{name.capitalize}Command", klass
+      # A hyphenated name (P34-7 youtube-auth) is snake_case in the path, CamelCase in the class.
+      assert_equal "cli/#{name.tr("-", "_")}_command", path
+      assert_equal "#{name.split("-").map(&:capitalize).join}Command", klass
     end
   end
 
   # --- owner actions ---
 
   def test_owner_actions_constant_pinned
-    assert_equal %w[publish unpublish uploads tweet schedule analytics], PodgenCLI::OWNER_ACTIONS
+    assert_equal %w[publish unpublish uploads tweet schedule analytics youtube-auth], PodgenCLI::OWNER_ACTIONS
     assert_equal %w[--youtube --lingq], PodgenCLI::OWNER_FLAGS
     assert PodgenCLI::OWNER_ACTIONS.frozen?
   end
@@ -510,6 +512,7 @@ class TestCharacterizationCLI < Minitest::Test
     "unpublish" => "a1 a2 a3 a4 zz_leftover",
     "tweet" => "a2 a3 a4 zz_leftover",
     "uploads" => "a1 a2 a3 a4 zz_leftover",
+    "youtube-auth" => "test_pod a1 a2 a3 a4 zz_leftover", # takes no positional argument
     "backup" => "test_pod a1 a2 a3 a4 zz_leftover", # takes no positional argument
     "restore" => "a1 a2 a3 a4 zz_leftover"
   }.freeze

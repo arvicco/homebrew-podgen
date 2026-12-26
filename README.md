@@ -131,6 +131,7 @@ ruby bin/podgen <command> [options]
 | `podgen test <name>`                  | Run a component test (research, hn, rss, tts, etc.)      |
 | `podgen schedule <podcast>`           | Install, remove, or inspect a daily launchd scheduler    |
 | `podgen uploads <pods>`               | Per-pod regen + R2 + LingQ, then a YouTube batch across pods (`--mode`, `--max`) |
+| `podgen youtube-auth`                 | Renew the YouTube consent from a terminal while the stored token is still valid |
 | `podgen init <podcast>`               | Initialize a new podcast (skeleton or from existing) |
 | `podgen backup`                       | Write one encrypted archive of this installation; `--verify <file>` proves one restorable ([Backup and restore](#backup-and-restore)) |
 | `podgen restore <file>`               | Restore a backup archive into this or another machine (`--into`, `--dry-run`, `--force`) |
@@ -836,7 +837,7 @@ podgen publish lahko_noc --youtube --lingq
 
 Old episodes without timestamps are automatically retranscribed (single-engine, best available) to generate subtitles. The YouTube daily quota allows ~5 video uploads; the batch stops on quota exhaustion and resumes where it left off on the next run.
 
-**Authorization.** The token lives in `~/.config/podgen/youtube_token.json` and is shared by every podcast. When it is missing or can no longer be refreshed, the next upload opens the Google consent page in your browser and listens on a local port for the redirect. That happens only from a terminal: a scheduled run (launchd, cron, a redirected log) has nobody to click, so it refuses with one log line naming the token file, its size and date, at the first API call. The batch upload command then ends its YouTube phase for the remaining podcasts and exits non-zero, `podgen publish --youtube` exits non-zero, and `generate --youtube` logs the refusal as a warning and finishes the episode without the upload. Authorize once with `podgen publish <podcast> --youtube` from a terminal; the scheduled runs pick the token up from there.
+**Authorization.** The token lives in `~/.config/podgen/youtube_token.json` and is shared by every podcast. When it is missing or can no longer be refreshed, the next upload opens the Google consent page in your browser and listens on a local port for the redirect. That happens only from a terminal: a scheduled run (launchd, cron, a redirected log) has nobody to click, so it refuses with one log line naming the token file, its size and date, at the first API call. The batch upload command then ends its YouTube phase for the remaining podcasts and exits non-zero, `podgen publish --youtube` exits non-zero, and `generate --youtube` logs the refusal as a warning and finishes the episode without the upload. Authorize once with `podgen publish <podcast> --youtube` from a terminal; the scheduled runs pick the token up from there. `podgen youtube-auth` renews the consent from a terminal while the stored token still refreshes: it drops the stored grant, opens the consent page and records the consent time; off a terminal it refuses and keeps the token. Inside an agent session it is refused like the other upload commands.
 
 Each episode produces:
 - `{basename}_timestamps.json` — segment-level timestamps from transcription
@@ -1406,7 +1407,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
 - **WARN (YouTube consent)** - for podcasts with a `## YouTube` section: the
   stored consent is 6 or more days old (`youtube consent N d old — the token
   expires on day 7 while the OAuth app is in testing; re-consent from a
-  terminal`). While Google's OAuth consent screen is in "Testing", refresh
+  terminal: podgen youtube-auth`). While Google's OAuth consent screen is in "Testing", refresh
   tokens die 7 days after the consent. The consent time is kept beside the
   token (`youtube_token.json.consent`, written at each terminal consent; a
   token consented before it existed is dated by the token file's time at
@@ -1447,11 +1448,10 @@ from guidelines.md` for a Twitter warning, `read the run log in logs/my_show/,
 fix the cause, then podgen generate my_show` for a run-log finding, and so on;
 a finding no rule names gets no line. Conditions shared by every show print
 once after the rows instead of on each row: the YouTube consent sentence
-(the rows read `youtube consent: see below`) with its hint, `from a terminal,
-move ~/.config/podgen/youtube_token.json aside, then podgen publish <podcast>
---youtube` (no command re-consents a token that still refreshes: without the
-token the next terminal upload opens the consent page — and uploads what is
-pending), and `Daily check not scheduled`.
+(the rows read `youtube consent: see below`) with its hint, `from a terminal:
+podgen youtube-auth` (it renews the consent whether or not the token still
+refreshes; the next uploads batch uploads what is pending), and `Daily check
+not scheduled`.
 
 `--changes-since FILE` prints only what changed since the last run that
 used the same FILE, one line per finding, and writes the current findings

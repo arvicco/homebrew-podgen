@@ -33,7 +33,7 @@ verification, nothing else.
    `master` (the gate-closing event), `gh release create`, `git tag`,
    OAuth consents, and the listener-facing CLI commands — `podgen
    publish`, `unpublish`, `uploads`, `tweet`, `schedule`, `analytics`
-   (Worker deploys), `generate --youtube/--lingq`. Everything
+   (Worker deploys), `youtube-auth`, `generate --youtube/--lingq`. Everything
    operational short of that — fetches, fixture recording, regens,
    verification rounds, builds — the loop runs itself, announced and
    verified, once the containing packet is adopted; it never hands the
