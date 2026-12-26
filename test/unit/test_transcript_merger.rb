@@ -83,6 +83,19 @@ class TestTranscriptMerger < Minitest::Test
     assert_operator user_msg.index("Kralj Matjaž"), :<, user_msg.index("=== Engine: open ===")
   end
 
+  # A name the engines agree on can still be misheard by both; the
+  # episode's own title and description carry its spelling.
+  def test_reconcile_prompt_spells_a_name_as_the_title_and_description_do
+    reconciler = build_reconciler
+    client = stub_client(reconciler, "x")
+
+    reconciler.reconcile({ "open" => "x", "groq" => "y" })
+
+    assert_includes client.last_call[:system],
+      "A proper name that the episode's title or description spells is written with that spelling, " \
+      "even where the engines agree on another"
+  end
+
   def test_reconcile_prompt_without_context_is_the_same_minus_the_context_block
     texts = { "open" => "x", "groq" => "y" }
     with = build_reconciler

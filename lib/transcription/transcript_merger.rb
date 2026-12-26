@@ -181,7 +181,8 @@ module Transcription
         - Compare the transcripts sentence by sentence and word by word
         - Where two or more engines agree on a word or phrase, that reading stands, even when it looks ungrammatical, dialectal, archaic or unusual
         - Where all engines differ, prefer the reading that fits the names in the episode's title and description (when given) and the surrounding story; otherwise the reading closest to what the engines share
-        - Fix a spelling only when another engine has that word spelled right; never write a form that no engine wrote
+        - A proper name that the episode's title or description spells is written with that spelling, even where the engines agree on another; this applies to names only
+        - Fix a spelling only when another engine has that word spelled right; apart from such a name, never write a form that no engine wrote
         - If a sentence appears in only one engine and looks like a hallucination (repetitive, nonsensical, or out of context), omit it
         - If a "captions" source is included, it contains auto-generated YouTube captions — these are lower quality (no punctuation, timing artifacts, possible errors) but can help as a tiebreaker when STT engines disagree on a word or phrase; they never outvote two engines that agree
 
