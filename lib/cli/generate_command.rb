@@ -589,7 +589,7 @@ module PodgenCLI
         title: lang_script[:title],
         author: @config.author,
         tts_model_id: @config.tts_model_id,
-        pronunciation_pls_path: @config.pronunciation_pls_path,
+        pronunciation_pls_path: @config.pronunciation_pls_path_for(lang_code),
         intro_path: intro_path,
         outro_path: outro_path,
         lang_code: lang_code

@@ -140,6 +140,27 @@ class TestVoiceCommand < Minitest::Test
     assert_equal 0, code
   end
 
+  def test_run_non_primary_language_uses_its_own_pls_when_present
+    config = setup_fake_podcast("mypod", languages: %w[sl en])
+    %w[mypod-2026-04-29 mypod-2026-04-29-en].each do |b|
+      ScriptArtifact.write(File.join(config.episodes_dir, "#{b}_script.json"),
+        { title: "T", segments: [{ name: "S", text: "x" }], sources: [] })
+      File.write(File.join(config.episodes_dir, "#{b}_script.md"), "# T\n\nx.")
+    end
+    %w[pronunciation.pls pronunciation-en.pls].each { |f| File.write(File.join(config.podcast_dir, f), "<lexicon/>") }
+    pls = {}
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |pronunciation_pls_path:, lang_code:, **| pls[lang_code] = File.basename(pronunciation_pls_path.to_s) }
+
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      AudioAssembler.stub(:probe_duration, 60.0) do
+        capture_io { PodgenCLI::VoiceCommand.new(["--date", "2026-04-29", "mypod"], { verbosity: :quiet }).run }
+      end
+    end
+
+    assert_equal({ "sl" => "pronunciation.pls", "en" => "pronunciation-en.pls" }, pls)
+  end
+
   # Q-123 (P18-2): the feed's primary duration is the top-level one.
   def test_run_force_primary_refreshes_top_level_duration
     config = setup_fake_podcast("mypod", languages: %w[en it])

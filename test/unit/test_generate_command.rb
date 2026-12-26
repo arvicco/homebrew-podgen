@@ -1187,6 +1187,35 @@ class TestGenerateCommand < Minitest::Test
     assert_includes messages, "  WARNING (en): [stage_direction] Stage direction removed from segment text [auto-fixed]"
   end
 
+  def test_non_primary_language_uses_its_own_pls_when_present
+    cmd, config = build_sl_en_command
+    File.write(File.join(config.podcast_dir, "pronunciation.pls"), "<lexicon/>")
+    File.write(File.join(config.podcast_dir, "pronunciation-en.pls"), "<lexicon/>")
+    File.write(File.join(config.podcast_dir, "pronunciation-sl.pls"), "<lexicon/>")
+
+    assert_equal({ "sl" => "pronunciation.pls", "en" => "pronunciation-en.pls" }, voiced_pls_files(cmd))
+  end
+
+  def test_non_primary_language_without_its_own_pls_uses_the_configured_file
+    cmd, config = build_sl_en_command
+    File.write(File.join(config.podcast_dir, "pronunciation.pls"), "<lexicon/>")
+
+    assert_equal({ "sl" => "pronunciation.pls", "en" => "pronunciation.pls" }, voiced_pls_files(cmd))
+  end
+
+  def voiced_pls_files(cmd)
+    pls = {}
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |pronunciation_pls_path:, lang_code:, **| pls[lang_code] = File.basename(pronunciation_pls_path.to_s) }
+    translator = Object.new.tap { |t| t.define_singleton_method(:translate) { |s| s } }
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, ->(**) { translator }) do
+        capture_io { cmd.send(:produce_episodes, sl_script, []) }
+      end
+    end
+    pls
+  end
+
   def test_finalize_sl_primary_records_sl_and_en_language_keys
     cmd, config = build_sl_en_command
     recorded = nil

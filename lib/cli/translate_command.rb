@@ -118,7 +118,7 @@ module PodgenCLI
             podcast_title: config.title,
             author: config.author,
             tts_model_id: config.tts_model_id,
-            pronunciation_pls_path: config.pronunciation_pls_path,
+            pronunciation_pls_path: config.pronunciation_pls_path_for(item[:lang_code]),
             links_config: config.links_enabled? ? config.links_config : nil,
             logger: logger
           )

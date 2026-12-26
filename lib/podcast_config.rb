@@ -158,6 +158,13 @@ class PodcastConfig
     File.exist?(path) ? path : nil
   end
 
+  # A non-primary language's own pronunciation-<code>.pls beside
+  # pronunciation.pls when it exists, else the pronunciation.pls path.
+  def pronunciation_pls_path_for(lang_code)
+    path = File.join(@podcast_dir, "pronunciation-#{lang_code}.pls")
+    (lang_code != primary_language && File.exist?(path)) ? path : pronunciation_pls_path
+  end
+
   def site_css_path
     path = File.join(@podcast_dir, "site.css")
     File.exist?(path) ? path : nil
