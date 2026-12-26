@@ -621,6 +621,32 @@ class TestYouTubePublisher < Minitest::Test
     assert_equal({title: "Hash Title", description: "Hash Desc"}, passed)
   end
 
+  def test_upload_episode_record_write_failure_still_writes_the_timestamps
+    base = "ep-2026-01-15"
+    seed_ep(base)
+    config = stub_config(youtube_enabled: true)
+    config.transcription_engines = %w[groq]
+    manager = Object.new
+    manager.define_singleton_method(:transcribe) do |*, **|
+      {text: "groq raw", cleaned: "clean", models: {"groq" => "model-g"},
+       segments: [{start: 0.0, end: 1.0, text: "groq raw"}]}
+    end
+
+    skipped = Struct.new(:status, :message).new(:no_api_key, "")
+    _out, err = capture_io do
+      Transcription::EngineManager.stub(:new, ->(**) { manager }) do
+        Transcription::EngineTranscripts.stub(:write, ->(*, **) { raise Errno::EACCES, "record" }) do
+          SubtitleReconciliationRunner.stub(:run, ->(**) { skipped }) do
+            build_publisher(config: config, uploader: stub_uploader).upload_episode(ep_hash(base))
+          end
+        end
+      end
+    end
+
+    assert File.exist?(File.join(@episodes_dir, "#{base}_timestamps.json"))
+    assert_includes err, "engine transcript not kept"
+  end
+
   def test_upload_episode_caller_metadata_wins_over_transcript_file
     seed_ep("ep-2026-01-15")
     uploader = stub_uploader

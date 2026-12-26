@@ -1073,6 +1073,19 @@ class TestLanguagePipeline < Minitest::Test
     assert_equal({ title: "Kralj Matjaž", description: "Pravljica." }, passed)
   end
 
+  def test_save_transcript_record_write_failure_keeps_the_transcript_with_a_counted_warning
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@engine_record, { "engines" => {}, "errors" => {} })
+    pipeline.send(:setup_staging)
+
+    Transcription::EngineTranscripts.stub(:write, ->(*, **) { raise Errno::EACCES, "record" }) do
+      pipeline.send(:save_transcript, { title: "T", description: "D" }, "merged", "test-2026-03-10")
+    end
+
+    assert_includes File.read(File.join(@tmpdir, "episodes_staged", "test-2026-03-10_transcript.md")), "merged"
+    assert_equal 1, pipeline.instance_variable_get(:@warnings).grep(/Engine transcripts not saved.*EACCES/).size
+  end
+
   def test_log_completion_with_warnings_shows_warning_marker
     pipeline = build_pipeline
     pipeline.instance_variable_set(:@pipeline_start, Time.now - 1)

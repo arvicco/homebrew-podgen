@@ -186,6 +186,26 @@ class TestEngineManager < Minitest::Test
     assert_equal({ "elab" => "model-e", "groq" => "model-g" }, output[:models])
   end
 
+  # A held result whose engine cannot be built (no key) still stands; the
+  # record names no model for it.
+  def test_comparison_mode_held_result_with_unbuildable_engine_keeps_text_and_nil_model
+    manager = Transcription::EngineManager.new(engine_codes: %w[elab groq], language: "sl",
+      precomputed: { "elab" => { text: "elab text", segments: [] } })
+    groq = MockTranscriptionEngine.new(result: { text: "g" }, model: "model-g")
+    manager.define_singleton_method(:build_engine) do |code|
+      raise ArgumentError, "no key for #{code}" if code == "elab"
+
+      groq
+    end
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    assert_equal "elab text", output[:all]["elab"][:text]
+    assert_equal({ "elab" => nil, "groq" => "model-g" }, output[:models])
+    assert_empty output[:errors]
+  end
+
   def test_single_engine_result_names_its_model
     manager = build_manager(["groq"])
     stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g", segments: [] }, model: "model-g"))

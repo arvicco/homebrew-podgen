@@ -13,6 +13,7 @@ require_relative File.join(root, "lib", "episode_naming")
 require_relative File.join(root, "lib", "upload_tracker")
 require_relative File.join(root, "lib", "vocab_cache")
 require_relative File.join(root, "lib", "atomic_writer")
+require_relative File.join(root, "lib", "transcription", "engine_transcripts")
 
 module PodgenCLI
   class ScrapCommand
@@ -87,10 +88,13 @@ module PodgenCLI
 
       # Derived files outside episodes/ (P28-8): the outro tail goes with the
       # episode; the listening archive pair is the cut record of the source
-      # and stays; uploaded copies cannot be removed from here and are named.
+      # and stays, as does the engine record (P34-1); uploaded copies cannot
+      # be removed from here and are named.
       output_root = File.dirname(episodes_dir)
       tail_files = Dir.glob(File.join(output_root, "tails", "#{target_base}_tail.*"))
       archive_pair = Dir.glob(File.join(output_root, "archive", "#{target_base}.{source.*,trim.yml}")).sort
+      engine_record = Transcription::EngineTranscripts.path(episodes_dir, target_base)
+      engine_record = nil unless File.exist?(engine_record)
       uploads = UploadTracker.for_config(config).uploads_of(target_base)
       regenerate = Dir.exist?(File.join(output_root, "site"))
 
@@ -99,11 +103,12 @@ module PodgenCLI
       tail_files.each { |f| puts "  tails/#{File.basename(f)}" }
       puts
       puts "Kept (the cut record of this source): #{archive_pair.map { "archive/#{File.basename(it)}" }.join(", ")}" if archive_pair.any?
+      puts "Kept (each engine's transcript of this source): #{Transcription::EngineTranscripts::DIR}/#{File.basename(engine_record)}" if engine_record
       if uploads.any?
         puts "Uploaded copies stay online (delete them there; their ids leave uploads.yml):"
         uploads.each { puts "  #{it[:platform]} (#{it[:group]}): #{it[:id]}" }
       end
-      puts if archive_pair.any? || uploads.any?
+      puts if archive_pair.any? || engine_record || uploads.any?
 
       # Check if exclusion is available (language pipeline only)
       is_language = config.type == "language"

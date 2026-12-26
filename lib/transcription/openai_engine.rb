@@ -76,6 +76,7 @@ module Transcription
     end
 
     def language_field
+      # Any other model name (a whisper-1 or gpt-4o-*-transcribe override) keeps the `language` field.
       @model.start_with?(LANGUAGES_ARRAY_MODEL) ? { "languages[]" => @language } : { language: @language }
     end
 
