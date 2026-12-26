@@ -117,12 +117,15 @@ class VocabularyAnnotator
     # Stage 3: Enrich selected entries with translations/definitions
     # (cache hits are filled in place; only the misses reach the API)
     misses = cache ? apply_cache!(entries, target_languages, filters, cache) : nil
+    # Each lemma is glossed in the sense of its first sentence in the story.
+    entries.each { |e| e[:_sentence] = first_sentence(e, text) }
     if target_languages.length == 1
       pending = misses ? misses[target_languages.first] : entries
       enrich_entries(pending, language: language, target_language: target_languages.first, filters: filters)
     else
       enrich_multi_language!(entries, language: language, target_languages: target_languages, filters: filters, pending: misses)
     end
+    entries.each { it.delete(:_sentence) }
     store_in_cache!(misses, target_languages, cache, episode) if cache
 
     # Stage 4: Post-enrichment filtering
@@ -407,10 +410,12 @@ class VocabularyAnnotator
     keys << "similar_translations" if similar_line
 
     <<~PROMPT
+      Each line below is a word, usually followed by " — " and the sentence of the story it occurs in.
+      Gloss the sense the word has as used in that sentence, not its first dictionary sense.
       For each #{language_name(language)} word below, provide:
-      - lemma: the word (as given)
-      - translation: #{target_language} translation of the word (not inflected forms)
-      - definition: brief dictionary-style definition in #{target_language} (1 sentence max)#{ipa_line}#{similar_line}
+      - lemma: the word (as given, without the sentence)
+      - translation: #{target_language} translation of the word in that sense (not inflected forms)
+      - definition: brief dictionary-style definition in #{target_language} of that sense (1 sentence max)#{ipa_line}#{similar_line}
 
       Use exactly these JSON keys, in English, regardless of the target language:
       #{keys.join(', ')}. Never translate the key names.
@@ -634,8 +639,14 @@ class VocabularyAnnotator
     !value.to_s.strip.empty?
   end
 
+  # One input line per lemma: "lemma — sentence" (the sentence it first
+  # occurs in), or the bare lemma when no sentence was found. The answer is
+  # keyed on the lemma alone.
   def call_enrich_api(entries, language:, target_language:, filters:)
-    lemmas = entries.map { |e| e[:lemma] }.uniq
+    lines = entries.uniq { |e| e[:lemma] }.map do |e|
+      sentence = e[:_sentence].to_s
+      sentence.empty? ? e[:lemma] : "#{e[:lemma]} — #{sentence}"
+    end
     prompt = enrich_prompt(language, target_language, filters)
 
     with_retries(max: 3, on: AnthropicClient::ANTHROPIC_RETRIABLE, reraise: true) do
@@ -644,7 +655,7 @@ class VocabularyAnnotator
           model: @model,
           max_tokens: 16384,
           system: prompt,
-          messages: [{ role: "user", content: lemmas.join("\n") }],
+          messages: [{ role: "user", content: lines.join("\n") }],
           **AnthropicClient.effort_params(:vocab)
         )
       end
@@ -955,6 +966,23 @@ class VocabularyAnnotator
 
     head_forms, _particles = partition_forms(entry)
     head_forms.filter_map { |f| text =~ /\b#{Regexp.escape(f)}\b/i }.min || Float::INFINITY
+  end
+
+  SENTENCE_END = /[.!?…\n]/
+  MAX_SENTENCE_CHARS = 300
+
+  # The sentence holding the entry's first occurrence (whitespace folded,
+  # at most MAX_SENTENCE_CHARS), or nil when no form occurs in the text.
+  def first_sentence(entry, text)
+    at = first_occurrence(entry, text)
+    return nil if at == Float::INFINITY
+
+    start = at.zero? ? 0 : (text.rindex(SENTENCE_END, at - 1) || -1) + 1
+    stop = text.index(SENTENCE_END, at) || text.length
+    stop += 1 if text[stop] && text[stop] != "\n"
+    sentence = text[start...stop].gsub(/\s+/, " ").strip
+    sentence = sentence[0, MAX_SENTENCE_CHARS] if sentence.length > MAX_SENTENCE_CHARS
+    sentence.empty? ? nil : sentence
   end
 
   # A target language without a gloss gets MISSING_GLOSS_LINE, so the

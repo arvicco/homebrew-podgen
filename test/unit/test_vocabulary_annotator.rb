@@ -1632,6 +1632,66 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_includes section, "- **mišica** (B2 noun) — muscle. A body tissue."
   end
 
+  # --- P33-3: glosses asked for with the story's sentence ---
+
+  def test_enrich_prompt_carries_first_occurrence_sentence_per_lemma
+    classify = %([{"word":"jedmi","lemma":"jed","level":"B2","pos":"noun"},) +
+      %({"word":"razglasil","lemma":"razglasiti","level":"C1","pos":"verb"}])
+    enrich = %([{"lemma":"jed","translation":"food, dish","definition":"Something eaten."},) +
+      %({"lemma":"razglasiti","translation":"to announce","definition":"To declare."}])
+    annotator, _warnings, requests = scripted_annotator do |system, _content|
+      system.include?("identify all unique words") ? classify : enrich
+    end
+    text = "Pes je lajal.\n\nPotem je razglasil novico! Dali so mu za večerjo z jedmi polno skledo. Nato je spal."
+
+    _marked, vocab = Tell::Hunspell.stub(:supports?, false) do
+      Tell::Espeak.stub(:supports?, false) do
+        annotator.annotate(text, language: "sl", cutoff: "B1")
+      end
+    end
+
+    enrich_request = requests.last
+    assert_equal ["razglasiti — Potem je razglasil novico!", "jed — Dali so mu za večerjo z jedmi polno skledo."].sort,
+      enrich_request[:content].lines.map(&:chomp).sort
+    assert_match(/sense .*used in (that|its) sentence/i, enrich_request[:system])
+    assert_includes vocab, "- **jed** (B2 noun) *jedmi* — food, dish. Something eaten."
+    assert_includes vocab, "- **razglasiti** (C1 verb) *razglasil* — to announce. To declare."
+  end
+
+  def test_enrich_lemma_without_a_found_sentence_is_sent_bare
+    annotator, _warnings, requests = scripted_annotator do |_system, _content|
+      %([{"lemma":"zavod","translation":"institute","definition":"An organization."}])
+    end
+    entries = [{ word: "zavod", lemma: "zavod", level: "B2", pos: "noun", words: ["zavod"] }]
+
+    annotator.send(:enrich_entries, entries, language: "sl", target_language: "English", filters: {})
+
+    assert_equal "zavod", requests.last[:content]
+    assert_equal "institute", entries.first[:translation]
+  end
+
+  def test_sentence_context_does_not_leak_into_entries
+    classify = %([{"word":"jedmi","lemma":"jed","level":"B2","pos":"noun"}])
+    enrich = %([{"lemma":"jed","translation":"food","definition":"Something eaten."}])
+    annotator, _warnings, _requests = scripted_annotator do |system, _content|
+      system.include?("identify all unique words") ? classify : enrich
+    end
+    stored = []
+    cache_obj = Object.new
+    cache_obj.define_singleton_method(:fetch) { |*_a, **_k| nil }
+    cache_obj.define_singleton_method(:store) { |lemma, **kw| stored << [lemma, kw] }
+    cache_obj.define_singleton_method(:save) { nil }
+
+    Tell::Hunspell.stub(:supports?, false) do
+      Tell::Espeak.stub(:supports?, false) do
+        annotator.annotate("Dali so mu jedmi.", language: "sl", cutoff: "B1", cache: cache_obj, episode: "e1")
+      end
+    end
+
+    assert_equal 1, stored.size
+    refute stored.first[1].values.any? { it.to_s.include?("Dali so mu") }, stored.inspect
+  end
+
   private
 
   # Fake client: the block maps (system prompt, user content) to the
