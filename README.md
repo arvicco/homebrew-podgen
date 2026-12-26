@@ -1984,7 +1984,8 @@ lines. Use `HH:MM`, `<pod>` and placeholder ids in examples; schedule times
 live only in the installed plists.
 
 Owner-only commands (`publish`, `unpublish`, `uploads`, `tweet`, `schedule`,
-`analytics`, and `generate --youtube/--lingq`) refuse to run inside a Claude
+`analytics`, `generate --youtube/--lingq`, and `test lingq_upload`, whose
+script creates a real LingQ lesson) refuse to run inside a Claude
 Code session (`CLAUDECODE=1`) with exit 2. Only `generate`, `publish`,
 `unpublish` and `tweet` honour dry-run, so only their dry runs pass: the
 global `podgen --dry-run <command>`, or `--dry-run` right after the podcast

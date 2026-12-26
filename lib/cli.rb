@@ -56,6 +56,9 @@ module PodgenCLI
   # upload to listener-facing services.
   OWNER_ACTIONS = %w[publish unpublish uploads tweet schedule analytics].freeze
   OWNER_FLAGS = %w[--youtube --lingq].freeze
+  # `podgen test <name>` whose script creates a real LingQ lesson; TestCommand
+  # takes the first argument as the test name, unparsed.
+  OWNER_TEST_SCRIPT = "lingq_upload"
 
   # Owner commands whose run honours --dry-run. uploads, schedule and
   # analytics ignore it, so no dry-run flag ever exempts them.
@@ -68,6 +71,7 @@ module PodgenCLI
   def self.owner_action?(command_name, argv, options)
     return true if OWNER_ACTIONS.include?(command_name)
     return restore_force?(argv) if command_name == "restore"
+    return argv.first == OWNER_TEST_SCRIPT if command_name == "test"
     return false unless command_name == "generate"
     return true if options[:lingq]
 

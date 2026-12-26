@@ -152,6 +152,14 @@ class TestOwnerGuard < Minitest::Test
     [{}, "restore", %w[f --bogus --force], true],            # unparseable: token scan
     [{}, "restore", %w[f --into], false],                    # unparseable, no force-like token
     [{}, "restore", %w[f --into -- --fo], true],             # unparseable: scan covers tokens after --
+    # --- test: the LingQ upload script creates a real lesson; other tests stay open ---
+    [{}, "test", %w[lingq_upload pod], true],
+    [{}, "test", %w[lingq_upload], true],
+    [{dry_run: true}, "test", %w[lingq_upload pod], true],   # the script ignores dry-run
+    [{}, "test", %w[lingq_upload pod --dry-run], true],
+    [{}, "test", %w[hn], false],
+    [{}, "test", %w[], false],
+    [{}, "test", %w[transcription pod lingq_upload], false], # only the test name counts
     # --- non-owner commands: upload-looking flags are not owner flags ---
     [{}, "rss", %w[pod --youtube], false],
     [{}, "regen", %w[pod --lin], false],
@@ -368,6 +376,16 @@ class TestOwnerGuard < Minitest::Test
   def test_unpublish_dry_run_exempt_only_via_global_flag
     assert PodgenCLI.refuse_owner_action?("unpublish", %w[pod --dry-run], {})
     refute PodgenCLI.refuse_owner_action?("unpublish", %w[pod], {dry_run: true})
+  end
+
+  def test_run_refuses_lingq_test_script_and_override_lets_it_through
+    code, _, err = guarded_run("test", "lingq_upload", "test_pod")
+
+    assert_equal 2, code
+    assert_equal format(REFUSAL, "test"), err
+
+    ENV["PODGEN_OWNER"] = "1"
+    refute PodgenCLI.refuse_owner_action?("test", %w[lingq_upload test_pod], {})
   end
 
   private
