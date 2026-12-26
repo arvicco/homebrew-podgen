@@ -33,6 +33,9 @@ class WordStats
   include Loggable
 
   CACHE_FILENAME = "word_forms.yml"
+  # Part of the forms cache key: bumped when Tell::Hunspell.expand's rules
+  # change, so forms cached under the old rules are recomputed.
+  FORMS_VERSION = 2
 
   Result = Struct.new(:lemma, :pos, :definition, :vocab_count, :body_count, :forms, keyword_init: true)
 
@@ -366,7 +369,7 @@ class WordStats
   end
 
   def compute_cache_hash(lemmas, lang, hunspell_ok)
-    Digest::SHA256.hexdigest([lemmas.sort.join("\x00"), lang, hunspell_ok].join("|"))
+    Digest::SHA256.hexdigest([lemmas.sort.join("\x00"), lang, hunspell_ok, FORMS_VERSION].join("|"))
   end
 
   def count_occurrences(text, forms)

@@ -100,7 +100,8 @@ module Tell
           # ("nuovamente" → "nuovo", "farcela" → "fare"): expand nothing.
           if verb_stem == lemma
             return [] unless forms.include?(lemma)
-            return forms unless index.key?(lemma)
+            # fetch: the root lookups above autovivify index keys.
+            return forms if index.fetch(lemma, []).empty?
 
             # A headword lemma that also stems to other roots is a homograph
             # of them ("vozilo", vehicle, is also the participle of "vozil"):

@@ -70,10 +70,11 @@ class VocabularyAnnotator
 
     # Stage 1: Lightweight classification — word/lemma/level/pos only.
     # Include words are named and exempt from the cutoff like key terms.
-    exempt_words = (key_terms + include_words.map { it.to_s.downcase }).uniq
-    entries = classify_words(text, language, cutoff, filters, exempt_words)
+    includes = include_words.map { it.to_s.downcase }
+    exempt_words = (key_terms + includes).uniq
+    entries = classify_words(text, language, cutoff, filters, exempt_words, includes: includes)
     entries = sanitize_script(entries, language)
-    entries = dedup_by_lemma(entries)
+    entries = dedup_by_lemma(entries, exempt_words.to_set)
     mark_key_entries!(entries, key_terms)
     # Key entries and include_words bypass the ledger, the cap and the
     # cognate filter; only known words beat key entries.
@@ -171,24 +172,24 @@ class VocabularyAnnotator
   # hitting max_tokens on the response. ~4000 chars ≈ ~1000 tokens input.
   CHUNK_THRESHOLD = 4000
 
-  def classify_words(text, language, cutoff, filters = {}, key_terms = [])
+  def classify_words(text, language, cutoff, filters = {}, key_terms = [], includes: [])
     if text.length > CHUNK_THRESHOLD
-      return classify_chunked(text, language, cutoff, filters, key_terms)
+      return classify_chunked(text, language, cutoff, filters, key_terms, includes: includes)
     end
 
-    classify_or_skip(text, language, cutoff, filters, key_terms)
+    classify_or_skip(text, language, cutoff, filters, key_terms, includes: includes)
   end
 
   # A refused classification is retried once on the stronger model line; a
   # second refusal costs only this text's words (one counted warning), so
   # the other chunks' entries survive.
-  def classify_or_skip(text, language, cutoff, filters, key_terms, part = nil)
-    classify_single(text, language, cutoff, filters, key_terms)
+  def classify_or_skip(text, language, cutoff, filters, key_terms, part = nil, includes: [])
+    classify_single(text, language, cutoff, filters, key_terms, includes: includes)
   rescue AnthropicClient::RefusalError
     stronger = ClaudeModels.line_id(:opus)
     log("Classification refused#{" " + part if part} on #{@model}; retrying on #{stronger}")
     begin
-      classify_single(text, language, cutoff, filters, key_terms, model: stronger)
+      classify_single(text, language, cutoff, filters, key_terms, model: stronger, includes: includes)
     rescue AnthropicClient::RefusalError
       log_warning("vocabulary classification refused#{" " + part if part}; " \
         "its words are missing from the section")
@@ -196,15 +197,29 @@ class VocabularyAnnotator
     end
   end
 
-  def classify_chunked(text, language, cutoff, filters, key_terms = [])
+  # A chunk whose answer salvages nothing is a counted warning while another
+  # chunk returned entries; when none did, its parse error is raised.
+  def classify_chunked(text, language, cutoff, filters, key_terms = [], includes: [])
     chunks = split_into_chunks(text)
-    return classify_or_skip(text, language, cutoff, filters, key_terms) if chunks.length < 2
+    return classify_or_skip(text, language, cutoff, filters, key_terms, includes: includes) if chunks.length < 2
 
     log("Splitting into #{chunks.length} chunks for classification")
     threads = chunks.each_with_index.map do |chunk, i|
-      Thread.new { classify_or_skip(chunk, language, cutoff, filters, key_terms, "for chunk #{i + 1} of #{chunks.length}") }
+      Thread.new do
+        classify_or_skip(chunk, language, cutoff, filters, key_terms, "for chunk #{i + 1} of #{chunks.length}", includes: includes)
+      rescue JSON::ParserError => e
+        e
+      end
     end
-    threads.flat_map(&:value)
+    results = threads.map(&:value)
+    failed = results.each_index.select { results[it].is_a?(JSON::ParserError) }
+    raise results[failed.first] if failed.any? && results.none? { it.is_a?(Array) && !it.empty? }
+
+    failed.each do |i|
+      log_warning("Classification response malformed for chunk #{i + 1} of #{chunks.length} " \
+        "(#{results[i].message[0, 80]}); its words are missing from the section")
+    end
+    results.flat_map { it.is_a?(Array) ? it : [] }
   end
 
   def split_into_chunks(text)
@@ -218,13 +233,13 @@ class VocabularyAnnotator
     ]
   end
 
-  def classify_single(text, language, cutoff, filters = {}, key_terms = [], model: @model)
+  def classify_single(text, language, cutoff, filters = {}, key_terms = [], model: @model, includes: [])
     with_retries(max: 3, on: AnthropicClient::ANTHROPIC_RETRIABLE, reraise: true) do
       message, elapsed = measure_time do
         @client.messages.create(
           model: model,
           max_tokens: 16384,
-          system: classify_prompt(language, cutoff, filters, key_terms),
+          system: classify_prompt(language, cutoff, filters, key_terms, includes),
           messages: [
             { role: "user", content: text }
           ],
@@ -253,7 +268,7 @@ class VocabularyAnnotator
 
       return [] unless json_str
 
-      entries = parse_salvaging(json_str, raw, "Classification")
+      entries = parse_salvaging(json_str, raw, "Classification", raise_if_empty: true)
 
       # Validate and normalize entries
       entries.select { |e| valid_entry?(e, cutoff, key_terms) }
@@ -286,10 +301,11 @@ class VocabularyAnnotator
   # accents of pronouncing dictionaries, which no spelling uses ("nezorán").
   # Other languages' accents are spelling (Polish ó, Spanish á, Italian è).
   STRESS_MARKED_LANGUAGES = Set.new(%w[slovenian croatian]).freeze
-  # Acute, grave, circumflex, macron, breve, double grave, inverted breve.
-  STRESS_MARKS = /[̀́̂̄̆̏̑]/
+  # Acute, grave, circumflex, macron, breve, double grave, inverted breve,
+  # dot below (SSKJ close-mid ẹ/ọ), tilde.
+  STRESS_MARKS = /[̀́̂̄̆̏̑\u0323\u0303]/
   # ć is c + acute in NFD: a letter, not a stress mark.
-  STRESS_MARK_RE = /(?<![cC])#{STRESS_MARKS}|(?<=[cC])[̀̂̄̆̏̑]/
+  STRESS_MARK_RE = /(?<![cC])#{STRESS_MARKS}|(?<=[cC])[̀̂̄̆̏̑\u0323\u0303]/
 
   # č š ž (caron) and đ (no decomposition) are kept.
   def strip_stress_marks(lemma)
@@ -368,11 +384,14 @@ class VocabularyAnnotator
   end
 
   # Stage 1 prompt: lightweight classification only (word/lemma/level/pos).
-  def classify_prompt(language, cutoff, filters = {}, key_terms = [])
+  # includes: the --include words among key_terms, kept even as proper nouns.
+  def classify_prompt(language, cutoff, filters = {}, key_terms = [], includes = [])
     filter_lines = build_filter_lines(filters)
-    unless key_terms.empty?
+    [[key_terms - includes, "unless"], [includes, "even if"]].each do |words, proper|
+      next if words.empty?
+
       filter_lines += "\n      Also include these words wherever they occur in the text, regardless of their CEFR level " \
-        "or frequency, with their true level, unless they are proper nouns: #{key_terms.join(", ")}."
+        "or frequency, with their true level, #{proper} they are proper nouns: #{words.join(", ")}."
     end
 
     <<~PROMPT
@@ -502,8 +521,7 @@ class VocabularyAnnotator
       next if subset.empty?
 
       enrichments = call_enrich_api(subset, language: language, target_language: tl, filters: filters)
-      by_lemma = {}
-      enrichments.each { |e| by_lemma[e[:lemma].to_s.downcase] = e if e[:lemma] }
+      by_lemma = enrichments_by_lemma(enrichments)
 
       entries.each do |entry|
         enrichment = by_lemma[entry[:lemma].to_s.downcase]
@@ -685,21 +703,66 @@ class VocabularyAnnotator
   # the bad object (around any prose) instead of discarding all of them,
   # with one counted warning. No retry: the prompt pins the key names, and a
   # retry would double the cost of the call (P1-12 ruling).
-  def parse_salvaging(json_str, raw, label)
+  # raise_if_empty: nothing salvaged re-raises the parse error (a classify
+  # answer: the caller must not mistake it for a text without vocabulary).
+  def parse_salvaging(json_str, raw, label, raise_if_empty: false)
     parsed = JSON.parse(json_str, symbolize_names: true)
     parsed.is_a?(Array) ? parsed : []
   rescue JSON::ParserError => e
     salvaged = salvage_truncated_json(raw)
     entries = salvaged ? JSON.parse(salvaged, symbolize_names: true) : []
-    lost = [raw.count("{") - entries.length, 0].max
+    raise if raise_if_empty && entries.empty?
+
+    lost = [count_array_objects(raw) - entries.length, 0].max
     log_warning("#{label} response malformed (#{e.message[0, 80]}); " \
-        "salvaged #{entries.length} entries before the bad object (kept #{entries.length}, lost #{lost})")
+        "kept #{entries.length}, lost about #{lost}")
     entries
   end
 
+  # Objects at the top level of the answer's JSON array (from the first
+  # "[{" to its closing "]"), skipping nested objects and braces inside
+  # strings. Best effort on malformed text.
+  def count_array_objects(raw)
+    start = raw =~ /\[\s*\{/
+    return 0 unless start
+
+    count = 0
+    depth = 0
+    in_string = false
+    escaped = false
+    raw[(start + 1)..].each_char do |ch|
+      if in_string
+        if escaped then escaped = false
+        elsif ch == "\\" then escaped = true
+        elsif ch == '"' then in_string = false
+        end
+        next
+      end
+
+      case ch
+      when '"' then in_string = true
+      when "{", "["
+        count += 1 if ch == "{" && depth.zero?
+        depth += 1
+      when "}", "]"
+        break if depth.zero?
+
+        depth -= 1
+      end
+    end
+    count
+  end
+
+  # Keyed on the lemma; an answer that echoed "lemma — sentence" back in
+  # the lemma field is keyed on the text before " — ".
+  def enrichments_by_lemma(enrichments)
+    enrichments.each_with_object({}) do |e, by_lemma|
+      by_lemma[e[:lemma].to_s.split(" — ", 2).first.strip.downcase] = e if e[:lemma]
+    end
+  end
+
   def merge_enrichments(entries, enrichments)
-    by_lemma = {}
-    enrichments.each { |e| by_lemma[e[:lemma].to_s.downcase] = e if e[:lemma] }
+    by_lemma = enrichments_by_lemma(enrichments)
 
     entries.each do |entry|
       enrichment = by_lemma[entry[:lemma].to_s.downcase]
@@ -750,7 +813,8 @@ class VocabularyAnnotator
 
   # Merge entries with the same lemma, collecting all distinct word forms.
   # Keeps the first entry's metadata (level, pos, translation, definition).
-  def dedup_by_lemma(entries)
+  # exempt: lemmas (include words, key terms) never absorbed into another.
+  def dedup_by_lemma(entries, exempt = Set.new)
     by_lemma = {}
     entries.each do |entry|
       key = entry[:lemma].to_s.downcase
@@ -761,23 +825,29 @@ class VocabularyAnnotator
         by_lemma[key] = entry.merge(words: [entry[:word]])
       end
     end
-    merge_lemmas_listed_as_forms(by_lemma.values)
+    merge_lemmas_listed_as_forms(by_lemma.values, exempt)
   end
 
   # An entry whose lemma another entry of the same part of speech lists as
   # one of its forms is that entry's word (a diminutive's plural classified
   # as its own lemma: "jetrca" beside "jetrce" *jetrca*): its forms join
-  # that entry, whose level and part of speech are kept. A host lemma that
-  # ends with the lemma is a prefixed or compound word of its own
-  # ("niezwykły", "pretrd"): no merge.
-  def merge_lemmas_listed_as_forms(entries)
+  # that entry, whose level and part of speech are kept. No merge when the
+  # host is a prefixed or compound word of its own (its lemma ends with the
+  # lemma, or its first hyphenated part starts with it: "niezwykły",
+  # "pretrd", "črno-modrikast"), when each lists the other (homographs: "šal",
+  # scarf / "šala", joke), for verbs (aspect pairs are separate lemmas:
+  # "wyjść" / "wychodzić"), or when the lemma is exempt.
+  def merge_lemmas_listed_as_forms(entries, exempt = Set.new)
     absorbed = Set.new
     entries.each do |entry|
       lemma = entry[:lemma].to_s.downcase
+      next if exempt.include?(lemma) || verb?(entry)
+
       host = entries.find do |other|
-        !other.equal?(entry) && !absorbed.include?(other.object_id) && same_pos?(entry, other) &&
-          !other[:lemma].to_s.downcase.end_with?(lemma) &&
-          other[:words].any? { |w| w.to_s.downcase == lemma }
+        other_lemma = other[:lemma].to_s.downcase
+        !other.equal?(entry) && !absorbed.include?(other.object_id) && same_pos?(entry, other) && !verb?(other) &&
+          !compound_of?(other_lemma, lemma) && other[:words].any? { |w| w.to_s.downcase == lemma } &&
+          entry[:words].none? { |w| w.to_s.downcase == other_lemma }
       end
       next unless host
 
@@ -785,6 +855,14 @@ class VocabularyAnnotator
       absorbed << entry.object_id
     end
     entries.reject { absorbed.include?(it.object_id) }
+  end
+
+  def compound_of?(host_lemma, lemma)
+    host_lemma.end_with?(lemma) || (host_lemma.include?("-") && host_lemma.split("-").first.start_with?(lemma))
+  end
+
+  def verb?(entry)
+    entry[:pos].to_s.strip.match?(/\Av(erb\b|\.|\z)/i)
   end
 
   def same_pos?(a, b)
@@ -998,8 +1076,13 @@ class VocabularyAnnotator
   SENTENCE_END = /[.!?…\n]/
   MAX_SENTENCE_CHARS = 300
 
+  # A previous sentence's closing quote or bracket (or dash) left at the start.
+  LEADING_CLOSERS = /\A[\s"”“’»«)\]}—–]+/
+
   # The sentence holding the entry's first occurrence (whitespace folded,
-  # at most MAX_SENTENCE_CHARS), or nil when no form occurs in the text.
+  # leading closers stripped), or nil when no form occurs in the text. A
+  # longer sentence is cut to a MAX_SENTENCE_CHARS window centred on the
+  # occurrence, on word boundaries.
   def first_sentence(entry, text)
     at = first_occurrence(entry, text)
     return nil if at == Float::INFINITY
@@ -1007,9 +1090,22 @@ class VocabularyAnnotator
     start = at.zero? ? 0 : (text.rindex(SENTENCE_END, at - 1) || -1) + 1
     stop = text.index(SENTENCE_END, at) || text.length
     stop += 1 if text[stop] && text[stop] != "\n"
-    sentence = text[start...stop].gsub(/\s+/, " ").strip
-    sentence = sentence[0, MAX_SENTENCE_CHARS] if sentence.length > MAX_SENTENCE_CHARS
+    head = text[start...at].gsub(/\s+/, " ").sub(LEADING_CLOSERS, "")
+    tail = text[at...stop].gsub(/\s+/, " ").rstrip
+    sentence = window_around(head + tail, head.length, text[at..][/\A\p{L}+/].to_s.length)
     sentence.empty? ? nil : sentence
+  end
+
+  def window_around(sentence, pos, length)
+    return sentence if sentence.length <= MAX_SENTENCE_CHARS
+
+    from = (pos + (length / 2) - (MAX_SENTENCE_CHARS / 2)).clamp(0, sentence.length - MAX_SENTENCE_CHARS)
+    window = sentence[from, MAX_SENTENCE_CHARS]
+    cut_head = from.positive? ? window.index(" ").to_i : 0
+    cut_head = 0 if cut_head > pos - from
+    cut_tail = (from + MAX_SENTENCE_CHARS < sentence.length) ? window.rindex(" ") || window.length : window.length
+    cut_tail = window.length if cut_tail < pos - from + length
+    window[cut_head...cut_tail].strip
   end
 
   # A target language without a gloss gets MISSING_GLOSS_LINE, so the

@@ -126,6 +126,32 @@ class TestRevocabCommand < Minitest::Test
     assert_equal "Just plain text, no sections.", File.read(path)
   end
 
+  # A classify answer nothing can be salvaged from fails the file: its
+  # stored vocabulary section is not rewritten away.
+  def test_process_transcript_leaves_file_unchanged_when_classify_fails_entirely
+    path = write_transcript("testpod-2026-03-10", body: "He **razglasil** it.", vocab: <<~VOCAB)
+      - **razglasiti** (C1 verb) — to announce
+    VOCAB
+    before = File.read(path)
+    usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(1, 1, 0, 0)
+    message = Struct.new(:content, :stop_reason, :model, :usage)
+      .new([Struct.new(:type, :text).new("text", "[{bad}]")], "end_turn", "m", usage)
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) { |**_| message }
+    logger = stub_logger
+    logger.define_singleton_method(:warning) { |_| }
+    annotator = VocabularyAnnotator.new("test-key", model: "m", logger: logger)
+    annotator.instance_variable_set(:@client, Struct.new(:messages).new(fake_messages))
+
+    result = Tell::Hunspell.stub(:supports?, false) do
+      build_command("testpod").send(:process_transcript, path, annotator: annotator, language: "sl", cutoff: "B2",
+        known_lemmas: Set.new, max: nil, filters: {}, logger: logger)
+    end
+
+    assert_equal :failed, result
+    assert_equal before, File.read(path)
+  end
+
   # --- --date flag ---
 
   def test_date_flag_sets_episode_id
