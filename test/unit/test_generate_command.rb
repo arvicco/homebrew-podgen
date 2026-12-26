@@ -549,6 +549,54 @@ class TestGenerateCommand < Minitest::Test
     assert_empty priority_urls
   end
 
+  # --- recent episodes reach the script prompt ---
+
+  RECENT = [{ date: "2026-12-24", title: "T", segments: ["Closing"], closing: "Bye." }].freeze
+
+  def script_step_command(history)
+    cmd = build_command
+    cmd.instance_variable_set(:@dry_run, false)
+    cmd.instance_variable_set(:@today, Date.new(2026, 12, 25))
+    cmd.instance_variable_set(:@guidelines, "G")
+    cmd.instance_variable_set(:@warnings, [])
+    cmd.instance_variable_set(:@logger, StubGenLogger.new)
+    cmd.instance_variable_set(:@history, history)
+    config = Object.new
+    episodes_dir = @episodes_dir
+    config.define_singleton_method(:episodes_dir) { episodes_dir }
+    config.define_singleton_method(:name) { "show" }
+    config.define_singleton_method(:script_path) { |_d| File.join(episodes_dir, "show-2026-12-25_script.md") }
+    config.define_singleton_method(:links_enabled?) { false }
+    cmd.instance_variable_set(:@config, config)
+    cmd
+  end
+
+  def recent_history(recent)
+    Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |dir, name| (dir && name == "show") ? recent : [] } }
+  end
+
+  def test_generate_script_passes_recent_episodes_to_script_agent
+    cmd = script_step_command(recent_history(RECENT))
+    calls = []
+    fake_agent = Object.new.tap { |a| a.define_singleton_method(:generate) { |_data| { title: "T", segments: [] } } }
+
+    ScriptAgent.stub(:new, ->(**kw) { (calls << kw) && fake_agent }) do
+      cmd.send(:generate_script, ["Topic"], [], [])
+      cmd.send(:regenerate_script_with_feedback, [], [], "- fix")
+    end
+
+    assert_equal [RECENT, RECENT], calls.map { |kw| kw[:recent_episodes] }
+  end
+
+  def test_recent_script_summaries_unreadable_history_is_a_warning_not_a_failure
+    history = Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |*| raise Psych::SyntaxError.new("h", 1, 1, 0, "bad", "ctx") } }
+    cmd = script_step_command(history)
+
+    assert_equal [], cmd.send(:recent_script_summaries)
+    assert_equal 1, cmd.instance_variable_get(:@warnings).length
+    assert_includes cmd.instance_variable_get(:@warnings).first, "recent episodes not read"
+  end
+
   # --- P3-1: TopicAgent hn_queries reach the HN source ---
 
   def test_generate_then_research_threads_topic_agent_hn_queries_to_source_manager
@@ -590,6 +638,60 @@ class TestGenerateCommand < Minitest::Test
 
     assert_equal 0, code
     assert_equal "RUN-OUTCOME status=warn warnings=1 errors=1 first=Language es failed: RuntimeError: x", last_log_line
+  end
+
+  # --- P31-1: a configured language without an episode ---
+
+  def test_run_news_with_a_lost_language_exits_zero_with_an_error_outcome
+    cmd = runnable_command("news")
+    cmd.singleton_class.send(:remove_method, :produce_episodes)
+    cmd.define_singleton_method(:produce_episodes) do |_script, _research|
+      @lost_languages = ["es"]
+      @logger.error("No episode for es: model m is not served by openai — change translation_model in guidelines.md")
+      @warnings << "No episode for es: model m is not served by openai — change translation_model in guidelines.md"
+      ["/x/pod-2026-10-10.mp3"]
+    end
+    code = nil
+    capture_io { code = cmd.run }
+
+    assert_equal 0, code, "the built episodes still ship"
+    assert_equal "RUN-OUTCOME status=error warnings=1 errors=1 first=No episode for es: model m is not served by openai — " \
+      "change translation_model in guidelines.md", last_log_line
+  end
+
+  def test_produce_episodes_names_a_model_not_served_once_without_a_trace
+    cmd, = build_sl_en_command
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| nil }
+    not_served = ModelNotServedError.new(model: "gpt-5", vendor: "openai", fix: "change translation_model in guidelines.md")
+    translator_new = ->(**) { Object.new.tap { |t| t.define_singleton_method(:translate) { |_| raise not_served } } }
+
+    paths = nil
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, translator_new) { capture_io { paths = cmd.send(:produce_episodes, sl_script, []) } }
+    end
+
+    line = "No episode for en: model gpt-5 is not served by openai — change translation_model in guidelines.md"
+    assert_equal ["mypod-2026-01-15.mp3"], paths.map { |p| File.basename(p) }
+    assert_equal [line], cmd.instance_variable_get(:@warnings)
+    assert_equal ["en"], cmd.instance_variable_get(:@lost_languages)
+    logged = cmd.instance_variable_get(:@logger).messages
+    assert_equal 1, logged.count(line)
+    assert_empty logged.grep(/\.rb:\d+:in /), "no trace for a sound request"
+  end
+
+  def test_produce_episodes_counts_any_failed_language_as_lost
+    cmd, = build_sl_en_command
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| nil }
+    translator_new = ->(**) { Object.new.tap { |t| t.define_singleton_method(:translate) { |_| raise "boom" } } }
+
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, translator_new) { capture_io { cmd.send(:produce_episodes, sl_script, []) } }
+    end
+
+    assert_equal ["Language en failed: boom"], cmd.instance_variable_get(:@warnings)
+    assert_equal ["en"], cmd.instance_variable_get(:@lost_languages)
   end
 
   def test_run_news_clean_ends_log_with_ok_outcome
@@ -1109,6 +1211,27 @@ class TestGenerateCommand < Minitest::Test
     messages = cmd.instance_variable_get(:@logger).messages
     assert_includes messages, "  unresolved blocker: Wrong date"
     assert_includes messages, "  unresolved blocker: Wrong weekday"
+  end
+
+  # P31-3: the outcome line counts the times the review sent the script back.
+  def test_review_script_counts_its_rewrites_for_the_outcome_line
+    cmd, _config = build_sl_en_command
+
+    review_with(cmd, [[BLOCKER_ISSUE], [BLOCKER_ISSUE], []])
+
+    assert_equal 2, cmd.instance_variable_get(:@review_rewrites)
+  end
+
+  def test_run_news_outcome_line_carries_the_rewrite_count
+    cmd = runnable_command("news")
+    cmd.singleton_class.send(:remove_method, :review_script)
+    cmd.define_singleton_method(:review_script) do |s, *|
+      @review_rewrites = 1
+      s
+    end
+    capture_io { cmd.run }
+
+    assert_equal "RUN-OUTCOME status=ok warnings=0 errors=0 rewrites=1", last_log_line
   end
 
   def test_review_script_bundle_save_failure_counts_one_warning

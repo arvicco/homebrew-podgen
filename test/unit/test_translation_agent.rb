@@ -243,6 +243,71 @@ class TestTranslationAgent < Minitest::Test
     assert_equal "gpt-4o", agent.instance_variable_get(:@openai_model)
   end
 
+  # --- P31-1: a model the vendor does not serve is one named error ---
+
+  def openai_404(code)
+    OpenAI::Errors::APIStatusError.for(
+      url: URI("https://api.openai.com/v1/responses"), status: 404, headers: {}, request: nil, response: nil,
+      body: {error: {message: "The model `gpt-5` has been deprecated", type: "invalid_request_error", param: nil, code: code}}
+    )
+  end
+
+  def raising_openai_agent(error, **opts)
+    agent = TranslationAgent.new(target_language: "es", backend: "openai", **opts)
+    agent.define_singleton_method(:sleep) { |_| }
+    calls = []
+    agent.define_singleton_method(:openai_request) { |*| calls << 1 and raise error }
+    [agent, calls]
+  end
+
+  def test_openai_model_not_found_is_raised_as_not_served_naming_the_setting
+    agent, calls = raising_openai_agent(openai_404("model_not_found"), model_override: "gpt-5")
+
+    error = assert_raises(ModelNotServedError) { agent.translate(sample_script) }
+
+    assert_equal "model gpt-5 is not served by openai — change translation_model in guidelines.md", error.message
+    assert_equal 1, calls.size, "not retried"
+  end
+
+  def test_openai_model_not_found_on_the_default_names_the_language_row
+    ENV.delete("OPENAI_TRANSLATION_MODEL")
+    agent, = raising_openai_agent(openai_404("model_not_found"))
+
+    error = assert_raises(ModelNotServedError) { agent.translate(sample_script) }
+
+    assert_equal "model #{OpenAIClient::DEFAULT_TRANSLATION_MODEL} is not served by openai — set translation_model in guidelines.md", error.message
+  end
+
+  def test_openai_model_not_found_on_the_env_model_names_the_variable
+    ENV["OPENAI_TRANSLATION_MODEL"] = "gpt-old"
+    agent, = raising_openai_agent(openai_404("model_not_found"))
+
+    error = assert_raises(ModelNotServedError) { agent.translate(sample_script) }
+
+    assert_equal "model gpt-old is not served by openai — change OPENAI_TRANSLATION_MODEL", error.message
+  ensure
+    ENV.delete("OPENAI_TRANSLATION_MODEL")
+  end
+
+  def test_openai_other_404_is_not_a_model_error
+    agent, = raising_openai_agent(openai_404("not_found"), model_override: "gpt-5")
+
+    assert_raises(OpenAI::Errors::NotFoundError) { agent.translate(sample_script) }
+  end
+
+  def test_claude_404_is_raised_as_not_served_naming_the_role_variable
+    agent = build_agent("es")
+    error = Anthropic::Errors::APIStatusError.for(
+      url: URI("https://api.anthropic.com/v1/messages"), status: 404, headers: {}, request: nil, response: nil,
+      body: {type: "error", error: {type: "not_found_error", message: "model: claude-old"}}
+    )
+    agent.define_singleton_method(:claude_request) { |*| raise error }
+
+    raised = assert_raises(ModelNotServedError) { agent.translate(sample_script) }
+
+    assert_match(/\Amodel \S+ is not served by anthropic — set CLAUDE_TRANSLATION_MODEL\z/, raised.message)
+  end
+
   def test_openai_backend_respects_env_default_model
     ENV["OPENAI_TRANSLATION_MODEL"] = "gpt-4o-mini"
     agent = TranslationAgent.new(target_language: "jp", backend: "openai")

@@ -8,6 +8,7 @@ require_relative "../loggable"
 require_relative "../retryable"
 require_relative "../usage_logger"
 require_relative "../script_artifact"
+require_relative "../spoken_budget"
 
 class Source < Anthropic::BaseModel
   required :title, String
@@ -35,13 +36,16 @@ class ScriptAgent
   MAX_RETRIES = 3
   RAW_DEBUG_ENV = "PODGEN_DEBUG_RAW_SCRIPT" # opt-in debug/<basename>_script_raw.json (Q-158)
 
-  def initialize(guidelines:, script_path:, logger: nil, priority_urls: [], links_config: nil)
+  # recent_episodes: [{ date:, title:, segments: [name, ...], closing: }]
+  # (EpisodeHistory#recent_scripts), oldest first.
+  def initialize(guidelines:, script_path:, logger: nil, priority_urls: [], links_config: nil, recent_episodes: [])
     @logger = logger
     init_anthropic_client(role: :script)
     @guidelines = guidelines
     @script_path = script_path
     @priority_urls = Array(priority_urls)
     @links_config = links_config || {}
+    @recent_episodes = Array(recent_episodes)
   end
 
   # Input: array of { topic:, findings: [{ title:, url:, summary: }] }
@@ -151,6 +155,8 @@ class ScriptAgent
       MAX
     end
 
+    base_prompt += length_budget_prompt + recent_episodes_prompt
+
     [
       { type: "text", text: base_prompt },
       {
@@ -159,6 +165,39 @@ class ScriptAgent
         cache_control: { type: "ephemeral" }
       }
     ]
+  end
+
+  # A measurable length when the guidelines state a target range; "" otherwise.
+  def length_budget_prompt
+    budget = SpokenBudget.from_guidelines(@guidelines)
+    return "" unless budget
+
+    <<~LENGTH
+
+      LENGTH: The target length is about #{budget.describe} of spoken text in total,
+      counting every segment's text (about #{SpokenBudget::CHARS_PER_SECOND} characters per second, less about
+      #{SpokenBudget::NON_SPEECH_SECONDS} seconds of jingles and pauses). Keep the whole script within that budget.
+    LENGTH
+  end
+
+  # The last episodes, so the script varies from them; "" when there are none.
+  def recent_episodes_prompt
+    return "" if @recent_episodes.empty?
+
+    lines = @recent_episodes.map do |ep|
+      line = %(- #{ep[:date]} "#{ep[:title]}" — segments: #{Array(ep[:segments]).join("; ")})
+      ep[:closing] ? %(#{line} — closing began: "#{ep[:closing]}") : line
+    end
+    <<~RECENT
+
+      RECENT EPISODES (oldest first):
+      #{lines.join("\n")}
+      Vary the closing: do not open it the way these closings open.
+      When a story continues from one of these episodes, lead with what is new since that episode's date
+      instead of presenting it as fresh news.
+      This list is all you know of earlier episodes: say nothing about what they covered
+      or claimed beyond it, and take every fact from today's research.
+    RECENT
   end
 
   def validate_research_data(data)

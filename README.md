@@ -117,7 +117,8 @@ ruby bin/podgen <command> [options]
 | `podgen stats <podcast>`              | Show podcast statistics and download analytics           |
 | `podgen analytics <sub>`              | Manage Cloudflare analytics Worker                       |
 | `podgen validate <podcast>`           | Validate config and output                               |
-| `podgen status [podcast]`             | One-line OK/OLD/WARN/DORMANT/UNPUBLISHED verdict per podcast (exit 1 if any OLD/WARN) |
+| `podgen validate <podcast> --models`  | Also send one minimal request to each configured chat model |
+| `podgen status [podcast]`             | One-line OK/OLD/WARN/DORMANT/UNPUBLISHED verdict per podcast (exit 1 if any OLD/WARN); `--changes-since FILE` prints only what changed |
 | `podgen list`                         | List available podcasts                                  |
 | `podgen add <podcast> <url>`          | Queue a priority link for the next episode               |
 | `podgen links <podcast>`              | List or manage queued priority links                     |
@@ -350,7 +351,7 @@ podgen generate <podcast_name>
 
 1. Topics — Claude turns the guidelines (and `queue.yml` fallbacks) into today's topics, each with a short keyword query for Hacker News
 2. Research — every enabled source runs per topic (Exa, Hacker News, RSS, Claude web search, Bluesky, X); results are merged, deduplicated and cached for 24 h; a topic with no findings is dropped with a warning, and when no topic has any the run fails before a script is written; queued priority links are added
-3. Script — Claude writes the episode from the research, following `## Format`, `## Tone` and `## Links`
+3. Script — Claude writes the episode from the research, following `## Format`, `## Tone` and `## Links`. A `Target length: N–M minutes` line in the guidelines becomes a spoken-character budget in the prompt (about 14.4 characters per second, less about 20 s of jingles and pauses: 11–13 minutes is about 9,200–10,900 characters), and a script outside it draws a review WARNING. The prompt also lists the last 5 episodes' titles, segment names and closing first sentences (from each `*_script.json`) so the closing varies and a continuing story leads with what is new
 4. Review — deterministic checks plus an AI review against the research (see [Script review](#script-review)); blockers send the script back for a rewrite, warnings are logged and kept
 5. Voice — ElevenLabs TTS per segment, with the pronunciation dictionary applied
 6. Assemble — intro/outro jingles, loudness normalization, 192 kbps MP3 with ID3 title/artist
@@ -532,6 +533,8 @@ Add a `language` list to the `## Podcast` section in `podcasts/<name>/guidelines
   - `translator: openai` — translate via the OpenAI API instead of Claude (recommended for Japanese; requires `OPENAI_API_KEY`). Default `claude`.
   - `translation_model: <model>` — override the translation model for that language (e.g. `gpt-6.2-sol`, `claude-haiku-4-5-20251001`). Default: `OPENAI_TRANSLATION_MODEL` env var (default `gpt-6.2-sol`) for `openai`; the translation role of the model registry for `claude` (`CLAUDE_TRANSLATION_MODEL`, else the opus line).
 - If `language` is omitted, only English (`en`) is produced
+- A language whose episode could not be built does not stop the others, and the run still exits 0 so they ship; its log ends with `RUN-OUTCOME status=error`, which `podgen status` shows as a failed run. When the cause is a model the vendor no longer serves (vendors retire models), the run says so once: `No episode for es, it: model <id> is not served by openai — change translation_model in guidelines.md`.
+- `podgen validate <podcast> --models` checks this ahead of a run: it sends one minimal request (a few tokens) to each distinct chat model the show would use — the Claude model registry and every translation model — and reports each as served, not served (exit 2) or not askable (exit 1). A vendor's model list is not used: it can keep naming a model after requests to it have started to fail. Transcription, speech and image models are not asked.
 - English is never re-translated — the original script is used directly
 - Output files are suffixed by language: `ruby_world-2026-02-19.mp3` (English), `ruby_world-2026-02-19-it.mp3` (Italian), etc.
 - A single-language podcast can write it inline: `- language: es` under `## Podcast` (the `language:` under `## Audio` is only the transcription language)
@@ -1041,7 +1044,7 @@ When enabled, the script agent asks Claude to list every source it referenced wh
 
 Every news script is reviewed before it is voiced. Deterministic checks run first. Three of them apply a mechanical fix and log it as auto-fixed: a weekday that does not match its date is corrected (a date more than 120 days from the run date, which either year may mean, is only reported as a WARNING), stage directions (`[pause]`, `(laughs)`) are removed, and leftover Markdown is stripped. The others only report: forbidden filler phrases, spelled-out magnitudes ("two million"), a missing title, a title over the target length, and queued priority links that went unused. Then Claude reviews the script against the research under six headings — FACTUAL ACCURACY, HALLUCINATION DETECTION, COVERAGE, TONE, NUMBER FORMAT, NATURAL FLOW — and reports each finding as a BLOCKER, a WARNING or a NIT.
 
-- An unfixed BLOCKER sends the script back to the writer with the findings; up to two rewrites, after which the run continues with a warning in the log.
+- An unfixed BLOCKER sends the script back to the writer with the findings; up to two rewrites, after which the run continues with a warning in the log. The run's `RUN-OUTCOME` line carries `rewrites=N` when there were any.
 - A WARNING or NIT is logged (the indented `WARNING: [...]` / `NIT: [...]` lines in the run log) and the script is kept as written.
 - Beyond the three mechanical fixes above, the reviewer never rewrites content. Titles in particular are never truncated: the writer is asked for about 40 characters, and a longer title is warned about and kept whole.
 
@@ -1222,7 +1225,7 @@ podgen schedule fulgur_news --time 18:00 --publish --telegram
 | -------------- | ------------------------------------------------------ |
 | `--time HH:MM` | UTC time to run in 24h format (default: `06:00`)       |
 | `--publish`    | Run `podgen publish` after a successful generate       |
-| `--telegram`   | Send Telegram alert on generate or publish failure     |
+| `--telegram`   | Send Telegram alert on generate or publish failure, and when a run lost a language |
 | `--test`       | Send a test Telegram message and exit                  |
 | `--remove`     | Unload and delete the scheduler for this podcast       |
 | `--status`     | Report scheduled time, loaded/running state, last run  |
@@ -1263,7 +1266,7 @@ Once started, the wrappers (`scripts/run.sh`, `scripts/run_uploads.sh`) hold the
 ### podgen status (content-progress check)
 
 `podgen status` prints one line per podcast (podcasts with an installed launchd
-scheduler first). It is read-only; its one network read fetches each
+scheduler first). It is read-only (except `--changes-since`, below); its one network read fetches each
 podcast's served `base_url/feed.xml` and translated `feed-<code>.xml` (skipped with `--offline` or without a
 `base_url`).
 
@@ -1431,6 +1434,44 @@ After the rows, one line per installed launchd job gives its UTC time
 no longer fires at the UTC time it was written for (the device zone changed) or
 was written without one; re-install it. These lines do not change the exit code.
 
+Under each WARN/OLD/UNPUBLISHED row, one `→ next:` line per distinct hint names the
+command or act that clears its findings (a fixed table, `NEXT_HINTS` in
+`lib/cli/status_command.rb`): `podgen generate my_show` for OLD
+(`--ask-trim` added for a language show), `podgen publish my_show --youtube`
+for stalled YouTube uploads, `top up the X API credits, or remove ## Twitter
+from guidelines.md` for a Twitter warning, `read the run log in logs/my_show/,
+fix the cause, then podgen generate my_show` for a run-log finding, and so on;
+a finding no rule names gets no line. Conditions shared by every show print
+once after the rows instead of on each row: the YouTube consent sentence
+(the rows read `youtube consent: see below`) with its hint, `from a terminal,
+move ~/.config/podgen/youtube_token.json aside, then podgen publish <podcast>
+--youtube` (no command re-consents a token that still refreshes: without the
+token the next terminal upload opens the consent page — and uploads what is
+pending), and `Daily check not scheduled`.
+
+`--changes-since FILE` prints only what changed since the last run that
+used the same FILE, one line per finding, and writes the current findings
+to FILE (atomically; the daily check uses `output/status_last.json`):
+
+```
+NEW my_show: WARN a-2026-10-10.log: Warning: cover missing → next: read the run log in logs/my_show/, fix the cause, then podgen generate my_show
+CHANGED old_show: (was WARN) OLD — newest episode 2026-09-04 is 37 days old (cadence ~1d, threshold 2d) → next: podgen generate old_show
+CLEARED other_show: WARN served feed behind local by 5d (served 2026-10-05, local 2026-10-10)
+```
+
+Only WARN and OLD findings count. A finding's key is its show plus its text
+with every run of digits read as one: a count that grows, an age that rises
+or a later log date is the same finding, so the same board on the next day
+prints nothing; a finding whose wording changes from run to run (a different
+first warning in each day's log, another error class on a failed fetch) is new
+each time. The wrapper puts the saved findings back when the message could not
+be sent, so an undelivered change is reported again. CHANGED is the same key at another level; the shared consent
+finding is one finding of `all shows`. A missing or unreadable FILE reads as
+empty (every finding is NEW). Exit code in this mode: `1` when a finding is
+NEW or CHANGED, `0` otherwise (only CLEARED lines, or nothing). It takes no
+podcast argument and no `--json`. Without `--changes-since`, status reads only
+and writes nothing.
+
 Exit code is `0` when every podcast is OK, DORMANT or UNPUBLISHED, `1` otherwise (`2` for an unknown
 podcast), so a scheduled run can alert on non-zero. `--json` prints a stable
 array; keys are only ever added, never renamed or removed:
@@ -1451,13 +1492,20 @@ entry per platform (`youtube`, `lingq`) of the same shape, with
 `last_uploaded` and `holes` (the count of mid-gap untracked episodes); `youtube` adds `catching_up` (boolean; `stalled` is then
 `false`), `recent_uploads` (the batch log's count over the last 7 days) and
 `behind` (eligible episodes not yet tracked) and `queued_behind` (the show
-it waits behind, or `null`).
+it waits behind, or `null`). `next` is the row's array of distinct `→ next:`
+hints (`[]` when none; the consent hint too, though the board prints it in
+the footer).
 
 The daily check is installed by the owner only (`podgen status --install-hint`
 prints the command): `bin/podgen schedule --status-check --time HH:MM` (UTC) writes
 and loads `com.podcastagent.status`, which runs `scripts/run_status.sh`. That
-wrapper sends the summary to Telegram (`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`
-in `.env`) only when the exit code is non-zero.
+wrapper runs `podgen status --changes-since output/status_last.json` and sends
+its lines to Telegram (`TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` in `.env`)
+when there are any — nothing when nothing changed; a run that fails with no
+output is sent as its exit code (its stderr stays in the launchd log). Once a
+week it also sends the full board, whatever its verdicts; the time of the
+last one sent is kept in `output/status_board_sent`. The first run (no state
+file yet) sends every current finding as NEW.
 
 ### Scheduled batch uploads across multiple pods
 
@@ -1735,6 +1783,8 @@ podgen/
 │   ├── claude_models.rb      # Model registry: lines, roles, per-role effort, ENV overrides
 │   ├── anthropic_client.rb   # Shared Anthropic client setup, text extraction, structured-output checks
 │   ├── openai_client.rb      # Shared OpenAI client setup (transcription, translation)
+│   ├── model_check.rb        # validate --models: one minimal request per configured chat model
+│   ├── model_not_served_error.rb # A 404 naming the model: retired or mistyped, never retried
 │   ├── usage_logger.rb       # Token/cache usage log lines for every Claude call
 │   ├── agents/
 │   │   ├── topic_agent.rb         # Claude topic generation (+ Hacker News keyword queries)
@@ -1792,6 +1842,7 @@ podgen/
 │   ├── episode_scanner.rb    # Publishable episodes (mp3 + transcript) for the publishers
 │   ├── script_artifact.rb    # Canonical script JSON read/write
 │   ├── script_renderer.rb    # Script JSON → markdown view (## Links)
+│   ├── spoken_budget.rb      # Target length → spoken-character budget (script prompt + review)
 │   ├── legacy_script_parser.rb # Markdown script → JSON for pre-JSON episodes
 │   ├── timestamp_persister.rb # Word/segment timestamps → _timestamps.json
 │   ├── subtitle_generator.rb # _timestamps.json → .srt
@@ -1875,7 +1926,7 @@ podgen/
 ├── scripts/
 │   ├── run.sh                # launchd wrapper: generate, optional publish + Telegram alert
 │   ├── run_uploads.sh        # launchd wrapper: podgen uploads
-│   ├── run_status.sh         # launchd wrapper: podgen status → Telegram on non-zero
+│   ├── run_status.sh         # launchd wrapper: status changes (+ weekly board) → Telegram
 │   ├── prod_guard.sh         # Dev-loop hook: yield while a production generate or the uploads batch runs, or near an installed job's UTC time
 │   ├── serve.rb              # WEBrick static file server
 │   ├── tell_web.rb           # Tell Web UI launcher

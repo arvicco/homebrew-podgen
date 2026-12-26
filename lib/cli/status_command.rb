@@ -16,6 +16,7 @@ require_relative File.join(root, "lib", "youtube_consent")
 require_relative File.join(root, "lib", "production_run")
 require_relative File.join(root, "lib", "tell", "hunspell")
 require_relative File.join(root, "lib", "trim_feed_profile")
+require_relative File.join(root, "lib", "atomic_writer")
 
 module PodgenCLI
   # Read-only content-progress surface (Q-27, P1-14): one verdict per podcast.
@@ -47,6 +48,15 @@ module PodgenCLI
   #          30 % corrections
   # Exit 0 when every podcast is OK, DORMANT or UNPUBLISHED, 1 otherwise, so a
   # scheduled run can alert.
+  # Each finding names what clears it (NEXT_HINTS): a "→ next:" line under
+  # its row, the `next` array in --json. The YouTube consent sentence is
+  # one condition shared by every YouTube show: printed once after the rows.
+  # --changes-since FILE (P31-2) prints only the WARN/OLD findings that are
+  # new, changed (same key, other level) or cleared since the findings it
+  # saved in FILE last time, and saves the current ones there (atomically).
+  # A finding's key is its show plus its text with every digit run as "#",
+  # so a growing count or a later date is the same finding. Exit 1 only
+  # when a finding is new or changed.
   class StatusCommand
     # DORMANT / UNPUBLISHED (Q-155) are not failures: excluded from the exit
     # status; any WARN or OLD finding outranks them.
@@ -116,6 +126,35 @@ module PodgenCLI
     UPLOAD_STDOUT_LOG = File.join("logs", "uploads_stdout.log")
     UPLOAD_BLOCK_RE = /\Auploads: \S+ mode across\b/
     UPLOAD_COUNT_RE = /\A\s+(\S+): yt-uploaded (\d+)\b/
+    CONSENT_PREFIX = "youtube consent "
+    CONSENT_SEE_BELOW = "youtube consent: see below"
+    SHARED_PODCAST = "all shows" # the --changes-since name of a shared condition
+    ALERT_LEVELS = %w[WARN OLD].freeze
+    # What clears a finding, by its text, first match wins (an OLD finding:
+    # next_hint). %{show} is the podcast, %{token} the YouTube token file,
+    # %{m} the pattern's first group.
+    NEXT_HINTS = [
+      [/\A#{CONSENT_PREFIX}|YouTube not authorized/,
+        "from a terminal, move %{token} aside, then podgen publish <podcast> --youtube"],
+      [/YouTube upload quota exceeded/, "none: the next uploads batch resumes once the daily YouTube quota resets"],
+      [/YouTube uploaded without captions/, "none: the next YouTube upload run adds the owed captions"],
+      [/\A(youtube|lingq)(?: uploads |: )/, "podgen publish %{show} --%{m}"],
+      [/Twitter/, "top up the X API credits, or remove ## Twitter from guidelines.md"],
+      [/\Aannouncements /, "podgen tweet %{show} <episode-id> for each missed episode"],
+      [/\Apublish warning /, "read logs/launchd_stderr.log, then podgen publish %{show}"],
+      [/install_hunspell_dicts\.rb (\S+)/, "ruby scripts/install_hunspell_dicts.rb %{m}"],
+      [/\Ano dictionary mapping/, "add the language to the dictionary map in lib/tell/hunspell.rb"],
+      [/\Atrims of /, "podgen generate %{show} --ask-review until the feed's cuts are accepted"],
+      [/\Aserved .*(?:behind local|no dated items|HTTP 404 and no publish)/, "podgen publish %{show}"],
+      [/\Aserved .*fetch failed/, "check base_url in guidelines.md and the host, then podgen publish %{show}"],
+      [/\Astatus check failed/, "fix the error it names (a status bug or an unreadable file)"],
+      [/dated in the future/, "none until that date, or raise freshness_lead_days in ## Podcast"],
+      [/history\.yml missing/, "restore output/%{show}/history.yml from a backup (podgen restore)"],
+      [/\Ano history/, "podgen generate %{show}"],
+      [/history date|no dated episodes/, "fix the dates in output/%{show}/history.yml"],
+      [/\.log(?::| ends with )|\Arepeated in last /,
+        "read the run log in logs/%{show}/, fix the cause, then podgen generate %{show}"]
+    ].freeze
 
     def initialize(args, options, plist_dir: ScheduleCommand::LAUNCH_AGENTS_DIR, today: Date.today, publish_log: nil,
       uploads_log: nil, served_feed: nil, uploads_stdout_log: nil, youtube_token_file: YouTubeConsent::TOKEN_FILE,
@@ -133,14 +172,21 @@ module PodgenCLI
       @json = false
       @hint = false
       @runs = DEFAULT_RUNS
+      @changes_since = nil
       OptionParser.new do |opts|
         opts.on("--json", "Machine-readable output") { @json = true }
         opts.on("--runs N", Integer, "Run logs scanned for repeated warnings (default: #{DEFAULT_RUNS})") { |n| @runs = n }
         opts.on("--offline", "Skip the served-feed read-back (the only network call)") { @offline = true }
         opts.on("--install-hint", "Print the owner command that schedules the daily check") { @hint = true }
+        opts.on("--changes-since FILE", "Print only findings new, changed or cleared since FILE; update FILE") do |f|
+          @changes_since = f
+        end
       end.parse!(args)
       @podcast_name = args.shift
       raise OptionParser::ParseError, "unexpected argument(s): #{args.join(" ")}" unless args.empty?
+      if @changes_since && (@json || @podcast_name)
+        raise OptionParser::ParseError, "--changes-since compares every podcast's board: no --json, no podcast"
+      end
     end
 
     def run
@@ -154,8 +200,10 @@ module PodgenCLI
       end
 
       rows = order(names).map { |name| assess(name) }
+      return print_changes(rows) if @changes_since
+
       if @json
-        puts JSON.pretty_generate(rows)
+        puts JSON.pretty_generate(rows.map { it.except(:findings) })
       else
         print_table(rows)
       end
@@ -177,11 +225,92 @@ module PodgenCLI
       width = rows.map { |r| r[:podcast].length }.max
       verdict_width = [4, *rows.map { |r| r[:verdict].length }].max
       rows.each do |r|
-        detail = r[:reasons].join("; ")
+        detail = r[:reasons].map { consent?(it) ? CONSENT_SEE_BELOW : it }.join("; ")
         puts format("%-#{width}s  %-#{verdict_width}s  %s", r[:podcast], r[:verdict], detail)
+        r[:findings].reject { consent?(it[:reason]) }.filter_map { it[:next] }.uniq.each do |hint|
+          puts "#{" " * (width + verdict_width + 4)}→ next: #{hint}"
+        end
       end
       print_schedules
+      consent = rows.flat_map { it[:findings] }.find { consent?(it[:reason]) }
+      puts "\n#{consent[:reason]}\n  → next: #{consent[:next]}" if consent
       puts "\nDaily check not scheduled. Owner command: #{INSTALL_HINT}" unless status_check_scheduled?
+    end
+
+    def consent?(reason) = reason.start_with?(CONSENT_PREFIX)
+
+    # --changes-since: prints the new, changed and cleared WARN/OLD findings,
+    # saves the current ones to the state file, exits 1 when one is new or
+    # changed. A shared condition (consent) is one finding of SHARED_PODCAST.
+    def print_changes(rows)
+      current = {}
+      rows.each do |r|
+        r[:findings].each do |f|
+          next unless ALERT_LEVELS.include?(f[:level])
+
+          podcast = consent?(f[:reason]) ? SHARED_PODCAST : r[:podcast]
+          current[change_key(podcast, f[:reason])] ||= f.merge(podcast: podcast)
+        end
+      end
+      previous = read_changes_state
+      alert = false
+      current.each do |key, f|
+        was = previous[key]
+        next if was && was["level"] == f[:level]
+
+        alert = true
+        puts "#{was ? "CHANGED" : "NEW"} #{f[:podcast]}: #{"(was #{was["level"]}) " if was}" \
+          "#{leveled(f[:level], f[:reason])}#{" → next: #{f[:next]}" if f[:next]}"
+      end
+      previous.each do |key, f|
+        puts "CLEARED #{f["podcast"]}: #{leveled(f["level"], f["text"])}" unless current.key?(key)
+      end
+      state = current.map { |key, f| {key: key, podcast: f[:podcast], level: f[:level], text: f[:reason]} }
+      AtomicWriter.write(@changes_since, JSON.pretty_generate({findings: state}) + "\n")
+      alert ? 1 : 0
+    end
+
+    def leveled(level, text) = text.start_with?(level) ? text : "#{level} #{text}"
+
+    # A finding's identity: the show plus its text with digit runs
+    # normalised. The text was clipped upstream (clip at the end,
+    # clip_middle in the middle), and a count growing by a digit moves the
+    # cut by a character, so the characters next to the cut are left out of
+    # the key: the part before it is kept in whole steps of CLIP_STEP short
+    # of the cut, the part after it likewise from its end. A growing count
+    # then keeps its key (except when it moves the cut across a step, once),
+    # and findings that differ anywhere else stay apart.
+    CLIP_MARGIN = 8
+    CLIP_STEP = 16
+
+    def change_key(podcast, reason)
+      head, cut, tail = reason.gsub(/\d+/, "#").partition("...")
+      return "#{podcast}|#{head}" if cut.empty?
+
+      kept = ->(text) { [(text.length - CLIP_MARGIN) / CLIP_STEP, 0].max * CLIP_STEP }
+      "#{podcast}|#{head[0, kept.call(head)]}...#{tail[tail.length - kept.call(tail)..]}"
+    end
+
+    # {key => finding} from the state file; empty when absent or not the
+    # shape print_changes writes (every finding then reads as new).
+    def read_changes_state
+      return {} unless File.exist?(@changes_since)
+
+      JSON.parse(File.read(@changes_since))["findings"]
+        .select { |f| %w[key podcast level text].all? { f[it].is_a?(String) } }
+        .to_h { [it["key"], it] }
+    rescue JSON::ParserError, TypeError, NoMethodError
+      {}
+    end
+
+    # The fixed "→ next:" hint of a finding, nil when none applies.
+    def next_hint(level, reason, name, type)
+      return "podgen generate #{name}#{" --ask-trim" if type == "language"}" if level == "OLD"
+
+      pattern, hint = NEXT_HINTS.find { |re, _| reason.match?(re) }
+      return nil unless hint
+
+      format(hint, show: name, token: @youtube_token_file.sub(Dir.home, "~"), m: reason[pattern, 1])
     end
 
     # P25-1: each installed job's UTC time, WARN when its plist no longer
@@ -211,14 +340,17 @@ module PodgenCLI
     def assess(name)
       verdict = "OK"
       reasons = []
-      newest = age = note = nil
+      newest = age = note = type = nil
+      findings = []
       promote = ->(v) { verdict = v if VERDICT_RANK[v] > VERDICT_RANK[verdict] }
       escalate = ->(v, reason) {
         promote.call(v)
         reasons << reason
+        findings << {level: v, reason: reason, next: next_hint(v, reason, name, type)}
       }
 
       config = PodcastConfig.new(name)
+      type = config.type
       if config.freshness_enabled?
         newest, age, note, dormant = freshness(config, escalate)
         promote.call("DORMANT") if dormant # Q-155: shown by the newest line below
@@ -247,11 +379,13 @@ module PodgenCLI
       reasons.concat(notes)
 
       {podcast: name, verdict: verdict, newest: newest&.to_s, age_days: age, reasons: reasons,
-       announcements: announcements, uploads: uploads}
+       announcements: announcements, uploads: uploads, next: findings.filter_map { it[:next] }.uniq,
+       findings: findings}
     rescue => e # skippable: the failed check is itself the finding (WARN); other podcasts still report
-      {podcast: name, verdict: "WARN", newest: nil, age_days: nil,
-       reasons: ["status check failed: #{e.class}: #{e.message}"[0, LINE_MAX]], announcements: nil,
-       uploads: nil}
+      reason = "status check failed: #{e.class}: #{e.message}"[0, LINE_MAX]
+      finding = {level: "WARN", reason: reason, next: next_hint("WARN", reason, name, nil)}
+      {podcast: name, verdict: "WARN", newest: nil, age_days: nil, reasons: [reason], announcements: nil,
+       uploads: nil, next: [finding[:next]], findings: [finding]}
     end
 
     # A show that annotates vocabulary without its language's hunspell

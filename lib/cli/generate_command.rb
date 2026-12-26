@@ -244,7 +244,7 @@ module PodgenCLI
     def finish_run(code)
       warnings = (@language_pipeline ? @language_pipeline.warnings : @warnings) + @logger.logged_warnings
       @logger.log(RunOutcome.line(code: code, warnings: warnings, errors: @logger.error_count,
-        first_error: @logger.first_error || @refusal))
+        first_error: @logger.first_error || @refusal, lost: Array(@lost_languages), rewrites: @review_rewrites.to_i))
       code
     end
 
@@ -373,13 +373,25 @@ module PodgenCLI
           script_path: @config.script_path(@today),
           logger: @logger,
           priority_urls: priority_urls,
-          links_config: @config.links_enabled? ? @config.links_config : nil
+          links_config: @config.links_enabled? ? @config.links_config : nil,
+          recent_episodes: recent_script_summaries
         )
         script_agent.generate(research_data)
       end
       @logger.log("Script generated: \"#{script[:title]}\" (#{script[:segments].length} segments)")
       @logger.phase_end("Script")
       script
+    end
+
+    # The last episodes' titles, segment names and closings for the script
+    # prompt (EpisodeHistory#recent_scripts), read once per run.
+    def recent_script_summaries
+      @recent_script_summaries ||= @history.recent_scripts(@config.episodes_dir, @config.name)
+    rescue => e # skippable: the prompt goes without its recent-episodes block
+      msg = "Warning: recent episodes not read for the script prompt: #{e.class}: #{e.message}"
+      @logger.log(msg)
+      @warnings << msg
+      @recent_script_summaries = []
     end
 
     MAX_REVIEW_RETRIES = 2
@@ -429,6 +441,7 @@ module PodgenCLI
 
         @logger.log("Script review: #{unfixed_blockers.length} blocker(s) found, re-generating (attempt #{attempt}/#{MAX_REVIEW_RETRIES})")
         feedback = unfixed_blockers.map { |b| "- #{b[:message]}" }.join("\n")
+        @review_rewrites = attempt
         script = regenerate_script_with_feedback(research_data, priority_urls, feedback)
       end
 
@@ -465,7 +478,8 @@ module PodgenCLI
         script_path: @config.script_path(@today),
         logger: @logger,
         priority_urls: priority_urls,
-        links_config: @config.links_enabled? ? @config.links_config : nil
+        links_config: @config.links_enabled? ? @config.links_config : nil,
+        recent_episodes: recent_script_summaries
       )
       augmented_data = research_data + [{
         topic: "REVIEWER FEEDBACK — You MUST fix these issues in the new script",
@@ -484,6 +498,10 @@ module PodgenCLI
       intro_path = File.join(@config.podcast_dir, "intro.mp3")
       outro_path = File.join(@config.podcast_dir, "outro.mp3")
       output_paths = []
+      # A configured language without an episode makes the run's outcome an
+      # error (P31-1); the exit code is untouched, the others still ship.
+      @lost_languages = []
+      not_served = Hash.new { |h, k| h[k] = [] }
 
       languages.each do |lang|
         lang_code = lang["code"]
@@ -492,7 +510,11 @@ module PodgenCLI
           output_paths << output_path
           @logger.log("\u2713 Episode ready (#{lang_code}): #{output_path}")
           puts "\u2713 Episode ready (#{lang_code}): #{output_path}" unless @options[:verbosity] == :quiet
+        rescue ModelNotServedError => e # skippable per-language: named once below, for every language it cost
+          @lost_languages << lang_code
+          not_served[e.message] << lang_code
         rescue => e # skippable per-language: other languages still ship; all failing raises below
+          @lost_languages << lang_code
           @logger.error("Language #{lang_code} failed: #{e.class}: #{e.message}")
           @logger.error(e.backtrace.first(5).join("\n"))
           msg = "Language #{lang_code} failed: #{e.message}"
@@ -501,8 +523,21 @@ module PodgenCLI
         end
       end
 
+      report_models_not_served(not_served)
+
       raise "All languages failed — no episodes produced" if output_paths.empty?
       output_paths
+    end
+
+    # One line per model the vendor does not serve, naming the languages it
+    # cost and the setting to change: no trace, the request itself was sound.
+    def report_models_not_served(not_served)
+      not_served.each do |reason, codes|
+        msg = "No episode for #{codes.join(", ")}: #{reason}"
+        @logger.error(msg)
+        @warnings << msg
+        $stderr.puts "✗ #{msg}" unless @options[:verbosity] == :quiet
+      end
     end
 
     def produce_single_language(script, lang, base_name, intro_path, outro_path)

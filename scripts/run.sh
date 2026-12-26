@@ -64,6 +64,21 @@ send_telegram_alert() {
 KEEP_AWAKE=()
 command -v caffeinate > /dev/null 2>&1 && KEEP_AWAKE=(caffeinate -is)
 
+# ── Helper: send free text (a run's own words) as plain text, URL-encoded:
+# Markdown parsing or an unencoded & in it would lose the alert. ──
+send_telegram_text() {
+  local message="$1"
+  if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+    echo "Warning: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not set, skipping alert" >&2
+    return 1
+  fi
+  curl -sf -X POST \
+    "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+    --data-urlencode chat_id="$TELEGRAM_CHAT_ID" \
+    --data-urlencode text="$message" \
+    > /dev/null 2>&1
+}
+
 # ── Run generate ──
 "${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen --quiet generate "$PODCAST_NAME"
 GEN_EXIT=$?
@@ -74,6 +89,26 @@ if [ $GEN_EXIT -ne 0 ]; then
     send_telegram_alert "⚠️ *podgen generate* failed for \`$PODCAST_NAME\` (exit $GEN_EXIT)"
   fi
   exit $GEN_EXIT
+fi
+
+# ── A run that exits 0 can still have lost a configured language: the
+# outcome line its log ends with says so. Alert, then publish what was built.
+# Bash builtins only: the newest log of the show, its last outcome line. ──
+if [ "$TELEGRAM" = true ]; then
+  LAST_LOG=""
+  for f in "logs/$PODCAST_NAME"/*.log; do
+    [ -f "$f" ] || continue
+    if [ -z "$LAST_LOG" ] || [ "$f" -nt "$LAST_LOG" ]; then LAST_LOG="$f"; fi
+  done
+  OUTCOME=""
+  if [ -n "$LAST_LOG" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ "$line" == *"RUN-OUTCOME "* ]] && OUTCOME="${line#*RUN-OUTCOME }"
+    done < "$LAST_LOG"
+  fi
+  if [[ "$OUTCOME" == status=error* ]]; then
+    send_telegram_text "⚠️ podgen generate for $PODCAST_NAME: ${OUTCOME#* first=}"
+  fi
 fi
 
 # ── Run publish (only if generate succeeded) ──

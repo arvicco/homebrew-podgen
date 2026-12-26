@@ -5,9 +5,12 @@ require "set"
 require_relative "atomic_writer"
 require_relative "yaml_loader"
 require_relative "episode_naming"
+require_relative "script_artifact"
 
 class EpisodeHistory
   LOOKBACK_DAYS = 7
+  RECENT_SCRIPTS = 5 # episodes the news script prompt lists
+  CLOSING_MAX_CHARS = 200
 
   def initialize(history_path, excluded_urls_path: nil)
     @path = history_path
@@ -49,6 +52,17 @@ class EpisodeHistory
       "- #{e['date']}: #{(e['topics'] || []).join('; ')}"
     }.join("\n")
     summary.empty? ? nil : summary
+  end
+
+  # The last `count` episodes whose <basename>_script.json in `episodes_dir`
+  # reads, oldest first: [{ date:, title:, segments: [name, ...], closing: }]
+  # with closing the first sentence of the last segment (nil when empty).
+  # A missing, unparseable or malformed file skips its row.
+  def recent_scripts(episodes_dir, podcast_name, count: RECENT_SCRIPTS)
+    rows = EpisodeNaming.each_history_basename(all_episodes, podcast_name).to_a
+    rows = rows.each_with_index.sort_by { |(entry, _), i| [entry["date"].to_s, i] }.map(&:first)
+    rows.reverse_each.lazy.filter_map { |entry, basename| script_summary(entry, episodes_dir, basename) }
+      .first(count).reverse
   end
 
   # Remove a specific entry by date and suffix index (0-based slot: "" → 0,
@@ -141,6 +155,24 @@ class EpisodeHistory
   end
 
   private
+
+  def script_summary(entry, episodes_dir, basename)
+    script = ScriptArtifact.read(File.join(episodes_dir, "#{basename}_script.json"))
+    segments = Array(script && script[:segments]).select { |s| s.is_a?(Hash) && s[:name].is_a?(String) }
+    return nil if segments.empty?
+
+    {date: entry["date"].to_s, title: script[:title].to_s,
+     segments: segments.map { |s| s[:name] }, closing: first_sentence(segments.last[:text])}
+  rescue SystemCallError, IOError # skippable: an unreadable file costs its row only
+    nil
+  end
+
+  def first_sentence(text)
+    flat = text.to_s.split.join(" ")
+    return nil if flat.empty?
+
+    (flat[/\A.+?[.!?](?=\s|\z)/] || flat)[0, CLOSING_MAX_CHARS]
+  end
 
   def stringify_language_keys(languages)
     languages.each_with_object({}) { |(k, v), h| h[k.to_s] = v }

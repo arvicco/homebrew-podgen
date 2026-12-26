@@ -215,6 +215,50 @@ class TestScriptAgent < Minitest::Test
     assert_includes prompt_text, "MUST cover every priority link"
   end
 
+  # --- length budget and recent episodes ---
+
+  def test_build_system_prompt_states_character_budget_from_target_length
+    agent = ScriptAgent.new(guidelines: "## Format\n- Target length: 11–13 minutes\n", script_path: @script_path)
+
+    base = agent.send(:build_system_prompt).first[:text]
+
+    assert_includes base, "LENGTH:"
+    assert_includes base, "9,200–10,900 characters (11–13 minutes)"
+    assert_includes base, "14.4 characters per second"
+  end
+
+  def test_build_system_prompt_without_target_length_has_no_budget
+    base = build_agent.send(:build_system_prompt).first[:text]
+
+    refute_includes base, "LENGTH:"
+    refute_includes base, "characters per second"
+  end
+
+  def test_build_system_prompt_lists_recent_closings_and_segments
+    recent = [
+      { date: "2026-12-23", title: "Miners Sell Into Strength", segments: ["News Brief", "Hashrate Climbs", "Closing"],
+        closing: "One prediction: fees stay low." },
+      { date: "2026-12-24", title: "ETF Week in Review", segments: ["News Brief", "ETF Flows"],
+        closing: "Watch the funding rate." }
+    ]
+    agent = ScriptAgent.new(guidelines: "Test guidelines", script_path: @script_path, recent_episodes: recent)
+
+    base = agent.send(:build_system_prompt).first[:text]
+
+    assert_includes base, "RECENT EPISODES"
+    assert_includes base, %(- 2026-12-23 "Miners Sell Into Strength" — segments: News Brief; Hashrate Climbs; Closing — closing began: "One prediction: fees stay low.")
+    assert_includes base, %(- 2026-12-24 "ETF Week in Review" — segments: News Brief; ETF Flows — closing began: "Watch the funding rate.")
+    assert_includes base, "Vary the closing"
+    assert_includes base, "This list is all you know of earlier episodes"
+    assert_includes base, "lead with what is new since that episode's date"
+  end
+
+  def test_build_system_prompt_without_recent_episodes_has_no_recent_block
+    base = build_agent.send(:build_system_prompt).first[:text]
+
+    refute_includes base, "RECENT EPISODES"
+  end
+
   def test_generate_returns_per_segment_sources
     agent = build_agent
     seg_sources = [MockSource.new("GPT-5 launches", "https://example.com/gpt5")]

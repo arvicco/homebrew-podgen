@@ -903,6 +903,50 @@ class TestScriptReviewer < Minitest::Test
     assert_includes prompt, "Tuesday"
   end
 
+  # --- check_spoken_length ---
+
+  LENGTH_GUIDELINES = "## Format\n- Target length: 11–13 minutes\n"
+
+  def length_reviewer(guidelines)
+    ScriptReviewer.new(date: @date, research_data: @research_data, guidelines: guidelines, logger: nil)
+  end
+
+  def script_of_chars(count)
+    make_script(segments: [{ name: "Opening", text: "a" * (count - 100) }, { name: "Wrap-Up", text: "b" * 100 }])
+  end
+
+  def test_check_spoken_length_over_budget_warns_with_count_and_budget
+    _, issues = length_reviewer(LENGTH_GUIDELINES).run_deterministic_checks(script_of_chars(12_345))
+
+    length_issues = issues.select { |i| i[:check] == "spoken_length" }
+    assert_equal 1, length_issues.length
+    issue = length_issues.first
+    assert_equal ScriptReviewer::WARNING, issue[:severity]
+    refute issue[:auto_fixed]
+    assert_includes issue[:message], "12,345"
+    assert_includes issue[:message], "9,200–10,900 characters (11–13 minutes)"
+  end
+
+  def test_check_spoken_length_under_budget_warns
+    _, issues = length_reviewer(LENGTH_GUIDELINES).run_deterministic_checks(script_of_chars(8_000))
+
+    length_issues = issues.select { |i| i[:check] == "spoken_length" }
+    assert_equal [ScriptReviewer::WARNING], length_issues.map { |i| i[:severity] }
+    assert_includes length_issues.first[:message], "8,000"
+  end
+
+  def test_check_spoken_length_within_budget_no_issue
+    _, issues = length_reviewer(LENGTH_GUIDELINES).run_deterministic_checks(script_of_chars(10_000))
+
+    assert_empty issues.select { |i| i[:check] == "spoken_length" }
+  end
+
+  def test_check_spoken_length_without_target_length_no_issue
+    _, issues = build_reviewer.run_deterministic_checks(script_of_chars(20_000))
+
+    assert_empty issues.select { |i| i[:check] == "spoken_length" }
+  end
+
   # --- normalize_url / urls_match? (characterization, private) ---
 
   def test_normalize_url_strips_scheme_trailing_slash_and_case
