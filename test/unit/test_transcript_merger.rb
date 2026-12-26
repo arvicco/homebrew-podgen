@@ -52,7 +52,77 @@ class TestTranscriptMerger < Minitest::Test
     assert_includes user_msg, "Japanese"
   end
 
+  # P34-4: the merge keeps what was spoken; the learner reads it against
+  # the audio, so the agreed reading stands and grammar is never corrected.
+  def test_reconcile_prompt_asks_for_the_agreed_reading_and_forbids_correcting_grammar
+    reconciler = build_reconciler
+    client = stub_client(reconciler, "x")
+
+    reconciler.reconcile({ "open" => "x", "groq" => "y" })
+    system = client.last_call[:system]
+
+    assert_includes system, "Where two or more engines agree on a word or phrase, that reading stands"
+    assert_includes system, "Fix a spelling only when another engine has that word spelled right"
+    assert_includes system, "Never correct grammar, word order or word choice"
+    refute_includes system, "best grammar"
+    refute_includes system, "Fix obvious grammar"
+    assert_includes system, "Divide text into paragraphs", "the formatting rules stay"
+    assert_includes system, "Remove STT artifacts", "tag removal stays"
+  end
+
+  def test_reconcile_prompt_carries_the_title_and_description_when_given
+    reconciler = build_reconciler
+    client = stub_client(reconciler, "x")
+
+    reconciler.reconcile({ "open" => "x", "groq" => "y" },
+      context: { title: "Kralj Matjaž", description: "Pravljica o kralju pod goro." })
+    user_msg = client.last_call[:messages].first[:content]
+
+    assert_includes user_msg, "Title: Kralj Matjaž"
+    assert_includes user_msg, "Description: Pravljica o kralju pod goro."
+    assert_operator user_msg.index("Kralj Matjaž"), :<, user_msg.index("=== Engine: open ===")
+  end
+
+  def test_reconcile_prompt_without_context_is_the_same_minus_the_context_block
+    texts = { "open" => "x", "groq" => "y" }
+    with = build_reconciler
+    with_client = stub_client(with, "x")
+    with.reconcile(texts, context: { title: "T", description: "D" })
+    without = build_reconciler
+    without_client = stub_client(without, "x")
+    without.reconcile(texts)
+
+    with_user = with_client.last_call[:messages].first[:content]
+    block = with_user[/\A=== Episode context.*?\n\n(?==== Engine)/m]
+    refute_nil block
+    assert_equal with_user.sub(block, ""), without_client.last_call[:messages].first[:content]
+    assert_equal with_client.last_call[:system], without_client.last_call[:system]
+  end
+
+  def test_reconcile_blank_context_adds_no_block
+    reconciler = build_reconciler
+    client = stub_client(reconciler, "x")
+
+    reconciler.reconcile({ "open" => "x", "groq" => "y" }, context: { title: " ", description: nil })
+
+    assert client.last_call[:messages].first[:content].start_with?("=== Engine: open ===")
+  end
+
   # --- cleanup ---
+
+  def test_cleanup_prompt_forbids_correcting_grammar_and_carries_context
+    reconciler = build_reconciler
+    client = stub_client(reconciler, "raw text")
+
+    reconciler.cleanup("raw text", context: { title: "Kralj Matjaž", description: "Pravljica." })
+    system = client.last_call[:system]
+    user_msg = client.last_call[:messages].first[:content]
+
+    assert_includes system, "Never correct grammar, word order or word choice"
+    refute_includes system, "Fix obvious grammar"
+    assert_includes user_msg, "Title: Kralj Matjaž"
+    assert_includes user_msg, "Description: Pravljica."
+  end
 
   def test_cleanup_returns_text
     reconciler = build_reconciler

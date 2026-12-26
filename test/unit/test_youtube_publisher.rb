@@ -595,6 +595,32 @@ class TestYouTubePublisher < Minitest::Test
     assert File.exist?(File.join(@episodes_dir, "#{base}_timestamps.json"))
   end
 
+  # P34-4: the re-transcription's cleanup sees the episode's title and description.
+  def test_upload_episode_retranscription_hands_title_and_description_to_the_merge
+    base = "ep-2026-01-15"
+    seed_ep(base)
+    config = stub_config(youtube_enabled: true)
+    config.transcription_engines = %w[groq]
+    passed = nil
+    manager = Object.new
+    manager.define_singleton_method(:transcribe) do |_path, captions: nil, context: nil|
+      passed = context
+      {text: "g", segments: [{start: 0.0, end: 1.0, text: "g"}]}
+    end
+    skipped = Struct.new(:status, :message).new(:no_api_key, "")
+
+    Transcription::EngineManager.stub(:new, ->(**) { manager }) do
+      SubtitleReconciliationRunner.stub(:run, ->(**) { skipped }) do
+        capture_io do
+          build_publisher(config: config, uploader: stub_uploader)
+            .upload_episode(ep_hash(base), metadata: {title: "Hash Title", description: "Hash Desc"})
+        end
+      end
+    end
+
+    assert_equal({title: "Hash Title", description: "Hash Desc"}, passed)
+  end
+
   def test_upload_episode_caller_metadata_wins_over_transcript_file
     seed_ep("ep-2026-01-15")
     uploader = stub_uploader

@@ -39,8 +39,10 @@ class TestCharacterizationReconcilers < Minitest::Test
     assert_equal %i[cleanup reconcile], Transcription::TranscriptMerger.public_instance_methods(false).sort
     assert_equal [[:key, :language], [:key, :logger]],
       Transcription::TranscriptMerger.instance_method(:initialize).parameters
-    assert_equal [[:req, :transcripts]], Transcription::TranscriptMerger.instance_method(:reconcile).parameters
-    assert_equal [[:req, :text], [:key, :captions]], Transcription::TranscriptMerger.instance_method(:cleanup).parameters
+    # P34-4: context: (the episode's title and description) is additive.
+    assert_equal [[:req, :transcripts], [:key, :context]], Transcription::TranscriptMerger.instance_method(:reconcile).parameters
+    assert_equal [[:req, :text], [:key, :captions], [:key, :context]],
+      Transcription::TranscriptMerger.instance_method(:cleanup).parameters
     assert_equal 3, Transcription::TranscriptMerger::MAX_RETRIES
   end
 

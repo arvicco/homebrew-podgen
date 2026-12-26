@@ -1055,6 +1055,24 @@ class TestLanguagePipeline < Minitest::Test
     assert_empty Dir.children(@episodes_dir)
   end
 
+  # P34-4: the merge sees the episode's title and description.
+  def test_transcribe_audio_hands_the_episode_title_and_description_to_the_merge
+    pipeline = build_pipeline(config: StubConfig.new(**@config.to_h.merge(transcription_engines: %w[open groq])))
+    pipeline.instance_variable_set(:@episode, { title: "Kralj Matjaž", description: "Pravljica." })
+    passed = nil
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |_path, captions: nil, context: nil|
+      passed = context
+      { all: { "open" => { text: "o" } }, errors: {}, reconciled: "merged", primary: { text: "o" } }
+    end
+
+    Transcription::EngineManager.stub(:new, fake_manager) do
+      pipeline.send(:transcribe_audio, "/fake/audio.mp3")
+    end
+
+    assert_equal({ title: "Kralj Matjaž", description: "Pravljica." }, passed)
+  end
+
   def test_log_completion_with_warnings_shows_warning_marker
     pipeline = build_pipeline
     pipeline.instance_variable_set(:@pipeline_start, Time.now - 1)

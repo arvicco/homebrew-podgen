@@ -32,20 +32,21 @@ module Transcription
     # Comparison mode (2+ engines): returns { primary:, all: { "open" => {...}, ... }, errors: {}, reconciled:, models: }
     # models: { code => the engine's model id } for every engine asked (P34-1)
     # Optional captions: plain text from YouTube auto-captions (used as reference)
-    def transcribe(audio_path, captions: nil)
+    # Optional context: { title:, description: } of the episode, for the merge (P34-4)
+    def transcribe(audio_path, captions: nil, context: nil)
       if @engine_codes.length == 1
         result = run_engine(@engine_codes.first, audio_path)
-        result[:cleaned] = run_cleanup(result[:text], captions: captions)
+        result[:cleaned] = run_cleanup(result[:text], captions: captions, context: context)
         result[:models] = @models.dup
         result
       else
-        transcribe_comparison(audio_path, captions: captions)
+        transcribe_comparison(audio_path, captions: captions, context: context)
       end
     end
 
     private
 
-    def transcribe_comparison(audio_path, captions: nil)
+    def transcribe_comparison(audio_path, captions: nil, context: nil)
       results = {}
       errors = {}
       lock = Mutex.new
@@ -94,7 +95,7 @@ module Transcription
 
       if texts.size >= 2
         begin
-          comparison[:reconciled] = build_reconciler.reconcile(texts)
+          comparison[:reconciled] = build_reconciler.reconcile(texts, context: context)
         rescue => e
           # skippable: the caller raises when no reconciled text results.
           log_warning("Reconciliation failed (non-fatal): #{e.class}: #{e.message}")
@@ -130,8 +131,8 @@ module Transcription
       nil
     end
 
-    def run_cleanup(text, captions: nil)
-      build_reconciler.cleanup(text, captions: captions)
+    def run_cleanup(text, captions: nil, context: nil)
+      build_reconciler.cleanup(text, captions: captions, context: context)
     rescue => e
       # skippable: the raw engine transcript stands in for the cleaned one.
       log_warning("Cleanup failed (non-fatal): #{e.class}: #{e.message}")

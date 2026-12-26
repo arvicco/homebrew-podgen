@@ -225,7 +225,8 @@ class YouTubePublisher
     end
 
     title, description = episode_metadata(ep, metadata)
-    srt_path = prepare_subtitles(ep, timestamps_authoritative: timestamps_authoritative)
+    srt_path = prepare_subtitles(ep, timestamps_authoritative: timestamps_authoritative,
+      context: {title: title, description: description})
 
     video_error = ensure_video(ep, cover_path, video_path)
     if video_error
@@ -398,11 +399,11 @@ class YouTubePublisher
     [title, description]
   end
 
-  def prepare_subtitles(ep, timestamps_authoritative: false)
+  def prepare_subtitles(ep, timestamps_authoritative: false, context: nil)
     episodes_dir = @config.episodes_dir
     ts_path = File.join(episodes_dir, "#{ep[:base_name]}_timestamps.json")
     unless timestamps_authoritative
-      retranscribe_for_timestamps(ep[:mp3_path], ts_path, ep[:base_name]) unless File.exist?(ts_path)
+      retranscribe_for_timestamps(ep[:mp3_path], ts_path, ep[:base_name], context: context) unless File.exist?(ts_path)
       reconcile_subtitles_if_needed(ts_path, ep[:transcript_path]) if File.exist?(ts_path)
     end
     srt_path = File.join(episodes_dir, "#{ep[:base_name]}.srt")
@@ -456,7 +457,7 @@ class YouTubePublisher
     end
   end
 
-  def retranscribe_for_timestamps(mp3_path, ts_path, base_name)
+  def retranscribe_for_timestamps(mp3_path, ts_path, base_name, context: nil)
     language = @config.transcription_language
     unless language
       puts "  ⚠ #{base_name}: no transcription language configured, skipping subtitles" unless quiet?
@@ -479,7 +480,7 @@ class YouTubePublisher
       language: language,
       target_language: @config.target_language
     )
-    result = manager.transcribe(mp3_path)
+    result = manager.transcribe(mp3_path, context: context)
     keep_engine_record(result, engine_code, base_name)
     segments, engine_code = TimestampPersister.extract_segments(result, engine_codes: [engine_code], language: language)
 

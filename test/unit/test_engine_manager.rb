@@ -25,7 +25,7 @@ end
 
 # Mock reconciler
 class MockReconciler
-  attr_reader :reconcile_called, :cleanup_called, :last_texts
+  attr_reader :reconcile_called, :cleanup_called, :last_texts, :last_context
 
   def initialize(reconcile_result: "reconciled text", cleanup_result: "cleaned text", reconcile_error: nil, cleanup_error: nil)
     @reconcile_result = reconcile_result
@@ -36,15 +36,17 @@ class MockReconciler
     @cleanup_called = false
   end
 
-  def reconcile(texts)
+  def reconcile(texts, context: nil)
     @reconcile_called = true
     @last_texts = texts
+    @last_context = context
     raise @reconcile_error if @reconcile_error
     @reconcile_result
   end
 
-  def cleanup(text, captions: nil)
+  def cleanup(text, captions: nil, context: nil)
     @cleanup_called = true
+    @last_context = context
     raise @cleanup_error if @cleanup_error
     @cleanup_result
   end
@@ -194,6 +196,30 @@ class TestEngineManager < Minitest::Test
     assert_equal({ "groq" => "model-g" }, output[:models])
   end
 
+  # P34-4: the episode's title and description reach the merge.
+  def test_comparison_mode_passes_context_to_reconcile
+    manager = build_manager(%w[open groq])
+    stub_engine(manager, "open", MockTranscriptionEngine.new(result: { text: "o" }))
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g" }))
+    reconciler = MockReconciler.new
+    stub_reconciler(manager, reconciler)
+
+    manager.transcribe("/fake.mp3", context: { title: "T", description: "D" })
+
+    assert_equal({ title: "T", description: "D" }, reconciler.last_context)
+  end
+
+  def test_single_engine_passes_context_to_cleanup
+    manager = build_manager(["groq"])
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g", segments: [] }))
+    reconciler = MockReconciler.new
+    stub_reconciler(manager, reconciler)
+
+    manager.transcribe("/fake.mp3", context: { title: "T", description: "D" })
+
+    assert_equal({ title: "T", description: "D" }, reconciler.last_context)
+  end
+
   def test_real_engines_expose_their_configured_model
     saved = ENV.to_h.slice("OPENAI_API_KEY", "GROQ_API_KEY", "ELEVENLABS_API_KEY")
     %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { ENV[it] ||= "test-key" }
@@ -318,7 +344,7 @@ class TestEngineManager < Minitest::Test
     cleanup_called_with_captions = nil
 
     mock_reconciler = Object.new
-    mock_reconciler.define_singleton_method(:cleanup) do |text, captions: nil|
+    mock_reconciler.define_singleton_method(:cleanup) do |text, captions: nil, context: nil|
       cleanup_called_with_captions = captions
       "cleaned"
     end

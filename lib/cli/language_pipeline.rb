@@ -1328,7 +1328,8 @@ module PodgenCLI
         logger: logger,
         **held
       )
-      result = manager.transcribe(audio_path, captions: captions)
+      context = {title: @episode&.dig(:title), description: @episode&.dig(:description)}
+      result = manager.transcribe(audio_path, captions: captions, context: context)
       @engine_record = Transcription::EngineTranscripts.record(result, engine_codes)
 
       if engine_codes.length > 1

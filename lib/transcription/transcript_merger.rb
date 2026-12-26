@@ -33,22 +33,25 @@ module Transcription
     # Multi-engine: reconcile 2+ transcripts sentence by sentence
     # Input: { "open" => "text...", "elab" => "text..." }
     # Output: reconciled text string
-    def reconcile(transcripts)
+    # context: optional { title:, description: } of the episode (P34-4),
+    # shown to the model for names and setting, never part of the transcript
+    def reconcile(transcripts, context: nil)
       raise ArgumentError, "Need 2+ transcripts to reconcile" if transcripts.size < 2
 
       log("Reconciling #{transcripts.size} engine transcripts with #{@model}")
       sources = transcripts.respond_to?(:values) ? transcripts.values : transcripts.map(&:to_s)
-      guarded_call(reconcile_system_prompt, reconcile_user_prompt(transcripts), sources)
+      guarded_call(reconcile_system_prompt, context_block(context) + reconcile_user_prompt(transcripts), sources)
     end
 
-    # Single-engine: clean up grammar, fix obvious errors, regularize punctuation
+    # Single-engine: keep the spoken words, remove artifacts, regularize punctuation
     # Input: raw transcript text string
     # Output: cleaned text string
-    def cleanup(text, captions: nil)
+    def cleanup(text, captions: nil, context: nil)
       raise ArgumentError, "Text is empty" if text.to_s.strip.empty?
 
       log("Cleaning up transcript with #{@model}")
-      guarded_call(cleanup_system_prompt, cleanup_user_prompt(text, captions: captions), [text, captions])
+      guarded_call(cleanup_system_prompt, context_block(context) + cleanup_user_prompt(text, captions: captions),
+        [text, captions])
     end
 
     private
@@ -143,13 +146,15 @@ module Transcription
       end
     end
 
-    # Shared cleanup rules applied to both modes
+    # Shared cleanup rules applied to both modes. The transcript is read
+    # against the audio, so it keeps what was spoken (P34-4): no correction
+    # of grammar or word choice, dialect and old or childish forms kept.
     CLEANUP_RULES = <<~RULES
-      - Fix obvious grammar and spelling errors
+      - Never correct grammar, word order or word choice; keep dialect, regional, archaic, colloquial and children's forms exactly as spoken — the reader follows the text while listening to the audio
       - Regularize punctuation (proper sentence endings, quotation marks, dashes)
       - Remove hallucination artifacts: repeated phrases, nonsense text, filler artifacts
       - Remove STT artifacts like "[glazba]", "[music]", "[applause]" or similar tags
-      - Do NOT change the meaning or rephrase sentences — only fix errors and clean up
+      - Do NOT change the meaning, rephrase sentences or replace a word with a more standard one
       - Do NOT add content that isn't in the original
       - Preserve the original language — do NOT translate into English or any other language
       - Output ONLY the cleaned transcript text — no commentary, no headers, no engine labels
@@ -170,13 +175,15 @@ module Transcription
 
     def reconcile_system_prompt
       <<~PROMPT
-        You are a transcript reconciliation expert. You receive transcripts of the same audio from multiple speech-to-text engines. Your job is to produce the single best transcript.
+        You are a transcript reconciliation expert. You receive transcripts of the same audio from multiple speech-to-text engines. Your job is to write down what was actually spoken, as faithfully as the engines allow — not a corrected or more standard version of it.
 
         Reconciliation rules:
-        - Compare the transcripts sentence by sentence
-        - For each sentence, pick the best rendering (best grammar, most accurate words, most natural phrasing)
+        - Compare the transcripts sentence by sentence and word by word
+        - Where two or more engines agree on a word or phrase, that reading stands, even when it looks ungrammatical, dialectal, archaic or unusual
+        - Where all engines differ, prefer the reading that fits the names in the episode's title and description (when given) and the surrounding story; otherwise the reading closest to what the engines share
+        - Fix a spelling only when another engine has that word spelled right; never write a form that no engine wrote
         - If a sentence appears in only one engine and looks like a hallucination (repetitive, nonsensical, or out of context), omit it
-        - If a "captions" source is included, it contains auto-generated YouTube captions — these are lower quality (no punctuation, timing artifacts, possible errors) but can help as a tiebreaker when STT engines disagree on a word or phrase
+        - If a "captions" source is included, it contains auto-generated YouTube captions — these are lower quality (no punctuation, timing artifacts, possible errors) but can help as a tiebreaker when STT engines disagree on a word or phrase; they never outvote two engines that agree
 
         Cleanup rules:
         #{CLEANUP_RULES}
@@ -194,18 +201,30 @@ module Transcription
 
         ---
 
-        Reconcile these #{transcripts.size} transcripts of the same #{@language} audio into a single best transcript.
+        Reconcile these #{transcripts.size} transcripts of the same #{@language} audio into one transcript of what was spoken.
         Format with paragraphs and uniform dialog markers. Only output the transcript text, nothing else.
       INSTRUCTIONS
+    end
+
+    # The episode's title and description ahead of the transcripts; "" when
+    # neither is given, so the prompt is otherwise the same (P34-4).
+    def context_block(context)
+      lines = { "Title" => context&.dig(:title), "Description" => context&.dig(:description) }
+        .filter_map { |label, value| "#{label}: #{value.to_s.strip}" unless value.to_s.strip.empty? }
+      return "" if lines.empty?
+
+      "=== Episode context (for names and setting only; not part of the transcript, do not output it) ===\n" \
+        "#{lines.join("\n")}\n\n"
     end
 
     # --- Single-engine cleanup ---
 
     def cleanup_system_prompt
       <<~PROMPT
-        You are a transcript cleanup expert. You receive a raw transcript from a speech-to-text engine. Your job is to produce a clean, polished version.
+        You are a transcript cleanup expert. You receive a raw transcript from a speech-to-text engine. Your job is to produce a clean version that keeps the words as they were spoken.
 
         Rules:
+        - Fix a spelling only when the episode's title and description (when given) or the captions show that word spelled right; otherwise leave each word as the engine wrote it
         #{CLEANUP_RULES}
         Formatting rules:
         #{FORMATTING_RULES}
