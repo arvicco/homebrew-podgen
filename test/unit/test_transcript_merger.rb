@@ -253,18 +253,15 @@ class TestTranscriptMerger < Minitest::Test
     end
   end
 
-  def test_reconcile_edge_paragraph_equal_to_the_description_is_dropped_after_a_reask
+  # An edge paragraph equal to the description is judged like any other,
+  # by the engines' words: no rule of its own, no second call.
+  def test_reconcile_edge_paragraph_equal_to_the_description_is_judged_by_the_engines_words
     merger = build_reconciler
-    logger = WarnLogger.new
-    merger.instance_variable_set(:@logger, logger)
-    client = seq_client(merger, ["#{STORY}\n\n#{DESCRIPTION}"] * 2)
+    answer = "#{STORY}\n\n#{DESCRIPTION}"
+    client = seq_client(merger, [answer])
 
-    result = merger.reconcile({ "open" => ENGINE_A, "groq" => ENGINE_B }, context: CONTEXT)
-
-    assert_equal STORY, result
-    assert_equal 2, client.calls.size
-    assert_equal 1, logger.warnings.size
-    assert_match(/dropped 1 commentary paragraph/, logger.warnings.first)
+    assert_equal answer, merger.reconcile({ "open" => ENGINE_A, "groq" => ENGINE_B }, context: CONTEXT)
+    assert_equal 1, client.calls.size
   end
 
   def test_reconcile_edge_paragraph_equal_to_the_description_an_engine_heard_is_kept
@@ -278,12 +275,31 @@ class TestTranscriptMerger < Minitest::Test
     assert_equal 1, client.calls.size
   end
 
-  def test_cleanup_edge_paragraph_equal_to_the_description_is_dropped_after_a_reask
+  # A feed can use the story's opening as its description. The name rule
+  # then respells a misheard name from it, so the opening equals the
+  # description while no engine holds it word for word: still story text.
+  def test_reconcile_opening_equal_to_the_description_with_a_respelled_name_is_kept
+    opening = "Nekoč je živela deklica Pirina, ki je imela rada gozd in ptice."
+    rest = "Vsako jutro je šla k potoku in poslušala žabe."
+    engines = { "open" => "#{opening.sub("Pirina", "Pyrina")} #{rest}",
+                "groq" => "#{opening.sub("Pirina", "Birina")} #{rest}" }
     merger = build_reconciler
-    client = seq_client(merger, ["#{DESCRIPTION}\n\n#{STORY}"] * 2)
+    answer = "#{opening}\n\n#{rest}"
+    client = seq_client(merger, [answer])
 
-    assert_equal STORY, merger.cleanup(ENGINE_A, context: CONTEXT)
-    assert_equal 2, client.calls.size
+    result = merger.reconcile(engines, context: { title: "Pirina", description: opening })
+
+    assert_equal answer, result
+    assert_equal 1, client.calls.size
+  end
+
+  def test_cleanup_edge_paragraph_equal_to_the_description_is_judged_by_the_engines_words
+    merger = build_reconciler
+    answer = "#{DESCRIPTION}\n\n#{STORY}"
+    client = seq_client(merger, [answer])
+
+    assert_equal answer, merger.cleanup(ENGINE_A, context: CONTEXT)
+    assert_equal 1, client.calls.size
   end
 
   def test_cleanup_edge_paragraph_equal_to_the_description_the_engine_heard_is_kept

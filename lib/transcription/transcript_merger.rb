@@ -40,7 +40,7 @@ module Transcription
 
       log("Reconciling #{transcripts.size} engine transcripts with #{@model}")
       sources = transcripts.respond_to?(:values) ? transcripts.values : transcripts.map(&:to_s)
-      guarded_call(reconcile_system_prompt, context_block(context) + reconcile_user_prompt(transcripts), sources, context)
+      guarded_call(reconcile_system_prompt, context_block(context) + reconcile_user_prompt(transcripts), sources)
     end
 
     # Single-engine: keep the spoken words, remove artifacts, regularize punctuation
@@ -51,7 +51,7 @@ module Transcription
 
       log("Cleaning up transcript with #{@model}")
       guarded_call(cleanup_system_prompt, context_block(context) + cleanup_user_prompt(text, captions: captions),
-        [text, captions], context)
+        [text, captions])
     end
 
     private
@@ -62,16 +62,16 @@ module Transcription
     # Never raises: an answer that would lose every paragraph is returned
     # whole, counted. Skipped for languages written without spaces, whose
     # words cannot be compared token by token.
-    def guarded_call(system, user_content, sources, context = nil)
+    def guarded_call(system, user_content, sources)
       text = call_api(system, user_content)
       return text if unspaced_language?
 
-      lead, trail = commentary_edges(text, sources, context)
+      lead, trail = commentary_edges(text, sources)
       return text if lead.zero? && trail.zero?
 
       log("Answer opens or closes with commentary; asking once more")
       text = call_api(system, user_content + COMMENTARY_REASK)
-      lead, trail = commentary_edges(text, sources, context)
+      lead, trail = commentary_edges(text, sources)
       return text if lead.zero? && trail.zero?
 
       paragraphs = split_paragraphs(text)
@@ -86,38 +86,22 @@ module Transcription
     end
 
     # [leading, trailing] counts of commentary paragraphs; only the edges are
-    # examined, never the middle. context: the episode's title and
-    # description; an edge equal to the description is commentary too (P34-4).
-    def commentary_edges(text, sources, context = nil)
+    # examined, never the middle. The episode context plays no part: a
+    # paragraph is judged by the engines' words alone.
+    def commentary_edges(text, sources)
       vocab = sources.compact.flat_map { |s| normalized_words(s) }.to_set
-      echo = echo_check(sources, context)
       paragraphs = split_paragraphs(text)
-      lead = paragraphs.take_while { |p| commentary?(p, vocab, echo) }.size
+      lead = paragraphs.take_while { |p| commentary?(p, vocab) }.size
       rest = paragraphs.drop(lead)
-      trail = rest.reverse.take_while { |p| commentary?(p, vocab, echo) }.size
+      trail = rest.reverse.take_while { |p| commentary?(p, vocab) }.size
       [lead, trail]
     end
 
-    def commentary?(paragraph, vocab, echo = nil)
-      return true if echo&.call(paragraph)
-
+    def commentary?(paragraph, vocab)
       words = normalized_words(paragraph)
       return false if words.size < COMMENTARY_MIN_WORDS
 
       words.count { |w| vocab.include?(w) }.fdiv(words.size) < COMMENTARY_OVERLAP
-    end
-
-    # A paragraph that, normalised, equals the whole description, when the
-    # description has COMMENTARY_MIN_WORDS words or more and no engine's
-    # text holds it word for word. nil when there is no such description.
-    def echo_check(sources, context)
-      words = normalized_words(context&.dig(:description))
-      return nil if words.size < COMMENTARY_MIN_WORDS
-
-      description = words.join(" ")
-      return nil if sources.compact.any? { " #{normalized_words(it).join(" ")} ".include?(" #{description} ") }
-
-      ->(paragraph) { normalized_words(paragraph).join(" ") == description }
     end
 
     # @language is a code (ja, zh-CN) or a name (Japanese).
