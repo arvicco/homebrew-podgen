@@ -608,6 +608,30 @@ class TestSiteGenerator < Minitest::Test
     refute_includes index, "&amp;amp;"
   end
 
+  def test_hidden_durations_are_not_probed
+    create_mp3("mypod-2026-01-15.mp3")
+    write_history([{ "date" => "2026-01-15", "title" => "Test" }])
+    probed = []
+    @probe = ->(path) {
+      probed << path
+      90.0
+    }
+
+    build_generator(site_config: { show_duration: false }).generate
+
+    assert_empty probed
+  end
+
+  def test_length_under_a_second_is_not_shown
+    create_mp3("mypod-2026-01-15.mp3")
+    write_history([{ "date" => "2026-01-15", "title" => "Test" }])
+
+    build_generator.generate # the probe fails (see #run); the file is too small to estimate
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    refute_includes index, "0:00"
+  end
+
   def test_generate_hides_duration
     create_mp3("mypod-2026-01-15.mp3")
     write_history([{ "date" => "2026-01-15", "title" => "Test", "duration" => 90.0 }])
@@ -1179,7 +1203,7 @@ class TestSiteGenerator < Minitest::Test
       <li class="episode-item">
         <a href="episodes/mypod-2026-01-03.html"><img class="episode-thumb" src="episodes/mypod-2026-01-03_cover.jpg" alt=""></a>
         <div class="episode-content">
-          <div class="episode-meta">January 03, 2026 &middot; 0:00 <select class="speed-selector"></select></div>
+          <div class="episode-meta">January 03, 2026 <select class="speed-selector"></select></div>
           <a class="episode-title" href="episodes/mypod-2026-01-03.html">Episode 3</a>
           <audio controls preload="metadata" src="https://ex.com/pod/episodes/mypod-2026-01-03.mp3"></audio>
         </div>
