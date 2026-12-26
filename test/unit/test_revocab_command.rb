@@ -175,6 +175,31 @@ class TestRevocabCommand < Minitest::Test
     assert_includes errors.first, "no words"
   end
 
+  # A parsed empty array, or entries all below the cutoff, is a real answer:
+  # the stored section is cleared, not kept.
+  def test_process_transcript_clears_stored_section_on_a_parsed_empty_array
+    assert_classify_answer_clears_section("[]")
+  end
+
+  def test_process_transcript_clears_stored_section_when_every_entry_is_below_cutoff
+    assert_classify_answer_clears_section(%([{"word":"miza","lemma":"miza","level":"A1","pos":"noun"}]))
+  end
+
+  def assert_classify_answer_clears_section(answer)
+    path = write_transcript("testpod-2026-03-10", body: "He **razglasil** it.", vocab: <<~VOCAB)
+      - **razglasiti** (C1 verb) — to announce
+    VOCAB
+
+    result = Tell::Hunspell.stub(:supports?, false) do
+      build_command("testpod").send(:process_transcript, path, annotator: classifier_answering(answer),
+        language: "sl", cutoff: "B2", known_lemmas: Set.new, max: nil, filters: {}, logger: stub_logger)
+    end
+
+    assert_equal :annotated, result
+    refute_includes File.read(path), "## Vocabulary"
+    assert_includes File.read(path), "He razglasil it."
+  end
+
   def test_process_transcript_without_stored_section_accepts_an_empty_classify
     path = write_transcript("testpod-2026-03-10", body: "Plain text.")
 

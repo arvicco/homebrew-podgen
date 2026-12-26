@@ -28,8 +28,9 @@ class VocabularyAnnotator
   PHRASE_BOUNDARY = /(?<=[.!?,;:—–\n])/
 
   # Raised by annotate(require_classified: true) when the classify step
-  # yields no entries (an answer without an array, nothing salvaged, or a
-  # second refusal), so a caller holding a stored section keeps it.
+  # failed (an answer without an array, nothing salvaged, or a second
+  # refusal; chunked: every chunk), so a caller holding a stored section
+  # keeps it. A parsed empty array is a result, not a failure.
   class EmptyClassification < RuntimeError; end
 
   def initialize(api_key, model: nil, logger: nil)
@@ -44,8 +45,8 @@ class VocabularyAnnotator
   # cache: a VocabCache — cached lemmas skip the enrichment call (per target
   # language); new enrichments are stored and the cache saved once.
   # episode: the basename recorded as a new cache entry's first_seen.
-  # require_classified: an empty classify result raises EmptyClassification
-  # instead of returning an empty section.
+  # require_classified: a failed classify raises EmptyClassification instead
+  # of returning an empty section.
   # ledger: a VocabLedger — lemmas it does not allow (spaced re-exposure) are
   # dropped, except include_words.
   def annotate(text, language:, cutoff:, known_lemmas: Set.new, max: nil, filters: {}, include_words: Set.new, target_language: "English", target_languages: nil,
@@ -80,7 +81,11 @@ class VocabularyAnnotator
     includes = include_words.map { it.to_s.downcase }
     exempt_words = (key_terms + includes).uniq
     entries = classify_words(text, language, cutoff, filters, exempt_words, includes: includes)
-    raise EmptyClassification, "vocabulary classification returned no words" if require_classified && entries.empty?
+    if entries.nil?
+      raise EmptyClassification, "vocabulary classification failed; no words" if require_classified
+
+      entries = []
+    end
     entries = sanitize_script(entries, language)
     entries = dedup_by_lemma(entries, exempt_words.to_set)
     mark_key_entries!(entries, key_terms)
@@ -180,6 +185,8 @@ class VocabularyAnnotator
   # hitting max_tokens on the response. ~4000 chars ≈ ~1000 tokens input.
   CHUNK_THRESHOLD = 4000
 
+  # Returns the entries, or nil when classification failed (no answer to
+  # parse) — distinct from a parsed answer with no entries ([]).
   def classify_words(text, language, cutoff, filters = {}, key_terms = [], includes: [])
     if text.length > CHUNK_THRESHOLD
       return classify_chunked(text, language, cutoff, filters, key_terms, includes: includes)
@@ -201,12 +208,13 @@ class VocabularyAnnotator
     rescue AnthropicClient::RefusalError
       log_warning("vocabulary classification refused#{" " + part if part}; " \
         "its words are missing from the section")
-      []
+      nil
     end
   end
 
   # A chunk whose answer salvages nothing is a counted warning while another
-  # chunk returned entries; when none did, its parse error is raised.
+  # chunk answered; when every chunk failed, a parse error is raised, or nil
+  # returned when none was a parse error.
   def classify_chunked(text, language, cutoff, filters, key_terms = [], includes: [])
     chunks = split_into_chunks(text)
     return classify_or_skip(text, language, cutoff, filters, key_terms, includes: includes) if chunks.length < 2
@@ -221,7 +229,11 @@ class VocabularyAnnotator
     end
     results = threads.map(&:value)
     failed = results.each_index.select { results[it].is_a?(JSON::ParserError) }
-    raise results[failed.first] if failed.any? && results.none? { it.is_a?(Array) && !it.empty? }
+    if results.none?(Array)
+      raise results[failed.first] if failed.any?
+
+      return nil
+    end
 
     failed.each do |i|
       log_warning("Classification response malformed for chunk #{i + 1} of #{chunks.length} " \
@@ -274,7 +286,7 @@ class VocabularyAnnotator
         log_warning("Classification response held no JSON array; no vocabulary for this text") unless json_str
       end
 
-      return [] unless json_str
+      return nil unless json_str
 
       entries = parse_salvaging(json_str, raw, "Classification", raise_if_empty: true)
 

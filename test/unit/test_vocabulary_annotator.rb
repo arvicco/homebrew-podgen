@@ -65,11 +65,23 @@ class TestVocabularyAnnotator < Minitest::Test
     end
   end
 
-  def test_annotate_require_classified_raises_on_an_empty_classify
-    stub_classify_empty do
+  def test_annotate_require_classified_raises_on_a_failed_classify
+    @annotator.stub(:classify_words, nil) do
       assert_raises(VocabularyAnnotator::EmptyClassification) do
         @annotator.annotate("hello", language: "English", cutoff: "B1", require_classified: true)
       end
+    end
+  end
+
+  def test_annotate_require_classified_accepts_a_parsed_empty_classify
+    stub_classify_empty do
+      assert_equal ["hello", ""], @annotator.annotate("hello", language: "English", cutoff: "B1", require_classified: true)
+    end
+  end
+
+  def test_annotate_failed_classify_without_require_classified_is_an_empty_section
+    @annotator.stub(:classify_words, nil) do
+      assert_equal ["hello", ""], @annotator.annotate("hello", language: "English", cutoff: "B1")
     end
   end
 
@@ -739,7 +751,7 @@ class TestVocabularyAnnotator < Minitest::Test
     annotator = VocabularyAnnotator.new("test-key", model: "m", logger: logger)
     annotator.instance_variable_get(:@client).stub(:messages, fake_messages) do
       2.times { assert_equal [], annotator.send(:call_enrich_api, [{ lemma: "w" }], language: "sl", target_language: "Russian", filters: {}) }
-      2.times { assert_equal [], annotator.send(:classify_single, "Besedilo.", "sl", "B1") }
+      2.times { assert_nil annotator.send(:classify_single, "Besedilo.", "sl", "B1") }
     end
 
     assert_equal 4, warnings.size, warnings.inspect
@@ -782,10 +794,10 @@ class TestVocabularyAnnotator < Minitest::Test
     refute_equal "claude-sonnet-4-6", stronger
   end
 
-  def test_classify_words_single_text_refused_twice_returns_empty_with_warning
+  def test_classify_words_single_text_refused_twice_returns_nil_with_warning
     annotator, warnings, calls = refusal_annotator { |_text, _model| :refuse }
 
-    assert_equal [], annotator.send(:classify_words, "Kratko besedilo.", "sl", "B1")
+    assert_nil annotator.send(:classify_words, "Kratko besedilo.", "sl", "B1")
 
     assert_equal 2, calls.size
     assert_equal 1, warnings.size, warnings.inspect
@@ -1864,6 +1876,27 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_equal ["drugi"], entries.map { it[:lemma] }
     assert_equal 1, warnings.size, warnings.inspect
     assert_match(/chunk 1 of 2/, warnings.first)
+  end
+
+  def test_classify_words_parsed_empty_chunk_beside_a_failed_chunk_is_an_empty_result
+    annotator, warnings, _requests = scripted_annotator do |_system, content|
+      content.include?("PRVI") ? "[{bad}]" : "[]"
+    end
+
+    assert_equal [], annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+    assert_equal 1, warnings.size, warnings.inspect
+  end
+
+  def test_classify_words_every_chunk_without_an_array_returns_nil
+    annotator, _warnings, _requests = scripted_annotator { |_system, _content| "No list." }
+
+    assert_nil annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+  end
+
+  def test_classify_words_every_chunk_parsed_empty_returns_an_empty_array
+    annotator, _warnings, _requests = scripted_annotator { |_system, _content| "[]" }
+
+    assert_equal [], annotator.send(:classify_words, two_chunk_text, "sl", "B1")
   end
 
   def test_classify_words_every_chunk_with_nothing_salvaged_raises
