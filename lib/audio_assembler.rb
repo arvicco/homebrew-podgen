@@ -9,7 +9,8 @@ require_relative "loggable"
 class AudioAssembler
   include Loggable
   SAMPLE_RATE = 44_100
-  BITRATE = "192k"
+  BITRATE = "192k" # the language pipeline, and the default
+  NEWS_BITRATE = "128k" # the news pipeline (Voicer); its TTS voices arrive at 128 kbps
   TARGET_LUFS = -16
   TRUE_PEAK = -1.5
   LRA = 11
@@ -38,8 +39,9 @@ class AudioAssembler
     nil
   end
 
-  def initialize(logger: nil)
+  def initialize(logger: nil, bitrate: BITRATE)
     @logger = logger
+    @bitrate = bitrate
     @root = File.expand_path("..", __dir__)
     @duration_cache = {}
     verify_ffmpeg!
@@ -102,7 +104,7 @@ class AudioAssembler
       "-i", input_path,
       "-t", duration_seconds.to_s,
       "-af", "afade=t=out:st=#{fade_start}:d=#{fade_duration},aresample=#{SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=mono",
-      "-c:a", "libmp3lame", "-b:a", BITRATE,
+      "-c:a", "libmp3lame", "-b:a", @bitrate,
       "-ar", SAMPLE_RATE.to_s,
       "-y", output_path
     ]
@@ -125,7 +127,7 @@ class AudioAssembler
       "-i", input_path,
       "-af", [*fades, "aresample=#{SAMPLE_RATE}", "aformat=sample_fmts=fltp:channel_layouts=mono"].join(","),
       "-map_metadata", "-1",
-      "-c:a", "libmp3lame", "-b:a", BITRATE,
+      "-c:a", "libmp3lame", "-b:a", @bitrate,
       "-ar", SAMPLE_RATE.to_s,
       "-y", output_path
     ]
@@ -156,7 +158,7 @@ class AudioAssembler
       "-filter_complex", filter_complex,
       "-map", "[out]",
       "-map_metadata", "-1",
-      "-c:a", "libmp3lame", "-b:a", BITRATE,
+      "-c:a", "libmp3lame", "-b:a", @bitrate,
       "-ar", SAMPLE_RATE.to_s,
       "-y", output_path
     ]
@@ -248,7 +250,7 @@ class AudioAssembler
       "-filter_complex", filter_complex,
       "-map", "[out]",
       "-map_metadata", "-1",
-      "-c:a", "libmp3lame", "-b:a", BITRATE,
+      "-c:a", "libmp3lame", "-b:a", @bitrate,
       "-ar", SAMPLE_RATE.to_s,
       "-y", output_path
     ]
@@ -296,7 +298,7 @@ class AudioAssembler
       "-i", input_path,
       "-af", loudnorm_filter,
       "-ar", SAMPLE_RATE.to_s,
-      "-c:a", "libmp3lame", "-b:a", BITRATE,
+      "-c:a", "libmp3lame", "-b:a", @bitrate,
       "-map_metadata", "-1"
     ]
     metadata.each { |key, value| args.push("-metadata", "#{key}=#{value}") }
@@ -328,7 +330,7 @@ class AudioAssembler
       "-i", input_path,
       "-t", duration.to_s,
       "-af", "aresample=#{SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=mono",
-      "-c:a", "libmp3lame", "-b:a", BITRATE,
+      "-c:a", "libmp3lame", "-b:a", @bitrate,
       "-ar", SAMPLE_RATE.to_s,
       "-y", output_path
     ]

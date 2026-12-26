@@ -354,12 +354,12 @@ podgen generate <podcast_name>
 3. Script — Claude writes the episode from the research, following `## Format`, `## Tone` and `## Links`. A `Target length: N–M minutes` line in the guidelines becomes a spoken-character budget in the prompt (about 14.4 characters per second, less about 20 s of jingles and pauses: 11–13 minutes is about 9,200–10,900 characters), and a script outside it draws a review WARNING. The prompt also lists the last 5 episodes' titles, segment names and closing first sentences (from each `*_script.json`) so the closing varies and a continuing story leads with what is new
 4. Review — deterministic checks plus an AI review against the research (see [Script review](#script-review)); blockers send the script back for a rewrite, warnings are logged and kept
 5. Voice — ElevenLabs TTS per segment, with the pronunciation dictionary applied
-6. Assemble — intro/outro jingles, loudness normalization, 192 kbps MP3 with ID3 title/artist
+6. Assemble — intro/outro jingles, loudness normalization, 128 kbps mono MP3 (the rate the TTS voices arrive at; the language pipeline writes 192 kbps) with ID3 title/artist
 7. Per extra language: translate the reviewed script (Claude or OpenAI), then voice and assemble again with that language's voice
 
 Measured on a four-language episode (2026-10-12): the English MP3 is ready about 8 minutes after the start (two review rounds), each additional language takes 5–6 minutes more.
 
-Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` (10–15 min, ~20 MB at 192 kbps) plus `<name>-YYYY-MM-DD_script.json` / `.md`, and `-<lang>` siblings per language
+Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` (10–15 min, ~10–14 MB at 128 kbps) plus `<name>-YYYY-MM-DD_script.json` / `.md`, and `-<lang>` siblings per language
 
 ### Language pipeline
 

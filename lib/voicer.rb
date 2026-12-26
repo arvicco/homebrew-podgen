@@ -26,7 +26,7 @@ class Voicer
             tts_model_id: nil, pronunciation_pls_path: nil,
             intro_path: nil, outro_path: nil,
             segment_pause: DEFAULT_SEGMENT_PAUSE,
-            lang_code: nil)
+            lang_code: nil, bitrate: AudioAssembler::NEWS_BITRATE)
     label = lang_code ? " (#{lang_code})" : ""
 
     phase_start("TTS#{label}")
@@ -34,7 +34,8 @@ class Voicer
       logger: @logger,
       voice_id_override: voice_id,
       model_id_override: tts_model_id,
-      pronunciation_pls_path: pronunciation_pls_path
+      pronunciation_pls_path: pronunciation_pls_path,
+      bitrate: bitrate
     )
     audio_paths = tts_agent.synthesize(segments)
     log("TTS complete#{label}: #{audio_paths.length} audio files")
@@ -42,7 +43,7 @@ class Voicer
 
     begin
       phase_start("Assembly#{label}")
-      assembler = AudioAssembler.new(logger: @logger)
+      assembler = AudioAssembler.new(logger: @logger, bitrate: bitrate)
       assembler.assemble(audio_paths, output_path,
                          intro_path: intro_path, outro_path: outro_path,
                          metadata: { title: title, artist: author },
