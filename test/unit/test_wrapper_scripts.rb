@@ -120,6 +120,39 @@ class TestWrapperScripts < Minitest::Test
     assert_equal [], ProductionRun.scheduled_jobs(output_root: File.join(@dir, "output"))
   end
 
+  # A job lock held elsewhere (a leftover process of an earlier run) is a
+  # warning, not a wait: the job runs at once and keeps its exit code.
+  def test_run_sh_runs_the_job_at_once_when_the_job_lock_is_held_elsewhere
+    stub_ruby
+    lock = File.join(@dir, "output", "myshow", ProductionRun::JOB_LOCK)
+    FileUtils.mkdir_p(File.dirname(lock))
+    File.open(lock, File::RDWR | File::CREAT) do |held|
+      held.flock(File::LOCK_EX)
+      _out, err, status = run_script_bounded(15, "run.sh", "myshow", env: {"STUB_EXIT" => "3"})
+
+      refute_nil status, "the wrapper waited on the held lock"
+      assert_equal 3, status.exitstatus
+      assert_includes err, "job lock"
+      assert_equal 1, calls.size
+    end
+  end
+
+  # Children do not inherit the lock's descriptor: a background process the
+  # job leaves behind does not keep the lock once the wrapper has exited.
+  def test_run_sh_releases_the_job_lock_when_a_child_outlives_it
+    stub_ruby
+    pid_file = File.join(@dir, "child.pid")
+    stub("bundle", %(/bin/sleep 30 > /dev/null 2>&1 < /dev/null &\necho $! > "#{pid_file}"\necho "bundle $*" >> "#{@log}"))
+
+    _out, err, status = run_script_bounded(15, "run.sh", "myshow")
+
+    assert status&.success?, err
+    assert_equal [], ProductionRun.scheduled_jobs(output_root: File.join(@dir, "output"))
+  ensure
+    child = File.exist?(pid_file.to_s) && File.read(pid_file).to_i
+    Process.kill("TERM", child) if child && child > 0 rescue nil
+  end
+
   # A lock that cannot be taken (no ruby on PATH here) never stops the job.
   def test_run_sh_runs_the_job_when_the_lock_cannot_be_taken
     _out, err, status = run_script("run.sh", "myshow", "--publish")
@@ -171,6 +204,19 @@ class TestWrapperScripts < Minitest::Test
     assert_includes alert, "[https://api.telegram.org/bottok1/sendMessage]"
     assert_includes alert, "[chat_id=c1]"
     assert_includes calls.join("\n"), "KEY=unset"
+  end
+
+  def test_run_status_sh_alert_cuts_an_unquoted_telegram_key_at_its_comment
+    stub_status_run
+    File.write(board_stamp, "#{Time.now.to_i}\n")
+    File.write(File.join(@dir, ".env"), %(TELEGRAM_BOT_TOKEN=tok2 # the bot\nTELEGRAM_CHAT_ID=c2   # chat\n))
+    stub("curl", %({ printf 'curl'; printf ' [%s]' "$@"; echo; } >> "#{@log}"))
+
+    run_script("run_status.sh", env: {"STUB_CHANGES" => "NEW myshow: WARN x", "STUB_EXIT" => "1"})
+
+    alert = calls.grep(/\Acurl/).first.to_s
+    assert_includes alert, "[https://api.telegram.org/bottok2/sendMessage]"
+    assert_includes alert, "[chat_id=c2]"
   end
 
   def test_run_uploads_sh_runs_under_caffeinate_and_keeps_exit_code
@@ -333,6 +379,23 @@ class TestWrapperScripts < Minitest::Test
   def run_script(script, *args, env: {})
     full_env = {"PATH" => @bin, "HOME" => @dir}.merge(env)
     Open3.capture3(full_env, "/bin/bash", File.join(@dir, "scripts", script), *args, unsetenv_others: true)
+  end
+
+  # run_script with a deadline: [out, err, status], status nil when the
+  # script was still running after `seconds` (it is killed then).
+  def run_script_bounded(seconds, script, *args, env: {})
+    full_env = {"PATH" => @bin, "HOME" => @dir}.merge(env)
+    Open3.popen3(full_env, "/bin/bash", File.join(@dir, "scripts", script), *args,
+      unsetenv_others: true, pgroup: true) do |stdin, out, err, thread|
+      stdin.close
+      readers = [out, err].map { |io| Thread.new { io.read } }
+      unless thread.join(seconds)
+        Process.kill("KILL", -thread.pid) rescue nil
+        thread.join
+        return [readers[0].value, readers[1].value, nil]
+      end
+      [readers[0].value, readers[1].value, thread.value]
+    end
   end
 
   def calls

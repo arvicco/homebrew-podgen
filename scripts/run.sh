@@ -57,12 +57,14 @@ read_telegram_env "$PROJECT_DIR/podcasts/$PODCAST_NAME/.env"
 # P34-9: hold output/<podcast>/job.lock (ProductionRun::JOB_LOCK) for the
 # job's lifetime — generate AND the publish after it — so the dev-loop's
 # yield probe (scripts/prod_guard.sh) sees the job at any clock time. The
-# file stays open on this shell's fd 9; ruby only takes the flock on it,
-# which lasts until this script (and every child holding fd 9) exits.
-# A lock that cannot be taken never stops the job.
+# file stays open on this shell's fd 9; ruby only takes the flock on it
+# (non-blocking), which lasts until this shell exits: the job's commands
+# run with fd 9 closed (9>&-), so a child left behind never keeps it.
+# A lock that cannot be taken (held elsewhere, or no ruby) is a warning on
+# stderr and the job runs at once — never a wait, never a failed job.
 mkdir -p "output/$PODCAST_NAME" 2> /dev/null
 if ! { exec 9>> "output/$PODCAST_NAME/job.lock"; } 2> /dev/null \
-  || ! ruby -e 'File.for_fd(9, autoclose: false).flock(File::LOCK_EX)' 2> /dev/null; then
+  || ! ruby -e 'exit(File.for_fd(9, autoclose: false).flock(File::LOCK_EX | File::LOCK_NB) ? 0 : 1)' 2> /dev/null; then
   echo "Warning: job lock output/$PODCAST_NAME/job.lock not taken; running unguarded" >&2
 fi
 
@@ -102,7 +104,7 @@ send_telegram_text() {
 }
 
 # ── Run generate ──
-"${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen --quiet generate "$PODCAST_NAME"
+"${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen --quiet generate "$PODCAST_NAME" 9>&-
 GEN_EXIT=$?
 
 if [ $GEN_EXIT -ne 0 ]; then
@@ -136,7 +138,7 @@ fi
 # ── Run publish (only if generate succeeded) ──
 if [ "$PUBLISH" = true ]; then
   echo "$(date '+%Y/%m/%d %H:%M:%S') podgen publish $PODCAST_NAME begin" >&2
-  "${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen publish "$PODCAST_NAME"
+  "${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen publish "$PODCAST_NAME" 9>&-
   PUB_EXIT=$?
   echo "$(date '+%Y/%m/%d %H:%M:%S') podgen publish $PODCAST_NAME end exit=$PUB_EXIT" >&2
   if [ $PUB_EXIT -ne 0 ]; then
