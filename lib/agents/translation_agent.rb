@@ -86,6 +86,7 @@ class TranslationAgent
         segments: translated.segments.map { |s| { name: s.name, text: s.text } }
       }
       result = carry_over_sources(script, result)
+      check_segment_lengths!(script, result)
 
       log("Translation complete: #{result[:segments].length} segments")
       result
@@ -241,6 +242,33 @@ class TranslationAgent
       target[:sources] = orig_seg[:sources]
     end
     translated
+  end
+
+  # A segment far shorter than its source is a summary or a gap, not the
+  # same content: a StructuredOutputError, retried like a wrong segment
+  # count. Scripts written in kana or han (and hangul) need far fewer
+  # characters than Latin-script sources for the same content, so they get
+  # a lower floor. Short sources are judged only for an empty answer: their
+  # ratios swing with a single word.
+  MIN_LENGTH_RATIO = 0.4
+  DENSE_SCRIPT_MIN_LENGTH_RATIO = 0.15
+  DENSE_SCRIPT_LANGUAGES = %w[ja jp zh cn ko kr].freeze
+  RATIO_MIN_SOURCE_CHARS = 100
+
+  def check_segment_lengths!(original, translated)
+    floor = DENSE_SCRIPT_LANGUAGES.include?(@target_language) ? DENSE_SCRIPT_MIN_LENGTH_RATIO : MIN_LENGTH_RATIO
+    Array(original[:segments]).zip(translated[:segments]).each_with_index do |(source, target), i|
+      source_chars = source[:text].to_s.strip.length
+      target_chars = target[:text].to_s.strip.length
+      next if source_chars.zero?
+
+      label = "Segment #{i + 1} (#{target[:name]})"
+      raise StructuredOutputError, "#{label} is empty" if target_chars.zero?
+      next if source_chars < RATIO_MIN_SOURCE_CHARS || target_chars >= floor * source_chars
+
+      raise StructuredOutputError,
+        "#{label} is #{target_chars} characters against #{source_chars} in the source, under the #{(floor * 100).round}% floor"
+    end
   end
 
   def extract_openai_parsed!(response)

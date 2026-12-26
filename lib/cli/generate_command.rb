@@ -569,6 +569,7 @@ module PodgenCLI
           translated
         end
       end
+      lang_script = check_language_script(lang_script, lang_code) unless primary
 
       # TranslationAgent#carry_over_sources already attaches English sources
       # (top-level + per-segment) to the translated script — they're URL+title
@@ -591,6 +592,19 @@ module PodgenCLI
         lang_code: lang_code
       )
       output_path
+    end
+
+    # The reviewer's language-neutral mechanical fixes (no API call) on a
+    # non-primary language script before it is saved and voiced. Findings
+    # are logged; none of them holds the language back.
+    def check_language_script(lang_script, lang_code)
+      checker = ScriptReviewer.new(date: @today, research_data: [], logger: @logger)
+      checked, issues = checker.run_language_script_checks(lang_script)
+      issues.each do |issue|
+        fixed = issue[:auto_fixed] ? " [auto-fixed]" : ""
+        @logger.log("  #{issue[:severity]} (#{lang_code}): [#{issue[:check]}] #{issue[:message]}#{fixed}")
+      end
+      checked
     end
 
     # Resumes from a previously-saved English script. Prefers the canonical

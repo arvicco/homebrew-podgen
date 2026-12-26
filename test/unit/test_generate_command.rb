@@ -1131,6 +1131,33 @@ class TestGenerateCommand < Minitest::Test
     assert File.exist?(File.join(config.episodes_dir, "mypod-2026-01-15-en_script.md"))
   end
 
+  # A non-primary language script gets the reviewer's language-neutral
+  # mechanical fixes before it is voiced; findings are logged, the language
+  # still ships and the primary script is untouched.
+  def test_produce_episodes_language_script_gets_mechanical_fixes_before_voicing
+    cmd, = build_sl_en_command
+    voiced = {}
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |segments:, lang_code:, **| voiced[lang_code] = segments.map { |s| s[:text] } }
+    translator_new = lambda do |**|
+      Object.new.tap do |t|
+        t.define_singleton_method(:translate) { |s| s.merge(segments: [{ name: "Intro", text: "Good **day**. [pause] Hello." }]) }
+      end
+    end
+    primary = { title: "Naslov", segments: [{ name: "Uvod", text: "Dober **dan**." }], sources: [] }
+
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, translator_new) { capture_io { cmd.send(:produce_episodes, primary, []) } }
+    end
+
+    assert_equal ["Good day. Hello."], voiced["en"]
+    assert_equal ["Dober **dan**."], voiced["sl"], "the primary script is the review's business, not this check's"
+    assert_empty cmd.instance_variable_get(:@lost_languages)
+    messages = cmd.instance_variable_get(:@logger).messages
+    assert_includes messages, "  WARNING (en): [markdown] Markdown formatting stripped from segment text [auto-fixed]"
+    assert_includes messages, "  WARNING (en): [stage_direction] Stage direction removed from segment text [auto-fixed]"
+  end
+
   def test_finalize_sl_primary_records_sl_and_en_language_keys
     cmd, config = build_sl_en_command
     recorded = nil

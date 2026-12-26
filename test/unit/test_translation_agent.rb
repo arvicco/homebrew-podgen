@@ -200,6 +200,40 @@ class TestTranslationAgent < Minitest::Test
     assert_equal %w[A. B.], result[:segments].map { |s| s[:text] }
   end
 
+  # A segment far shorter than its source is a summary or a gap, not a
+  # language script: retried like a malformed structure.
+  def test_translate_segment_below_length_floor_raises_structured_output_error_and_retries
+    agent = build_agent("es")
+    long_source = { title: "T", segments: [{ name: "Open", text: "Lorem ipsum dolor sit amet. " * 10 }, { name: "Wrap", text: "Bye." }] }
+    client = stub_client(agent, title: "T", segments: [{ name: "Abre", text: "Resumen breve." }, { name: "Fin", text: "Adios." }])
+
+    err = assert_raises(RuntimeError) { agent.translate(long_source) }
+
+    assert_includes err.message, "Segment 1 (Abre) is 14 characters against 279 in the source"
+    assert_equal TranslationAgent::MAX_RETRIES + 1, client.calls.length, "retried like any StructuredOutputError"
+  end
+
+  def test_translate_empty_segment_for_a_short_source_raises
+    agent = build_agent("es")
+    stub_client(agent, title: "T", segments: [{ name: "Abre", text: "Hola a todos." }, { name: "Fin", text: "  " }])
+
+    err = assert_raises(RuntimeError) { agent.translate(sample_script) }
+
+    assert_includes err.message, "Segment 2 (Fin) is empty"
+  end
+
+  # Japanese needs far fewer characters than a Latin-script source for the
+  # same content; its floor is set for that.
+  def test_translate_dense_script_language_at_a_third_of_the_source_passes
+    agent = build_agent("ja")
+    long_source = { title: "T", segments: [{ name: "Open", text: "a" * 300 }, { name: "Wrap", text: "b" * 300 }] }
+    stub_client(agent, title: "T", segments: [{ name: "開始", text: "あ" * 90 }, { name: "終わり", text: "い" * 90 }])
+
+    result = agent.translate(long_source)
+
+    assert_equal 2, result[:segments].length
+  end
+
   def test_translate_omits_sources_when_original_has_none
     agent = build_agent("sl")
     stub_client(agent, title: "T")
