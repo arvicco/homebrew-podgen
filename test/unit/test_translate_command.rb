@@ -486,7 +486,82 @@ class TestTranslateCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # --- P34-10 (5): exit code and history write, as `voice` reports them ---
+
+  def test_run_one_language_failed_exits_one
+    config, base = translatable_podcast(%w[en it es])
+    write_history(config, base)
+    translator_new = lambda do |target_language:, **|
+      Object.new.tap do |t|
+        t.define_singleton_method(:translate) { |script| (target_language == "es") ? raise("api down") : script }
+      end
+    end
+
+    code = run_translate(translator_new)
+
+    assert_equal 1, code
+    assert File.exist?(File.join(config.episodes_dir, "#{base}-it_script.md")), "the other language still ships"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  def test_run_history_write_failure_after_voicing_exits_one
+    config, base = translatable_podcast(%w[en it])
+    write_history(config, "mypod-2026-01-14")
+
+    code = run_translate(->(**) { Object.new.tap { |t| t.define_singleton_method(:translate) { |s| s } } })
+
+    assert_equal 1, code
+    assert_match(/ERROR History not updated \(#{base}\/it\): RuntimeError: No history entry/,
+      File.read(config.log_path(Date.today)))
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  def test_run_unreadable_history_refuses_before_any_translation
+    config, _base = translatable_podcast(%w[en it])
+    File.write(config.history_path, "---\n")
+    built = false
+
+    code = nil
+    _out, err = capture_io do
+      code = run_translate(->(**) { built = true }, capture: false)
+    end
+
+    assert_equal 1, code
+    refute built, "no translation or TTS is paid for while history.yml is unreadable"
+    assert_includes err, "exists but is empty"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   private
+
+  def translatable_podcast(codes)
+    config = setup_podcast("mypod", codes)
+    base = "mypod-2026-01-15"
+    File.write(File.join(config.episodes_dir, "#{base}_script.md"), "# Title\n\n## Intro\n\nHello.\n")
+    File.write(File.join(config.episodes_dir, "#{base}.mp3"), "x" * 100)
+    [config, base]
+  end
+
+  def write_history(config, basename)
+    File.write(config.history_path, [{"date" => "2026-01-15", "title" => "Title", "topics" => [], "urls" => [],
+                                      "basename" => basename}].to_yaml)
+  end
+
+  def run_translate(translator_new, capture: true)
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| nil }
+    code = nil
+    run = -> { code = PodgenCLI::TranslateCommand.new(["mypod", "--date", "2026-01-15"], {verbosity: :quiet}).run }
+    TranslationAgent.stub(:new, translator_new) do
+      Voicer.stub(:new, ->(**) { fake_voicer }) do
+        AudioAssembler.stub(:probe_duration, 42.5) { capture ? capture_io(&run) : run.call }
+      end
+    end
+    code
+  end
 
   def setup_podcast(name, codes, extra: "")
     require "podcast_config"

@@ -15,9 +15,12 @@ require_relative File.join(root, "lib", "history_maps")
 require_relative File.join(root, "lib", "word_stats")
 require_relative File.join(root, "lib", "vocab_health")
 require_relative File.join(root, "lib", "language_names")
+require_relative File.join(root, "lib", "cli", "podcast_command")
 
 module PodgenCLI
   class StatsCommand
+    include PodcastCommand
+
     def initialize(args, options)
       @options = options
       @all = false
@@ -78,7 +81,7 @@ module PodgenCLI
       elsif @all
         run_all
       elsif @podcast_name
-        run_single(@podcast_name)
+        require_podcast!("stats") || run_single(@podcast_name) # P34-10: an unknown name exits 2, no backtrace
       else
         available = PodcastConfig.available
         $stderr.puts "Usage: podgen stats <podcast_name>"

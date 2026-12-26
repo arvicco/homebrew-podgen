@@ -882,6 +882,22 @@ class TestStatusCommand < Minitest::Test
     assert_equal 0, code, out
   end
 
+  # P34-10 (7): a window of fewer than one run is a usage error, refused
+  # before any show is read (it used to turn every show WARN and exit 1).
+  def test_runs_below_one_is_a_usage_error
+    make_pod("alpha", dates: fresh_dates)
+    %w[0 -1].each do |n|
+      error = assert_raises(OptionParser::InvalidArgument, n) { status_command(["--runs", n]) }
+      assert_includes error.message, "--runs #{n}"
+    end
+
+    code = nil
+    _out, err = capture_io { code = PodgenCLI.run(%w[status --runs 0]) }
+    assert_equal 2, code
+    assert_match(/\Astatus: invalid argument: --runs 0/, err)
+    refute_match(/\.rb:\d+:in /, err, "no backtrace")
+  end
+
   def test_run_uploads_stderr_ignored_for_podcast_without_youtube
     make_pod("alpha", dates: fresh_dates)
     write_uploads_log(["  ✗ beta-2026-10-10 skipped: YouTube not authorized: x"])

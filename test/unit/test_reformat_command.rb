@@ -143,6 +143,30 @@ class TestReformatCommand < Minitest::Test
     assert_equal original, File.read(path)
   end
 
+  # --- P34-10 (4): a failed transcript is counted as failed and exits 1 ---
+
+  def test_run_failed_transcript_is_tallied_and_exits_one
+    write_transcript("testpod-2026-03-10", body: "Boom.")
+    write_transcript("testpod-2026-03-11", body: "Fine.")
+    write_transcript("testpod-2026-03-12", body: "")
+    File.write(File.join(@episodes_dir, "testpod-2026-03-12_transcript.md"), "# No section\n\nText.")
+    cmd = build_command("testpod")
+    reconciler = Object.new
+    reconciler.define_singleton_method(:cleanup) { |text, **_| (text == "Boom.") ? raise("api down") : text }
+    cmd.instance_variable_set(:@reconciler, reconciler)
+    site_runs = 0
+    site = Object.new
+    site.define_singleton_method(:generate) { site_runs += 1 }
+
+    code = nil
+    out, err = SiteGenerator.stub(:new, ->(**) { site }) { stub_run_setup(cmd) { capture_io { code = cmd.run } } }
+
+    assert_equal 1, code
+    assert_includes out, "reformatted 1, skipped 1, failed 1 (testpod-2026-03-10)\n"
+    assert_includes err, "Failed to reformat testpod-2026-03-10_transcript.md: RuntimeError: api down"
+    assert_equal 1, site_runs, "the reformatted transcript still reaches the site"
+  end
+
   # --- missing config ---
 
   def test_run_fails_without_api_key

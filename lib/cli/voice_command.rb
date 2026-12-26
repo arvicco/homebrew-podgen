@@ -74,9 +74,12 @@ module PodgenCLI
       intro_path = File.join(config.podcast_dir, "intro.mp3")
       outro_path = File.join(config.podcast_dir, "outro.mp3")
       history = EpisodeHistory.new(config.history_path, excluded_urls_path: config.excluded_urls_path)
+      return 1 unless history_readable?(config, logger)
+
       voiced = 0
       skipped = 0
       failed = 0
+      history_failed = 0
 
       basenames.each do |base_name|
         languages.each do |lang|
@@ -120,8 +123,9 @@ module PodgenCLI
                 voiced_at: Time.now.iso8601,
                 primary: lang_code == config.primary_language
               )
-            rescue => e # skippable: the audio is voiced; only the history entry is missing
-              logger.log("Note: history not updated (#{e.class}: #{e.message})")
+            rescue => e # skippable: the audio is voiced; the missing history entry is counted and fails the run (P34-10)
+              logger.error("History not updated (#{base_name}/#{lang_code}): #{e.class}: #{e.message}")
+              history_failed += 1
             end
             logger.log("✓ Voiced (#{base_name}/#{lang_code}): #{output_path}")
             puts "✓ Voiced (#{base_name}/#{lang_code}): #{output_path}" unless @options[:verbosity] == :quiet
@@ -134,11 +138,23 @@ module PodgenCLI
         end
       end
 
-      logger.log("Voiced #{voiced}, skipped #{skipped}, failed #{failed}")
-      failed == 0 && voiced > 0 ? 0 : (voiced > 0 ? 1 : 2)
+      logger.log("Voiced #{voiced}, skipped #{skipped}, failed #{failed}" \
+        "#{", history not updated #{history_failed}" if history_failed > 0}")
+      failed == 0 && history_failed == 0 && voiced > 0 ? 0 : (voiced > 0 ? 1 : 2)
     end
 
     private
+
+    # P34-10: a strict read of history.yml before any paid TTS call; an
+    # unreadable ledger would otherwise be found only after the voicing.
+    def history_readable?(config, logger)
+      YamlLoader.load(config.history_path, default: [], raise_on_error: true, empty: :raise)
+      true
+    rescue RuntimeError, SystemCallError => e
+      logger.error("History unreadable, nothing voiced: #{e.message}")
+      $stderr.puts "Error: history unreadable, nothing voiced: #{e.message}"
+      false
+    end
 
     # Resolves which episode basenames to operate on:
     # --date Y-M-D     → all basenames for that date (no suffix filter)

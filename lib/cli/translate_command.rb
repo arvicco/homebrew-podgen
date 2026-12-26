@@ -97,10 +97,12 @@ module PodgenCLI
       # Run translation pipeline
       translated = 0
       failed = 0
+      history_failed = 0
       intro_path = File.join(config.podcast_dir, "intro.mp3")
       outro_path = File.join(config.podcast_dir, "outro.mp3")
 
       history = EpisodeHistory.new(config.history_path, excluded_urls_path: config.excluded_urls_path)
+      return 1 unless history_readable?(config, logger)
 
       pending.each_with_index do |item, idx|
         logger.phase_start("Translate #{item[:basename]} → #{item[:lang_code]}")
@@ -123,7 +125,7 @@ module PodgenCLI
             links_config: config.links_enabled? ? config.links_config : nil,
             logger: logger
           )
-          record_language_duration(history, item, output_path, logger)
+          history_failed += 1 unless record_language_duration(history, item, output_path, logger)
           translated += 1
           logger.phase_end("Translate #{item[:basename]} → #{item[:lang_code]}")
           logger.log("Done (#{idx + 1}/#{pending.length})")
@@ -134,15 +136,28 @@ module PodgenCLI
         end
       end
 
-      logger.log("Translated #{translated} episode(s), #{failed} failed")
+      logger.log("Translated #{translated} episode(s), #{failed} failed" \
+        "#{", history not updated #{history_failed}" if history_failed > 0}")
 
       # Regenerate RSS feeds
       regenerate_rss(config, logger)
 
-      translated > 0 ? 0 : 1
+      # P34-10: any failed language or history write fails the run, as in `voice`.
+      (translated > 0 && failed.zero? && history_failed.zero?) ? 0 : 1
     end
 
     private
+
+    # P34-10: a strict read of history.yml before any paid translation or
+    # TTS call; an unreadable ledger would otherwise be found only after.
+    def history_readable?(config, logger)
+      YamlLoader.load(config.history_path, default: [], raise_on_error: true, empty: :raise)
+      true
+    rescue RuntimeError, SystemCallError => e
+      logger.error("History unreadable, nothing translated: #{e.message}")
+      $stderr.puts "Error: history unreadable, nothing translated: #{e.message}"
+      false
+    end
 
     # Narrows the episode list to a specific date. With a suffix, narrows
     # to that exact basename; without, matches every basename on the day.
@@ -202,8 +217,10 @@ module PodgenCLI
         duration: AudioAssembler.probe_duration(output_path),
         voiced_at: Time.now.iso8601
       )
-    rescue => e # skippable: the audio is voiced; only the history entry is missing
-      logger.log("Note: history not updated (#{e.class}: #{e.message})")
+      true
+    rescue => e # skippable: the audio is voiced; the missing history entry is counted and fails the run (P34-10)
+      logger.error("History not updated (#{item[:basename]}/#{item[:lang_code]}): #{e.class}: #{e.message}")
+      false
     end
 
     def translate_episode(script_path:, basename:, lang_code:, voice_id:, episodes_dir:, intro_path:, outro_path:, podcast_title:, author:, translator: nil, translation_model: nil, glossary: nil, tts_model_id: nil, pronunciation_pls_path: nil, links_config: nil, logger: nil)

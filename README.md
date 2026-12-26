@@ -316,6 +316,8 @@ podgen voice fulgur_news 2026-04-26 --force
 podgen render fulgur_news 0426
 ```
 
+`podgen voice` and `podgen translate` read `history.yml` strictly before any paid call: an empty or unreadable file stops them with exit 1 and nothing voiced. A voiced language whose history entry cannot be written (no entry for the episode, a write error) is logged as an `ERROR History not updated (...)` line and fails the run with exit 1, as a failed language does (`translate` now exits 1 when any language failed, like `voice`). `podgen reformat` ends with a tally, `reformatted N, skipped N, failed N (<episodes>)`, and exits 1 when any transcript failed.
+
 `--from-script` still works for backwards compatibility (it now reads the canonical JSON when present), but emits a deprecation notice pointing at `podgen voice`. It belongs to the news pipeline: on a language podcast it is refused.
 
 Language pipeline only:
@@ -1315,7 +1317,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   as `<log>: <first warning>` or `<log>: run failed: <first error>`; or
   (older logs, or an `ok` outcome) it ends with an `ERROR` line or
   contains a `Warning:` / `WARNING` line, or the same warning appears in each of
-  the last 3 generate run logs (`--runs N` to change), or there is no history yet
+  the last 3 generate run logs (`--runs N` to change, N at least 1), or there is no history yet
   (`history.yml missing — N episodes on disk` when mp3s exist without it).
   Only generate runs count (a log with the `Podcast Agent started` line or a
   `RUN-OUTCOME` line): the `render`, `voice` and `translate` logs in the same

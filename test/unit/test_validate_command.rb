@@ -21,6 +21,47 @@ class TestValidateCommand < Minitest::Test
     FileUtils.rm_rf(@tmpdir)
   end
 
+  # P34-10 (9): -q is "errors still shown"; warnings and passes stay quiet.
+  def test_run_quiet_still_shows_errors
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"), "## Podcast\n- name: mypod\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+    result = PodcastValidator::Result.new(passes: ["ok"], warnings: ["a warning"], errors: ["queue.yml missing"])
+    not_served = ModelCheck::Result.new(entry: ModelCheck::Entry.new(vendor: "openai", model: "m1", used_by: ["es"]),
+      state: :not_served, detail: nil)
+    checker = Object.new
+    checker.define_singleton_method(:run) { [not_served] }
+
+    code = nil
+    out, err = PodcastValidator.stub(:validate, result) do
+      ModelCheck.stub(:new, checker) do
+        capture_io { code = PodgenCLI::ValidateCommand.new(%w[mypod --models], {verbosity: :quiet}).run }
+      end
+    end
+
+    assert_equal 2, code
+    assert_equal "", out
+    assert_equal "mypod: ✗ queue.yml missing\nmypod: ✗ openai m1 is not served — es\n", err
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  # P34-10 (6): an unknown podcast is a usage error (exit 2), not a crash.
+  def test_run_unknown_podcast_is_a_usage_error
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"), "## Podcast\n- name: mypod\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+    code = nil
+    out, err = capture_io { code = PodgenCLI::ValidateCommand.new(["mypd"], {}).run }
+
+    assert_equal 2, code
+    assert_equal "", out
+    assert_includes err, "Unknown podcast: mypd"
+    assert_includes err, "  - mypod"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   # --- format_size ---
 
   def test_format_size_bytes

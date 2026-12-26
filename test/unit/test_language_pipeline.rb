@@ -7,6 +7,7 @@ require "fileutils"
 require "episode_history"
 require "agents/description_agent"
 require "cli/language_pipeline"
+require "cli/status_command"
 require "time_value"
 require "json"
 require "subtitle_reconciler"
@@ -28,6 +29,7 @@ class StubLogger
   def error(msg) = @errors << msg
   def phase_start(_name) = nil
   def phase_end(_name) = nil
+  def logged_warnings = []
 end
 
 # Minimal config double exposing only the fields private methods need
@@ -434,6 +436,66 @@ class TestLanguagePipeline < Minitest::Test
       "prompt must offer [x] for exclude (project-wide convention)")
   end
 
+  # P34-10 (1): the run ends ok with warnings=0 after [t]; a "Warning:" line
+  # in its log would still turn the status board WARN (its ok-outcome scan).
+  def test_enforce_length_with_ask_trim_trim_choice_logs_no_warning_line
+    pipeline = build_pipeline(options: {ask_trim: true})
+    pipeline.instance_variable_set(:@source_audio_path, "/tmp/x.mp3")
+    pipeline.instance_variable_set(:@config, build_config_with_length(min: 120, max: 570))
+    fake_source = Object.new
+    fake_source.define_singleton_method(:length_check) { |_d| :too_long }
+    pipeline.instance_variable_set(:@episode_source, fake_source)
+
+    result = :unset
+    $stdin.stub :gets, "t\n" do
+      AudioAssembler.stub :probe_duration, 700.0 do
+        capture_io { result = pipeline.send(:enforce_length_post_download) }
+      end
+    end
+
+    assert_nil result
+    assert_empty pipeline.warnings
+    assert_empty @logger.messages.grep(PodgenCLI::StatusCommand::WARNING_RE)
+    assert(@logger.messages.any? { it.include?("11:40 is too long (allowed range 2:00–9:30)") }, @logger.messages.inspect)
+  end
+
+  # P34-10 (2): the exits that log no error carry a refusal reason that
+  # GenerateCommand#finish_run puts on the RUN-OUTCOME line.
+  def test_enforce_length_with_ask_trim_abort_sets_the_refusal
+    pipeline = build_pipeline(options: {ask_trim: true})
+    pipeline.instance_variable_set(:@source_audio_path, "/tmp/x.mp3")
+    pipeline.instance_variable_set(:@config, build_config_with_length(min: 120, max: 570))
+    fake_source = Object.new
+    fake_source.define_singleton_method(:length_check) { |_d| :too_long }
+    pipeline.instance_variable_set(:@episode_source, fake_source)
+
+    result = nil
+    $stdin.stub :gets, "a\n" do
+      AudioAssembler.stub :probe_duration, 700.0 do
+        pipeline.stub(:archive_rejection, nil) { capture_io { result = pipeline.send(:enforce_length_post_download) } }
+      end
+    end
+
+    assert_equal 1, result
+    assert_equal "aborted at the length prompt (11:40 is too long, allowed 2:00–9:30)", pipeline.refusal
+  end
+
+  def test_validate_image_options_thumb_without_url_sets_the_refusal
+    pipeline = build_pipeline(options: {image: "thumb"})
+
+    capture_io { assert_equal 1, pipeline.send(:validate_image_options) }
+
+    assert_equal "--image thumb is only valid with --url (YouTube)", pipeline.refusal
+  end
+
+  def test_validate_image_options_last_without_screenshot_sets_the_refusal
+    pipeline = build_pipeline(options: {image: "last"})
+
+    CoverResolver.stub(:latest_screenshot, nil) { capture_io { assert_equal 1, pipeline.send(:validate_image_options) } }
+
+    assert_equal "no screenshots found on ~/Desktop", pipeline.refusal
+  end
+
   def test_enforce_length_with_ask_trim_e_no_longer_triggers_exclude
     # Regression: "e" used to be the exclude key. After the rename to "x",
     # "e" must NOT call exclude_url! — it should fall through to abort.
@@ -679,6 +741,21 @@ class TestLanguagePipeline < Minitest::Test
 
     # Should not raise
     pipeline.send(:cleanup_temp_files)
+  end
+
+  # P34-10 (1): a leftover temp file is no degradation of the episode; the
+  # line must not read as a warning on the status board.
+  def test_cleanup_temp_files_failure_logs_no_warning_line
+    f1 = File.join(@tmpdir, "temp1.mp3")
+    FileUtils.touch(f1)
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@temp_files, [f1])
+    pipeline.instance_variable_set(:@trimmer, nil)
+
+    File.stub(:delete, ->(_) { raise Errno::EACCES, f1 }) { pipeline.send(:cleanup_temp_files) }
+
+    assert_equal 1, @logger.messages.grep(/failed to clean ?up/).size, @logger.messages.inspect
+    assert_empty @logger.messages.grep(PodgenCLI::StatusCommand::WARNING_RE)
   end
 
   def test_cleanup_includes_trimmer_temp_files
@@ -974,6 +1051,20 @@ class TestLanguagePipeline < Minitest::Test
 
     assert @logger.messages.any? { |m| m.include?("\u2713") }
     refute @logger.messages.any? { |m| m.include?("warning") }
+  end
+
+  # P34-10 (3): a library warning (Logger#warning) is in RUN-OUTCOME; the
+  # summary must not read ✓ beside it.
+  def test_log_completion_with_only_library_warnings_shows_warning_marker
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@pipeline_start, Time.now - 1)
+    pipeline.instance_variable_set(:@output_path, "/tmp/test.mp3")
+    @logger.define_singleton_method(:logged_warnings) { ["Source x down"] }
+
+    pipeline.send(:log_completion)
+
+    assert_includes @logger.messages, "⚠ Episode ready (with warnings): /tmp/test.mp3"
+    assert_includes @logger.messages, "  - Source x down"
   end
 
   def test_log_completion_lists_multiple_warnings

@@ -17,6 +17,22 @@ class TestStatsCommand < Minitest::Test
     FileUtils.rm_rf(@tmpdir)
   end
 
+  # P34-10 (6): an unknown podcast is a usage error (exit 2), not a crash.
+  def test_run_unknown_podcast_is_a_usage_error
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"), "## Podcast\n- name: mypod\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+    code = nil
+    out, err = capture_io { code = PodgenCLI::StatsCommand.new(["mypd"], {}).run }
+
+    assert_equal 2, code
+    assert_equal "", out
+    assert_includes err, "Unknown podcast: mypd"
+    assert_includes err, "  - mypod"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   # --- format_duration ---
 
   def test_format_duration_minutes_only

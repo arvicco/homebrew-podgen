@@ -185,7 +185,11 @@ module PodgenCLI
       @changes_since = nil
       OptionParser.new do |opts|
         opts.on("--json", "Machine-readable output") { @json = true }
-        opts.on("--runs N", Integer, "Run logs scanned for repeated warnings (default: #{DEFAULT_RUNS})") { |n| @runs = n }
+        opts.on("--runs N", Integer, "Run logs scanned for repeated warnings (default: #{DEFAULT_RUNS})") do |n|
+          raise OptionParser::InvalidArgument, "#{n} (at least 1)" if n < 1 # P34-10
+
+          @runs = n
+        end
         opts.on("--offline", "Skip the served-feed read-back (the only network call)") { @offline = true }
         opts.on("--install-hint", "Print the owner command that schedules the daily check") { @hint = true }
         opts.on("--changes-since FILE", "Print only findings new, changed or cleared since FILE; update FILE") do |f|

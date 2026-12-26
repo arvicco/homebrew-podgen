@@ -244,7 +244,7 @@ module PodgenCLI
     def finish_run(code)
       warnings = (@language_pipeline ? @language_pipeline.warnings : @warnings) + @logger.logged_warnings
       @logger.log(RunOutcome.line(code: code, warnings: warnings, errors: @logger.error_count,
-        first_error: @logger.first_error || @refusal, lost: Array(@lost_languages), rewrites: @review_rewrites.to_i))
+        first_error: @logger.first_error || @refusal || @language_pipeline&.refusal, lost: Array(@lost_languages), rewrites: @review_rewrites.to_i))
       code
     end
 
@@ -654,11 +654,12 @@ module PodgenCLI
       total_time = (Time.now - @pipeline_start).round(2)
       @logger.log("Total pipeline time: #{total_time}s")
 
-      if @warnings.any?
+      warnings = @warnings + @logger.logged_warnings # the union RUN-OUTCOME counts (P34-10)
+      if warnings.any?
         msg = "\u26A0 #{output_paths.length} episode(s) produced (with warnings)"
         @logger.log(msg)
         puts msg unless @options[:verbosity] == :quiet
-        @warnings.each do |w|
+        warnings.each do |w|
           @logger.log("  - #{w}")
           puts "  - #{w}" unless @options[:verbosity] == :quiet
         end

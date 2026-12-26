@@ -7,9 +7,12 @@ root = File.expand_path("../..", __dir__)
 require_relative File.join(root, "lib", "podcast_config")
 require_relative File.join(root, "lib", "podcast_validator")
 require_relative File.join(root, "lib", "model_check")
+require_relative File.join(root, "lib", "cli", "podcast_command")
 
 module PodgenCLI
   class ValidateCommand
+    include PodcastCommand
+
     def initialize(args, options)
       @options = options
       @all = false
@@ -32,7 +35,7 @@ module PodgenCLI
       if @all
         run_all
       elsif @podcast_name
-        run_single(@podcast_name)
+        require_podcast!("validate") || run_single(@podcast_name) # P34-10: an unknown name exits 2, no backtrace
       else
         available = PodcastConfig.available
         $stderr.puts "Usage: podgen validate <podcast_name>"
@@ -86,6 +89,7 @@ module PodgenCLI
         puts
         puts "#{result.passes.length} passed, #{result.warnings.length} warning#{'s' unless result.warnings.length == 1}, #{result.errors.length} error#{'s' unless result.errors.length == 1}"
       end
+      result.errors.each { |msg| $stderr.puts "#{name}: \u2717 #{msg}" } if quiet # -q: errors still shown (P34-10)
 
       model_code = @models ? report_models(config, quiet) : 0
       config_code = if !result.errors.empty?
@@ -103,10 +107,13 @@ module PodgenCLI
     def report_models(config, quiet)
       results = ModelCheck.new(config).run
       results.each do |r|
-        next if quiet
-
         name = "#{r.entry.vendor} #{r.entry.model}"
         used = r.entry.used_by.join(", ")
+        if quiet # -q: errors still shown (P34-10)
+          $stderr.puts "#{config.name}: ✗ #{name} is not served — #{used}" if r.state == :not_served
+          next
+        end
+
         case r.state
         when :served then puts "  ✓ #{name} is served — #{used}"
         when :not_served then puts "  ✗ #{name} is not served — #{used}"

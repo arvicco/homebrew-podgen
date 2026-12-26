@@ -51,6 +51,8 @@ module PodgenCLI
       puts "Reformatting #{transcripts.length} transcript(s) (#{language})"
 
       processed = 0
+      skipped = 0
+      failed = []
       transcripts.each do |path|
         basename = File.basename(path, "_transcript.md")
 
@@ -60,16 +62,24 @@ module PodgenCLI
         end
 
         puts "  #{basename}..."
-        process_transcript(path, logger: logger)
-        processed += 1
+        case process_transcript(path, logger: logger)
+        when :reformatted then processed += 1
+        when :failed then failed << basename
+        else skipped += 1
+        end
       end
+      return 0 if @dry_run
 
-      if !@dry_run && processed > 0
+      if processed > 0
         puts "Regenerating site..."
         SiteGenerator.new(config: @config, clean: true).generate
       end
 
-      0
+      # The revocab tally (P9-7): a failed transcript fails the run (P34-10).
+      tally = "reformatted #{processed}, skipped #{skipped}, failed #{failed.length}"
+      tally += " (#{failed.join(", ")})" if failed.any?
+      puts tally
+      failed.any? ? 1 : 0
     end
 
     private
@@ -121,8 +131,10 @@ module PodgenCLI
         vocabulary: parsed.vocabulary)
 
       logger.log("Reformatted: #{File.basename(path)}")
+      :reformatted
     rescue => e # skippable per-file: the remaining transcripts are still processed
       logger.error("Failed to reformat #{File.basename(path)}: #{e.class}: #{e.message}")
+      :failed
     end
 
     # Parse vocabulary markdown lines into entries suitable for re-marking.
