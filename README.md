@@ -844,7 +844,7 @@ Each episode produces:
 - `{basename}.srt` — SRT subtitles synchronized with the audio
 - `{basename}.mp4` — video (cover image + audio, 1920x1080)
 
-Subtitles are uploaded as captions in the episode's language. Upload tracking is shared with LingQ in `uploads.yml`. If the captions or playlist step fails after the video is live, the video stays tracked and the owed steps are kept under `youtube_pending:`; the next YouTube upload run finishes them before uploading anything new (a step that can never succeed — the video removed from YouTube, the `.srt` deleted, captions already present — is logged once and dropped), and `podgen status` names "uploaded without captions" from the batch log. Removing videos untracks only those YouTube actually deleted (or already gone); a refused delete stays tracked.
+Subtitles are uploaded as captions in the episode's language. Upload tracking is shared with LingQ in `uploads.yml`. If the captions or playlist step fails after the video is live, the video stays tracked and the owed steps are kept under `youtube_pending:`; the next YouTube upload run finishes them before uploading anything new (a step that can never succeed — the video removed from YouTube, the `.srt` deleted, captions already present — is logged once and dropped; a finished one is logged to stderr as `✓ <episode>: owed steps finished (captions, playlist)`, so the quiet batch log keeps it), and `podgen status` names "uploaded without captions" from the batch log. Removing videos untracks only those YouTube actually deleted (or already gone); a refused delete stays tracked.
 
 To remove all tracked YouTube videos for a podcast:
 
@@ -1372,7 +1372,15 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   that `scripts/run_uploads.sh` writes, only when the file was written in
   the last 7 days; a log with no marker yet reports nothing) adds one line
   per condition found, naming it only: `uploads_stderr.log: YouTube not authorized` /
-  `uploads_stderr.log: YouTube upload quota exceeded`.
+  `uploads_stderr.log: YouTube upload quota exceeded`. For any podcast, the
+  same latest batch names the show's failed site sync
+  (`uploads_stderr.log: R2 sync failed (site not updated; LingQ/YouTube skipped)`)
+  and its failed LingQ phase (`uploads_stderr.log: LingQ upload failed (N error(s))`),
+  from the `uploads: <pod> R2 sync FAILED` / `uploads: <pod> LingQ upload FAILED`
+  lines the batch prints. A batch that ended with a non-zero exit while no
+  line of it names a cause (no show's sync or LingQ failure, missing ledger,
+  or YouTube authorization) gives every show on its begin marker
+  `uploads_stderr.log: uploads batch ended exit=N`.
 - **WARN (story trims)** - for a show whose listening archive
   (`output/<podcast>/archive/`) holds 5 or more trim records of automatic
   cuts (`method` `auto`, `reviewed` or `corrected`), an OK-level note counts

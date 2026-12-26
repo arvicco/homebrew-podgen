@@ -346,7 +346,8 @@ class YouTubePublisher
     if run_post_upload_steps(active_uploader, ep[:video_id], base, ep[:owed], finishing: true) == :video_gone
       return EpisodeResult.new(status: :video_gone, base: base, video_id: ep[:video_id], attempted: false)
     end
-    say "  ✓ #{base} → https://youtu.be/#{ep[:video_id]}"
+    # stderr, like the dropped and failed outcomes: the quiet batch log keeps the trace (P34-8)
+    say_err "  ✓ #{base}: owed steps finished (#{ep[:owed].join(", ")}) → https://youtu.be/#{ep[:video_id]}"
     EpisodeResult.new(status: :finished, base: base, video_id: ep[:video_id], attempted: false)
   rescue => e # skippable per-episode: the steps stay owed; a quota stop still stops the batch
     say_err "  ✗ #{base} pending steps failed: #{e.class}: #{e.message}"

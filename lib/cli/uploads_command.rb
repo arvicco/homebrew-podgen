@@ -137,6 +137,7 @@ module PodgenCLI
         lingq = run_lingq_for(pod)
         # :not_configured isn't a failure — pod just doesn't use LingQ.
         if lingq.failed? && lingq.errors.none? { |e| e[:type] == :not_configured }
+          $stderr.puts "uploads: #{pod} LingQ upload FAILED (#{lingq.errors.length} error(s))" # read by podgen status (P34-8)
           failures << { pod: pod, phase: :lingq, errors: lingq.errors }
         end
 

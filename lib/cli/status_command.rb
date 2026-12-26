@@ -119,6 +119,13 @@ module PodgenCLI
       /uploadLimitExceeded|quotaExceeded/ => QUOTA_CONDITION,
       /uploaded without captions/ => "YouTube uploaded without captions" # printed only once the video is up
     }.freeze
+    # P34-8: what the latest batch says about one show. The site sync and
+    # the LingQ phase name the pod on stderr (UploadsCommand#run_batch); a
+    # non-zero end is a show's finding only when no line of the batch names
+    # a cause (another show's failure, or the shared authorization).
+    UPLOAD_SYNC_FAILED = "R2 sync failed (site not updated; LingQ/YouTube skipped)"
+    UPLOAD_POD_FAILURE_RE = /\Auploads: \S+ (?:R2 sync|LingQ upload) FAILED\b|\Auploads ledger missing for |not authorized/i
+    UPLOAD_END_RE = %r{\A\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} podgen uploads \S* end exit=(\d+)\b}
     # Catching up (P10-3): in the batch's stdout (logs/uploads_stdout.log)
     # each batch opens one block ("uploads: <mode> mode across ...") whose
     # summary names "<pod>: yt-uploaded N", dated by the begin marker line
@@ -145,6 +152,9 @@ module PodgenCLI
       [/install_hunspell_dicts\.rb (\S+)/, "ruby scripts/install_hunspell_dicts.rb %{m}"],
       [/\Ano dictionary mapping/, "add the language to the dictionary map in lib/tell/hunspell.rb"],
       [/\Atrims of /, "podgen generate %{show} --ask-review until the feed's cuts are accepted"],
+      [/R2 sync failed \(site not updated/, "read logs/uploads_stderr.log, then podgen publish %{show}"],
+      [/LingQ upload failed \(\d+ error/, "read logs/uploads_stderr.log, then podgen publish %{show} --lingq"],
+      [/uploads batch ended exit=/, "read logs/uploads_stderr.log for the batch's error"],
       [/\Aserved .*(?:behind local|no dated items|HTTP 404 and no publish)/, "podgen publish %{show}"],
       [/\Aserved .*fetch failed/, "check base_url in guidelines.md and the host, then podgen publish %{show}"],
       [/\Astatus check failed/, "fix the error it names (a status bug or an unreadable file)"],
@@ -367,6 +377,7 @@ module PodgenCLI
       publish_findings(config).each { |reason| escalate.call("WARN", reason) }
       announcements = announcement_progress(config, escalate)
       uploads = upload_progress(config, dormant ? demote : escalate, inform)
+      upload_batch_findings(config.name).each { |reason| (dormant ? demote : escalate).call("WARN", reason) }
       consent = youtube_consent_finding(config)
       escalate.call("WARN", consent) if consent
       dictionary = dictionary_finding(config)
@@ -895,6 +906,34 @@ module PodgenCLI
       return [] unless batch
 
       UPLOAD_CONDITIONS.filter_map { |re, condition| condition if batch.any? { |l| l.match?(re) } }
+    end
+
+    # P34-8: the latest batch's site sync and LingQ failures for this show,
+    # and its non-zero end when nothing in the batch names a cause.
+    def upload_batch_findings(name)
+      batch, = latest_upload_batch
+      return [] unless batch
+
+      log = File.basename(@uploads_log)
+      pod = Regexp.escape(name)
+      findings = []
+      findings << "#{log}: #{UPLOAD_SYNC_FAILED}" if batch.any? { it.match?(/\Auploads: #{pod} R2 sync FAILED\b/) }
+      lingq = batch.filter_map { it[/\Auploads: #{pod} LingQ upload FAILED \((\d+) error/, 1] }.last
+      findings << "#{log}: LingQ upload failed (#{lingq} error(s))" if lingq
+      code = batch.filter_map { it[UPLOAD_END_RE, 1] }.reject { it == "3" }.last
+      if code && code != "0" && latest_upload_batch_pods.include?(name) &&
+          batch.none? { it.match?(UPLOAD_POD_FAILURE_RE) }
+        findings << "#{log}: uploads batch ended exit=#{code}"
+      end
+      findings
+    end
+
+    # The pods named on the latest batch's begin marker.
+    def latest_upload_batch_pods
+      lines, begins, = upload_stderr_ticks
+      return [] if begins.empty?
+
+      lines[begins.last][/ podgen uploads (\S*) begin\b/, 1].to_s.split(",")
     end
 
     # [lines after the latest batch's begin marker, begin stamp of a skipped

@@ -808,6 +808,80 @@ class TestStatusCommand < Minitest::Test
     refute_includes out, "skipped"
   end
 
+  # --- P34-8: the latest batch's site sync, LingQ phase and exit code ---
+
+  SYNC_FAILED = "uploads_stderr.log: R2 sync failed (site not updated; LingQ/YouTube skipped)"
+
+  def test_latest_batch_r2_sync_failed_is_warn
+    make_pod("alpha", dates: fresh_dates, sections: LINGQ)
+    write_uploads_log(["uploads: alpha R2 sync FAILED — skipping LingQ + YT for this pod"])
+    out, code = run_status
+
+    assert_equal 1, code
+    assert_match(/alpha\s+WARN\s+/, out)
+    assert_includes out, SYNC_FAILED
+    assert_includes out, "→ next: read logs/uploads_stderr.log, then podgen publish alpha"
+  end
+
+  def test_latest_batch_r2_sync_failed_of_another_show_is_not_a_finding
+    make_pod("alpha", dates: fresh_dates, sections: LINGQ)
+    write_uploads_log(["uploads: beta R2 sync FAILED — skipping LingQ + YT for this pod"])
+    out, code = run_status
+
+    assert_equal 0, code, out
+    refute_includes out, "R2 sync failed"
+  end
+
+  def test_r2_sync_failed_before_a_newer_clean_batch_is_not_a_finding
+    make_pod("alpha", dates: fresh_dates, sections: LINGQ)
+    lines = upload_batch("2026/10/09", ["uploads: alpha R2 sync FAILED"]) + upload_batch("2026/10/10", [])
+    write_uploads_log(lines, marked: false)
+    out, code = run_status
+
+    assert_equal 0, code, out
+  end
+
+  def test_latest_batch_lingq_failed_is_warn
+    make_pod("alpha", dates: fresh_dates, sections: LINGQ)
+    write_uploads_log(["  ✗ alpha-2026-10-10 failed: RuntimeError: LingQ upload failed",
+      "uploads: alpha LingQ upload FAILED (1 error(s))"])
+    out, code = run_status
+
+    assert_equal 1, code
+    assert_match(/alpha\s+WARN\s+.*uploads_stderr\.log: LingQ upload failed \(1 error\(s\)\)/, out)
+    assert_includes out, "→ next: read logs/uploads_stderr.log, then podgen publish alpha --lingq"
+  end
+
+  def test_latest_batch_unexplained_nonzero_exit_is_warn_for_each_show_of_the_batch
+    make_pod("alpha", dates: fresh_dates)
+    make_pod("gamma", dates: fresh_dates)
+    write_uploads_log(["2026/10/10 17:00:00 podgen uploads alpha,beta begin", "boom",
+      "2026/10/10 17:20:00 podgen uploads alpha,beta end exit=1"], marked: false)
+    out, code = run_status
+
+    assert_equal 1, code
+    assert_match(/alpha\s+WARN\s+.*uploads_stderr\.log: uploads batch ended exit=1/, out)
+    assert_match(/gamma\s+OK/, out, "a show outside the batch is not affected")
+  end
+
+  def test_latest_batch_exit_explained_by_another_show_failure_is_not_a_finding
+    make_pod("alpha", dates: fresh_dates)
+    write_uploads_log(["2026/10/10 17:00:00 podgen uploads alpha,beta begin", "uploads: beta R2 sync FAILED",
+      "2026/10/10 17:20:00 podgen uploads alpha,beta end exit=1"], marked: false)
+    out, code = run_status
+
+    assert_equal 0, code, out
+    refute_includes out, "exit=1"
+  end
+
+  def test_latest_batch_still_running_has_no_exit_finding
+    make_pod("alpha", dates: fresh_dates)
+    write_uploads_log(["2026/10/10 17:00:00 podgen uploads alpha,beta begin", "boom"], marked: false)
+    out, code = run_status
+
+    assert_equal 0, code, out
+  end
+
   def test_run_uploads_stderr_ignored_for_podcast_without_youtube
     make_pod("alpha", dates: fresh_dates)
     write_uploads_log(["  ✗ beta-2026-10-10 skipped: YouTube not authorized: x"])

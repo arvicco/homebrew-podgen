@@ -776,6 +776,23 @@ class TestYouTubePublisher < Minitest::Test
     assert_includes err, "#{base}: captions step dropped"
   end
 
+  # P34-8: the uploads batch runs quiet; a finished owed step must still
+  # leave a trace in its stderr log, as the dropped and failed ones do.
+  def test_quiet_finished_owed_step_is_reported
+    base = seed_owed("ep-2026-01-15", "vid_x", %w[captions playlist], group: "PLx")
+    File.write(File.join(@episodes_dir, "#{base}.srt"), "1\n00:00:00,000 --> 00:00:01,000\nHi.\n")
+    uploader = stub_uploader
+
+    out, err = capture_io do
+      build_publisher(config: stub_config(youtube_enabled: true, playlist: "PLx"), uploader: uploader,
+        options: {verbosity: :quiet}).run
+    end
+
+    assert_equal({}, UploadTracker.new(@uploads_path).pending_steps(:youtube, "PLx"))
+    assert_includes err, "  ✓ #{base}: owed steps finished (captions, playlist) → https://youtu.be/vid_x"
+    refute_includes out, "✓"
+  end
+
   def test_finish_owed_captions_conflict_409_clears_the_marker
     base = seed_owed("ep-2026-01-15", "vid_x", %w[captions])
     uploader = stub_uploader do |b|
