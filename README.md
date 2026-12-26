@@ -1969,6 +1969,13 @@ bundle exec rake fixtures:record  # re-record the network sources' test fixtures
 bundle exec ruby bin/podgen status  # OK/OLD/WARN per podcast; the daily check sends this output to Telegram, so log lines must stay secret-free
 ```
 
+The gate tiers (unit, offline integration) never load `.env` and refuse any
+TCP connection to a host other than loopback (`test/support/network_tripwire.rb`):
+a test that loses its stub fails with `NetworkTripwire::Refused` instead of
+sending a request. Only a run that includes `test/api/` (`rake test`,
+`rake test:api`, or a single file from that directory) loads `.env` and
+runs without the tripwire.
+
 The repository is public, so the gate also scans every tracked file
 (`test/unit/test_tracked_tree_hygiene.rb`): no home directory path, no 7–8 digit
 id outside its placeholder allow-list (recorded fixtures exempt), and no clock

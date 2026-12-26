@@ -12,7 +12,15 @@ if ENV["COVERAGE"] && !ENV["COVERAGE"].empty?
   end
 end
 
-require "dotenv/load"
+# Real credentials belong to the keyed tier only. A run that includes
+# test/api loads .env; every other run (the gate tiers) keeps its
+# placeholders and refuses outbound connections.
+KEYED_TEST_RUN = ([$PROGRAM_NAME] + ARGV).any? { |arg| arg.include?("test/api/") }
+if KEYED_TEST_RUN
+  require "dotenv/load"
+else
+  require_relative "support/network_tripwire"
+end
 # The owner-action guard (lib/cli.rb) keys on CLAUDECODE; tests set it explicitly.
 ENV.delete("CLAUDECODE")
 ENV.delete("PODGEN_OWNER")
