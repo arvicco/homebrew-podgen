@@ -113,7 +113,8 @@ class TestVideoGenerator < Minitest::Test
       end
     end
     runner.report_on_exception = false
-    sleep 0.05 until File.size?(pid_path) || !runner.alive?
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+    sleep 0.05 until File.size?(pid_path) || !runner.alive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
     assert File.size?(pid_path), "the fake command never started"
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)

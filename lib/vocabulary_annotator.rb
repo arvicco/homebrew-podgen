@@ -837,24 +837,51 @@ class VocabularyAnnotator
   # "pretrd", "črno-modrikast"), when each lists the other (homographs: "šal",
   # scarf / "šala", joke), for verbs (aspect pairs are separate lemmas:
   # "wyjść" / "wychodzić"), or when the lemma is exempt.
+  #
+  # Every merge is decided on the forms as classified, before any merge, so
+  # the outcome does not depend on the order of the entries: among several
+  # hosts the first by lemma is taken, a chain ends at its last host, and
+  # entries that host each other in a ring are all kept.
   def merge_lemmas_listed_as_forms(entries, exempt = Set.new)
+    lemma_of = entries.to_h { [it.object_id, it[:lemma].to_s.downcase] }
+    listed = entries.to_h { |e| [e.object_id, e[:words].map { it.to_s.downcase }] }
+    lists = ->(host, entry) { listed[host.object_id].include?(lemma_of[entry.object_id]) }
+    mergeable = entries.reject do |entry|
+      verb?(entry) || entries.any? { !it.equal?(entry) && lists.call(it, entry) && lists.call(entry, it) }
+    end
+
+    host_of = {}
+    mergeable.each do |entry|
+      lemma = lemma_of[entry.object_id]
+      next if exempt.include?(lemma)
+
+      host = mergeable.select do |other|
+        !other.equal?(entry) && same_pos?(entry, other) &&
+          !compound_of?(lemma_of[other.object_id], lemma) && lists.call(other, entry)
+      end.min_by { lemma_of[it.object_id] }
+      host_of[entry.object_id] = host if host
+    end
+
     absorbed = Set.new
     entries.each do |entry|
-      lemma = entry[:lemma].to_s.downcase
-      next if exempt.include?(lemma) || verb?(entry)
-
-      host = entries.find do |other|
-        other_lemma = other[:lemma].to_s.downcase
-        !other.equal?(entry) && !absorbed.include?(other.object_id) && same_pos?(entry, other) && !verb?(other) &&
-          !compound_of?(other_lemma, lemma) && other[:words].any? { |w| w.to_s.downcase == lemma } &&
-          entry[:words].none? { |w| w.to_s.downcase == other_lemma }
-      end
-      next unless host
-
+      host = last_host(entry, host_of) or next
       entry[:words].each { |w| host[:words] << w unless host[:words].any? { |h| h.to_s.downcase == w.to_s.downcase } }
       absorbed << entry.object_id
     end
     entries.reject { absorbed.include?(it.object_id) }
+  end
+
+  # The end of the entry's chain of hosts; nil when it has none or the
+  # chain runs in a ring.
+  def last_host(entry, host_of)
+    seen = Set[entry.object_id]
+    host = host_of[entry.object_id]
+    while host && host_of[host.object_id]
+      return nil unless seen.add?(host.object_id)
+
+      host = host_of[host.object_id]
+    end
+    host
   end
 
   def compound_of?(host_lemma, lemma)
@@ -1077,7 +1104,7 @@ class VocabularyAnnotator
   MAX_SENTENCE_CHARS = 300
 
   # A previous sentence's closing quote or bracket (or dash) left at the start.
-  LEADING_CLOSERS = /\A[\s"”“’»«)\]}—–]+/
+  LEADING_CLOSERS = /\A[\s"”’«)\]}—–]+/
 
   # The sentence holding the entry's first occurrence (whitespace folded,
   # leading closers stripped), or nil when no form occurs in the text. A

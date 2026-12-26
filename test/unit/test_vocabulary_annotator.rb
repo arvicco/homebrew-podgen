@@ -1764,6 +1764,37 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_equal %w[šal šala], result.map { it[:lemma] }
   end
 
+  # The outcome must not depend on the order the classifier listed the
+  # entries in, and a pair that list each other stays out of every merge.
+  def test_dedup_by_lemma_gives_one_outcome_for_every_entry_order
+    homographs = [
+      { word: "šal", lemma: "šal", level: "B2", pos: "noun" },
+      { word: "šala", lemma: "šal", level: "B2", pos: "noun" },
+      { word: "šala", lemma: "šala", level: "B2", pos: "noun" },
+      { word: "šal", lemma: "šala", level: "B2", pos: "noun" },
+      { word: "ruta", lemma: "ruta", level: "B2", pos: "noun" },
+      { word: "šal", lemma: "ruta", level: "B2", pos: "noun" }
+    ]
+    cycle = %w[a b c].each_cons(2).to_a.push(%w[c a]).flat_map do |lemma, form|
+      [{ word: lemma, lemma: lemma, level: "B1", pos: "noun" }, { word: form, lemma: lemma, level: "B1", pos: "noun" }]
+    end
+    chain = [
+      { word: "mucek", lemma: "mucek", level: "B1", pos: "noun" },
+      { word: "muc", lemma: "muc", level: "B1", pos: "noun" },
+      { word: "mucek", lemma: "muc", level: "B1", pos: "noun" },
+      { word: "mačka", lemma: "mačka", level: "A1", pos: "noun" },
+      { word: "muc", lemma: "mačka", level: "A1", pos: "noun" }
+    ]
+
+    { homographs => %w[ruta šal šala], cycle => %w[a b c], chain => %w[mačka] }.each do |entries, expected|
+      outcomes = entries.each_slice(1).to_a.permutation.first(720).map do |order|
+        @annotator.send(:dedup_by_lemma, order.flatten.map(&:dup)).map { it[:lemma] }.sort
+      end.uniq
+
+      assert_equal [expected], outcomes
+    end
+  end
+
   def test_dedup_by_lemma_does_not_merge_verbs
     entries = [
       { word: "wychodzić", lemma: "wychodzić", level: "B1", pos: "verb" },
