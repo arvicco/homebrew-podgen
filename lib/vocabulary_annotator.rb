@@ -68,8 +68,10 @@ class VocabularyAnnotator
       log("Key terms skipped: no earlier episodes")
     end
 
-    # Stage 1: Lightweight classification — word/lemma/level/pos only
-    entries = classify_words(text, language, cutoff, filters, key_terms)
+    # Stage 1: Lightweight classification — word/lemma/level/pos only.
+    # Include words are named and exempt from the cutoff like key terms.
+    exempt_words = (key_terms + include_words.map { it.to_s.downcase }).uniq
+    entries = classify_words(text, language, cutoff, filters, exempt_words)
     entries = sanitize_script(entries, language)
     entries = dedup_by_lemma(entries)
     mark_key_entries!(entries, key_terms)
@@ -248,8 +250,7 @@ class VocabularyAnnotator
 
       return [] unless json_str
 
-      entries = JSON.parse(json_str, symbolize_names: true)
-      return [] unless entries.is_a?(Array)
+      entries = parse_salvaging(json_str, raw, "Classification")
 
       # Validate and normalize entries
       entries.select { |e| valid_entry?(e, cutoff, key_terms) }
@@ -267,13 +268,29 @@ class VocabularyAnnotator
     name = language_name(language)
     return entries if CYRILLIC_LANGUAGES.include?(name.downcase)
 
+    stressed = STRESS_MARKED_LANGUAGES.include?(name.downcase)
     entries.each do |entry|
       %i[word lemma].each do |field|
         next unless entry[field]
         entry[field] = replace_cyrillic(entry[field]) if entry[field].match?(/\p{Cyrillic}/)
       end
+      entry[:lemma] = strip_stress_marks(entry[:lemma]) if stressed && entry[:lemma].is_a?(String)
     end
     entries
+  end
+
+  # Slovenian and Croatian lemmas come back with the stress (tonemic)
+  # accents of pronouncing dictionaries, which no spelling uses ("nezorán").
+  # Other languages' accents are spelling (Polish ó, Spanish á, Italian è).
+  STRESS_MARKED_LANGUAGES = Set.new(%w[slovenian croatian]).freeze
+  # Acute, grave, circumflex, macron, breve, double grave, inverted breve.
+  STRESS_MARKS = /[̀́̂̄̆̏̑]/
+  # ć is c + acute in NFD: a letter, not a stress mark.
+  STRESS_MARK_RE = /(?<![cC])#{STRESS_MARKS}|(?<=[cC])[̀̂̄̆̏̑]/
+
+  # č š ž (caron) and đ (no decomposition) are kept.
+  def strip_stress_marks(lemma)
+    lemma.unicode_normalize(:nfd).gsub(STRESS_MARK_RE, "").unicode_normalize(:nfc)
   end
 
   CYRILLIC_LATIN_MAP = {
@@ -647,23 +664,25 @@ class VocabularyAnnotator
 
       return [] unless json_str
 
-      parse_enrichment(json_str, raw)
+      parse_salvaging(json_str, raw, "Enrichment")
     end
   end
 
   # A non-truncated response can still be unparsable (2026-10-09: the model
-  # emitted an unquoted Cyrillic key mid-array). Salvage the entries that
-  # precede the bad object instead of discarding all of them. No retry: the
-  # prompt now pins the key names, and a retry would double the cost of the
-  # largest call in the pipeline (P1-12 ruling).
-  def parse_enrichment(json_str, raw)
+  # emitted an unquoted Cyrillic key mid-array; classify answers have opened
+  # with "Wait" prose or ended with it). Salvage the entries that precede
+  # the bad object (around any prose) instead of discarding all of them,
+  # with one counted warning. No retry: the prompt pins the key names, and a
+  # retry would double the cost of the call (P1-12 ruling).
+  def parse_salvaging(json_str, raw, label)
     parsed = JSON.parse(json_str, symbolize_names: true)
     parsed.is_a?(Array) ? parsed : []
   rescue JSON::ParserError => e
     salvaged = salvage_truncated_json(raw)
     entries = salvaged ? JSON.parse(salvaged, symbolize_names: true) : []
-    log_warning("Enrichment response malformed (#{e.message[0, 80]}); " \
-        "salvaged #{entries.length} entries before the bad object")
+    lost = [raw.count("{") - entries.length, 0].max
+    log_warning("#{label} response malformed (#{e.message[0, 80]}); " \
+        "salvaged #{entries.length} entries before the bad object (kept #{entries.length}, lost #{lost})")
     entries
   end
 
@@ -951,7 +970,11 @@ class VocabularyAnnotator
     # Show word forms that differ from lemma, excluding particles
     _head, particle_forms = partition_forms(entry)
     particle_set = Set.new(particle_forms.map(&:downcase))
-    diff_forms = (entry[:words] || [entry[:word]])
+    # A sentence-start capital is not part of the form when the lemma is
+    # lowercase; capitalised lemmas (German nouns) keep their forms' case.
+    forms = entry[:words] || [entry[:word]]
+    forms = forms.map(&:downcase).uniq if entry[:lemma] == entry[:lemma].downcase
+    diff_forms = forms
       .reject { |w| w.downcase == entry[:lemma].downcase }
       .reject { |w| particle_set.include?(w.downcase) }
     line += " *#{diff_forms.join(', ')}*" unless diff_forms.empty?

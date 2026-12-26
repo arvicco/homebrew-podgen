@@ -1501,7 +1501,160 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_equal 4, calls.call
   end
 
+  # --- P33-2: malformed classify answers, include words, stress marks, form case ---
+
+  def test_classify_malformed_second_object_keeps_first_entry_and_warns
+    raw = %([{"word":"razglasil","lemma":"razglasiti","level":"C1","pos":"verb"},\n) +
+      %({word: "zavod", "lemma":"zavod","level":"B2","pos":"noun"},\n) +
+      %({"word":"oddaja","lemma":"oddaja","level":"B2","pos":"noun"}])
+    annotator, warnings, _requests = scripted_annotator { |_system, _content| raw }
+
+    entries = annotator.send(:classify_single, "On je razglasil novico.", "sl", "B1")
+
+    assert_equal ["razglasiti"], entries.map { it[:lemma] }
+    assert_equal 1, warnings.size, warnings.inspect
+    assert_match(/Classification response malformed/, warnings.first)
+    assert_match(/kept 1, lost 2/, warnings.first)
+  end
+
+  def test_classify_answer_opening_with_wait_prose_keeps_entries
+    raw = "Wait, the level of one word [B1] needs a second look.\n\n" +
+      %([{"word":"razglasil","lemma":"razglasiti","level":"C1","pos":"verb"},) +
+      %({"word":"zavod","lemma":"zavod","level":"B2","pos":"noun"}])
+    annotator, warnings, _requests = scripted_annotator { |_system, _content| raw }
+
+    entries = annotator.send(:classify_single, "On je razglasil zavod.", "sl", "B1")
+
+    assert_equal %w[razglasiti zavod], entries.map { it[:lemma] }
+    assert_equal 1, warnings.size, warnings.inspect
+    assert_match(/kept 2, lost 0/, warnings.first)
+  end
+
+  def test_classify_answer_with_trailing_wait_prose_keeps_entries
+    raw = %([{"word":"razglasil","lemma":"razglasiti","level":"C1","pos":"verb"},) +
+      %({"word":"zavod","lemma":"zavod","level":"B2","pos":"noun"}]\n\n) +
+      "Wait—I listed [zavod] at B2; it may be B1."
+    annotator, warnings, _requests = scripted_annotator { |_system, _content| raw }
+
+    entries = annotator.send(:classify_single, "On je razglasil zavod.", "sl", "B1")
+
+    assert_equal %w[razglasiti zavod], entries.map { it[:lemma] }
+    assert_equal 1, warnings.size, warnings.inspect
+  end
+
+  def test_classify_words_malformed_chunk_keeps_the_other_chunk
+    good = ->(lemma) { %([{"word":"#{lemma}","lemma":"#{lemma}","level":"C1","pos":"noun"}]) }
+    annotator, warnings, _requests = scripted_annotator do |_system, content|
+      content.include?("PRVI") ? %([{"word":"prvi","lemma":"prvi","level":"C1","pos":"noun"},{bad}]) : good.call("drugi")
+    end
+
+    entries = annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+
+    assert_equal %w[drugi prvi], entries.map { it[:lemma] }.sort
+    assert_equal 1, warnings.size, warnings.inspect
+  end
+
+  def test_include_word_below_cutoff_is_listed
+    classify = %([{"word":"miza","lemma":"miza","level":"A1","pos":"noun"},) +
+      %({"word":"razglasil","lemma":"razglasiti","level":"C1","pos":"verb"}])
+    enrich = %([{"lemma":"miza","translation":"table","definition":"A piece of furniture."},) +
+      %({"lemma":"razglasiti","translation":"to announce","definition":"To declare."}])
+    annotator, _warnings, requests = scripted_annotator do |system, _content|
+      system.include?("identify all unique words") ? classify : enrich
+    end
+
+    _marked, vocab = Tell::Hunspell.stub(:supports?, false) do
+      Tell::Espeak.stub(:supports?, false) do
+        annotator.annotate("Na mizi. On je razglasil novico.", language: "sl", cutoff: "B1",
+          include_words: Set.new(["miza"]))
+      end
+    end
+
+    assert_match(/^- \*\*miza\*\* \(A1 noun\)/, vocab)
+    assert_match(/miza/, requests.first[:system], "the classify prompt names the include word")
+  end
+
+  def test_classify_accented_slovenian_lemma_is_stored_plain
+    entries = [
+      { word: "nezoran", lemma: "nezorán", level: "C1", pos: "adj" },
+      { word: "odmeval", lemma: "odmeváti", level: "C1", pos: "verb" },
+      { word: "ȃvto", lemma: "ȃvto", level: "B2", pos: "noun" },
+      { word: "čûšžćđ", lemma: "čûšžćđ", level: "B2", pos: "noun" }
+    ]
+
+    result = @annotator.send(:sanitize_script, entries, "sl")
+
+    assert_equal %w[nezoran odmevati avto čušžćđ], result.map { it[:lemma] }
+  end
+
+  def test_classify_accented_croatian_lemma_by_name_is_stored_plain
+    entries = [{ word: "kuća", lemma: "kȕća", level: "B2", pos: "noun" }]
+
+    result = @annotator.send(:sanitize_script, entries, "Croatian")
+
+    assert_equal ["kuća"], result.map { it[:lemma] }
+  end
+
+  def test_classify_accented_lemma_of_other_language_is_kept
+    es = @annotator.send(:sanitize_script, [{ word: "canción", lemma: "canción", level: "B2", pos: "noun" }], "es")
+    pl = @annotator.send(:sanitize_script, [{ word: "ołówek", lemma: "ołówek", level: "B2", pos: "noun" }], "pl")
+    it_entries = @annotator.send(:sanitize_script, [{ word: "caffè", lemma: "caffè", level: "B2", pos: "noun" }], "it")
+
+    assert_equal "canción", es.first[:lemma]
+    assert_equal "ołówek", pl.first[:lemma]
+    assert_equal "caffè", it_entries.first[:lemma]
+  end
+
+  def test_forms_line_lowercases_form_when_lemma_is_lowercase
+    entries = [{ word: "Mišice", lemma: "mišica", level: "B2", pos: "noun", words: ["Mišice", "mišic"],
+                 translation: "muscle", definition: "A body tissue." }]
+
+    section = @annotator.send(:build_vocabulary_section, entries)
+
+    assert_includes section, "- **mišica** (B2 noun) *mišice, mišic* — muscle. A body tissue."
+  end
+
+  def test_forms_line_keeps_case_when_lemma_is_capitalised
+    entries = [{ word: "Häuser", lemma: "Haus", level: "A2", pos: "noun", words: ["Häuser"],
+                 translation: "house", definition: "A building." }]
+
+    section = @annotator.send(:build_vocabulary_section, entries)
+
+    assert_includes section, "- **Haus** (A2 noun) *Häuser* — house. A building."
+  end
+
+  def test_forms_line_drops_a_form_equal_to_the_lemma_after_lowercasing
+    entries = [{ word: "Mišica", lemma: "mišica", level: "B2", pos: "noun", words: ["Mišica"],
+                 translation: "muscle", definition: "A body tissue." }]
+
+    section = @annotator.send(:build_vocabulary_section, entries)
+
+    assert_includes section, "- **mišica** (B2 noun) — muscle. A body tissue."
+  end
+
   private
+
+  # Fake client: the block maps (system prompt, user content) to the
+  # answer text. Returns [annotator, warnings, requests].
+  def scripted_annotator(&reply)
+    usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(1, 1, 0, 0)
+    message = Struct.new(:content, :stop_reason, :model, :usage)
+    requests = []
+    lock = Mutex.new
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) do |model:, system:, messages:, **|
+      content = messages.first[:content]
+      lock.synchronize { requests << { system: system, content: content } }
+      message.new([Struct.new(:type, :text).new("text", reply.call(system, content))], "end_turn", model, usage)
+    end
+    warnings = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |_m| nil }
+    logger.define_singleton_method(:warning) { |m| warnings << m }
+    annotator = VocabularyAnnotator.new("test-key", model: "claude-sonnet-4-6", logger: logger)
+    annotator.instance_variable_set(:@client, Struct.new(:messages).new(fake_messages))
+    [annotator, warnings, requests]
+  end
 
   # Fake classifier: the block maps (user text, model) to :refuse or a lemma.
   def refusal_annotator(&reply)
