@@ -59,7 +59,7 @@ class ScriptReviewer
   # A phrase is a stage direction only when it is the whole sentence (at a
   # line start, after . ! ? or an ellipsis, or after a closing quote that
   # ends a sentence; ending in . ! ? or at the text end): "The Fed's long
-  # pause on rates" is content and stays (Q-113, P16-5). Only spaces and
+  # pause on rates" is content and stays (P16-5). Only spaces and
   # tabs before the phrase go with it: a line break before it stays.
   # A removed direction leaves REMOVAL_MARK until #close_removals runs.
   REMOVAL_MARK = "\u0000"
@@ -177,6 +177,18 @@ class ScriptReviewer
     run_checks(deep_copy(script), LANGUAGE_SCRIPT_CHECKS)
   end
 
+  # The same checks for a caller that has no reviewer: they call no model,
+  # so no client is built. Each finding is one log line; the checked
+  # script is returned.
+  def self.check_language_script(script, lang_code:, logger: nil)
+    checked, issues = allocate.run_language_script_checks(script)
+    issues.each do |issue|
+      fixed = issue[:auto_fixed] ? " [auto-fixed]" : ""
+      logger&.log("  #{issue[:severity]} (#{lang_code}): [#{issue[:check]}] #{issue[:message]}#{fixed}")
+    end
+    checked
+  end
+
   private
 
   def run_checks(script, checks)
@@ -197,32 +209,35 @@ class ScriptReviewer
     corrected[:segments].each do |seg|
       seg[:text] = seg[:text].gsub(WEEKDAY_PATTERN) do |match|
         stated_weekday = $1
-        separator = $2
         month_name = $3
         day = $4.to_i
-        suffix = $5 || ""
         year = $6&.to_i
 
         month_num = MONTHS.index { |m| m.casecmp(month_name) == 0 }&.+(1)
         next match unless month_num
 
-        # A stated year leaves no doubt which date is meant, and a script
-        # naming one is usually recalling a past event: judged against that
-        # year alone, a mismatch is reported, never rewritten.
+        # A stated year leaves no doubt which date is meant: it is judged
+        # against that year alone. Far from the run date the script is
+        # recalling an event, and a mismatch is reported, never rewritten;
+        # near it the date is the episode's own and takes the fix below.
         if year
           stated = begin
             Date.new(year, month_num, day)
           rescue Date::Error
             nil
           end
-          if stated && !stated.strftime("%A").casecmp?(stated_weekday)
-            issues << {
-              severity: WARNING, check: "weekday", segment: seg[:name],
-              message: "Wrong weekday: '#{stated_weekday}, #{month_name} #{day}, #{year}' is a #{stated.strftime("%A")} in #{year} (not auto-fixed)",
-              auto_fixed: false
-            }
+          next match unless stated
+
+          if (stated - @date).abs > WEEKDAY_FIX_MAX_DAYS
+            unless stated.strftime("%A").casecmp?(stated_weekday)
+              issues << {
+                severity: WARNING, check: "weekday", segment: seg[:name],
+                message: "Wrong weekday: '#{stated_weekday}, #{month_name} #{day}, #{year}' is a #{stated.strftime("%A")} in #{year} (not auto-fixed)",
+                auto_fixed: false
+              }
+            end
+            next match
           end
-          next match
         end
 
         # A date near a year boundary ("Wednesday, December 31" said on
@@ -230,7 +245,7 @@ class ScriptReviewer
         # candidate nearest to the run date, never against any year that
         # happens to fit — one year shifts a weekday by one, so "any of
         # three years" would pass most off-by-one errors (Q-113, CRPR).
-        candidates = (-1..1).filter_map do |offset|
+        candidates = stated ? [stated] : (-1..1).filter_map do |offset|
           Date.new(@date.year + offset, month_num, day)
         rescue Date::Error
           nil
@@ -263,7 +278,7 @@ class ScriptReviewer
               message: "Wrong weekday: '#{stated_weekday}, #{month_name} #{day}' should be '#{correct_weekday}, #{month_name} #{day}'",
               auto_fixed: true
             }
-            "#{correct_weekday}#{separator}#{month_name} #{day}#{suffix}"
+            "#{correct_weekday}#{match[stated_weekday.length..]}" # the weekday alone changes; a stated year stays
           end
         rescue Date::Error
           match
@@ -334,7 +349,9 @@ class ScriptReviewer
     mark = REMOVAL_MARK
     text
       .gsub(/[ \t]*#{mark}(?:[ \t]*#{mark})*[ \t]*/, mark) # one mark per gap, no spaces around it
-      .gsub(/^#{mark}\n(?:[ \t]*\n)*/, "")                # a line that held only a direction goes, with its break
+      .gsub(/(\n*)^#{mark}\n((?:[ \t]*\n)*)/) do          # a line that held only a direction goes; of the breaks
+        $1.empty? ? "" : "\n" * [$1.size, 1 + $2.count("\n")].max # before and after it the larger one stays
+      end
       .gsub(/(?<!\.)\.#{mark}\.(?!\.)/, ".")             # "said. (beat). Then" keeps one period
       .gsub(/^#{mark}|#{mark}$|#{mark}(?=[,.;:!?])/, "")   # nothing at a line edge or before punctuation
       .gsub(mark, " ")

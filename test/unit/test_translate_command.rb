@@ -457,6 +457,35 @@ class TestTranslateCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # A script made by this command is voiced by it too: it gets the same
+  # mechanical fixes a language script gets in a full run.
+  def test_run_fixes_markup_in_the_language_script_before_voicing
+    config = setup_podcast("mypod", %w[en it])
+    base = "mypod-2026-01-15"
+    File.write(File.join(config.episodes_dir, "#{base}_script.md"), "# Title\n\n## Intro\n\nHello.\n")
+    File.write(File.join(config.episodes_dir, "#{base}.mp3"), "x" * 100)
+    voice_kwargs = nil
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**kw| voice_kwargs = kw }
+    fake_translator = Object.new
+    fake_translator.define_singleton_method(:translate) do |script|
+      script.merge(segments: script[:segments].map { |s| s.merge(text: "Buon **giorno**. [pause] Ciao.") })
+    end
+
+    TranslationAgent.stub(:new, ->(**) { fake_translator }) do
+      Voicer.stub(:new, ->(**) { fake_voicer }) do
+        AudioAssembler.stub(:probe_duration, 42.5) do
+          capture_io { PodgenCLI::TranslateCommand.new(["mypod", "--date", "2026-01-15"], { verbosity: :quiet }).run }
+        end
+      end
+    end
+
+    assert_equal ["Buon giorno. Ciao."], voice_kwargs[:segments].map { |s| s[:text] }
+    assert_includes File.read(File.join(config.episodes_dir, "#{base}-it_script.md")), "Buon giorno. Ciao."
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   private
 
   def setup_podcast(name, codes, extra: "")

@@ -601,13 +601,7 @@ module PodgenCLI
     # non-primary language script before it is saved and voiced. Findings
     # are logged; none of them holds the language back.
     def check_language_script(lang_script, lang_code)
-      checker = ScriptReviewer.new(date: @today, research_data: [], logger: @logger)
-      checked, issues = checker.run_language_script_checks(lang_script)
-      issues.each do |issue|
-        fixed = issue[:auto_fixed] ? " [auto-fixed]" : ""
-        @logger.log("  #{issue[:severity]} (#{lang_code}): [#{issue[:check]}] #{issue[:message]}#{fixed}")
-      end
-      checked
+      ScriptReviewer.check_language_script(lang_script, lang_code: lang_code, logger: @logger)
     end
 
     # Resumes from a previously-saved English script. Prefers the canonical

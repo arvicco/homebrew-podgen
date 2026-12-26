@@ -256,7 +256,7 @@ class TranslationAgent
   RATIO_MIN_SOURCE_CHARS = 100
 
   def check_segment_lengths!(original, translated)
-    floor = DENSE_SCRIPT_LANGUAGES.include?(@target_language) ? DENSE_SCRIPT_MIN_LENGTH_RATIO : MIN_LENGTH_RATIO
+    floor = DENSE_SCRIPT_LANGUAGES.include?(@target_language.to_s.downcase) ? DENSE_SCRIPT_MIN_LENGTH_RATIO : MIN_LENGTH_RATIO
     Array(original[:segments]).zip(translated[:segments]).each_with_index do |(source, target), i|
       source_chars = source[:text].to_s.strip.length
       target_chars = target[:text].to_s.strip.length

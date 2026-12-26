@@ -151,6 +151,18 @@ class TestScriptReviewer < Minitest::Test
     assert_equal text, corrected[:segments].first[:text]
   end
 
+  # A stated year near the run date is the episode's own date, not a
+  # recalled event: a wrong weekday there is fixed like one without a year.
+  def test_check_weekday_wrong_with_a_stated_year_near_the_run_date_is_fixed
+    script = make_script(opening: "On Wednesday, December 24, 2026 the market closed early.")
+
+    corrected, issues = build_reviewer(date: Date.new(2026, 12, 25)).run_deterministic_checks(script)
+
+    assert_equal "On Thursday, December 24, 2026 the market closed early.", corrected[:segments].first[:text]
+    weekday_issues = issues.select { |i| i[:check] == "weekday" }
+    assert_equal [true], weekday_issues.map { |i| i[:auto_fixed] }
+  end
+
   def test_check_weekday_wrong_with_explicit_year_reported_not_rewritten
     text = "On Thursday, November 5th 2024, voters went to the polls."
     script = make_script(opening: text)
@@ -483,6 +495,30 @@ class TestScriptReviewer < Minitest::Test
     corrected, _ = build_reviewer.run_deterministic_checks(script)
 
     assert_equal "First paragraph.\n\nSecond paragraph.", corrected[:segments].first[:text]
+  end
+
+  def test_check_stage_directions_direction_line_under_text_keeps_the_paragraph_break
+    text = "Intro ends.\n[pause]\n\nNext paragraph.\nSame paragraph.\n[pause]\nStill the same."
+    script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+    corrected, _ = build_reviewer.run_deterministic_checks(script)
+
+    assert_equal "Intro ends.\n\nNext paragraph.\nSame paragraph.\nStill the same.", corrected[:segments].first[:text]
+  end
+
+  # The language-script checks call no model, so they need no API key: a
+  # show whose other languages come from another vendor can still run them.
+  def test_check_language_script_runs_without_a_client_and_logs_each_fix
+    logger = Struct.new(:messages) { def log(msg) = messages << msg }.new([])
+    script = make_script(segments: [{ name: "Segment 1", text: "Buon **giorno**. [pause] Ciao." }])
+
+    checked = Anthropic::Client.stub(:new, ->(**) { flunk "no client is needed" }) do
+      ScriptReviewer.check_language_script(script, lang_code: "it", logger: logger)
+    end
+
+    assert_equal "Buon giorno. Ciao.", checked[:segments].first[:text]
+    assert_includes logger.messages, "  WARNING (it): [markdown] Markdown formatting stripped from segment text [auto-fixed]"
+    assert_includes logger.messages, "  WARNING (it): [stage_direction] Stage direction removed from segment text [auto-fixed]"
   end
 
   def test_check_stage_directions_clean_text_no_issue

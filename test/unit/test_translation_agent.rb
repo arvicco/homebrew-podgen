@@ -234,6 +234,14 @@ class TestTranslationAgent < Minitest::Test
     assert_equal 2, result[:segments].length
   end
 
+  def test_translate_dense_script_language_code_is_matched_in_any_case
+    agent = build_agent("JA")
+    long_source = { title: "T", segments: [{ name: "Open", text: "a" * 300 }, { name: "Wrap", text: "b" * 300 }] }
+    stub_client(agent, title: "T", segments: [{ name: "開始", text: "あ" * 90 }, { name: "終わり", text: "い" * 90 }])
+
+    assert_equal 2, agent.translate(long_source)[:segments].length
+  end
+
   def test_translate_omits_sources_when_original_has_none
     agent = build_agent("sl")
     stub_client(agent, title: "T")

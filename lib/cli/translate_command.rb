@@ -9,6 +9,7 @@ require_relative File.join(root, "lib", "cli", "episode_selector")
 require_relative File.join(root, "lib", "episode_naming")
 require_relative File.join(root, "lib", "logger")
 require_relative File.join(root, "lib", "agents", "translation_agent")
+require_relative File.join(root, "lib", "agents", "script_reviewer")
 require_relative File.join(root, "lib", "agents", "tts_agent")
 require_relative File.join(root, "lib", "audio_assembler")
 require_relative File.join(root, "lib", "voicer")
@@ -217,6 +218,7 @@ module PodgenCLI
         logger: logger
       )
       lang_script = translator_agent.translate(script)
+      lang_script = ScriptReviewer.check_language_script(lang_script, lang_code: lang_code, logger: logger)
 
       # Save translated script
       lang_script_path = File.join(episodes_dir, "#{basename}-#{lang_code}_script.md")
