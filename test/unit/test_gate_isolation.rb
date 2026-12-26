@@ -18,7 +18,7 @@ class TestGateIsolation < Minitest::Test
   def test_helper_placeholder_keys_under_gate
     real = SECRETS.select { |k| ENV[k] && !ENV[k].empty? && !ENV[k].match?(PLACEHOLDER_ENV_VALUE) }
 
-    assert_empty real, "real credentials present in a gate-tier process (names only)"
+    assert_empty real, "real credentials in a gate-tier process, from an env file or the shell (names only)"
   end
 
   def test_network_tripwire_refuses_external_host

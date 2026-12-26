@@ -790,6 +790,8 @@ Two ways to upload:
 
 Both modes track uploads in `output/<podcast>/uploads.yml` (keyed by platform and collection/playlist ID), so running publish after generate skips already-uploaded episodes. Switching `collection` in your config uploads to the new collection without losing previous tracking.
 
+When LingQ answers that a lesson with the episode's URL already exists, the lesson is recorded as this episode's only if its title matches the episode's title (case and surrounding spaces aside). Otherwise the upload is a counted failure naming both titles and the lesson id, and it repeats on every run until the lesson on LingQ is retitled to match (the next run records it) or deleted (the next run uploads the episode).
+
 Per-episode covers provided via `--image` are saved as `{base_name}_cover.{ext}` in the episodes directory. The publish command uses these per-episode covers when available, falling back to cover generation for episodes without one.
 
 ### YouTube Publishing
@@ -1969,10 +1971,13 @@ bundle exec rake fixtures:record  # re-record the network sources' test fixtures
 bundle exec ruby bin/podgen status  # OK/OLD/WARN per podcast; the daily check sends this output to Telegram, so log lines must stay secret-free
 ```
 
-The gate tiers (unit, offline integration) never load `.env` and refuse any
-TCP connection to a host other than loopback (`test/support/network_tripwire.rb`):
-a test that loses its stub fails with `NetworkTripwire::Refused` instead of
-sending a request. Only a run that includes `test/api/` (`rake test`,
+The gate tiers (unit, offline integration) never load `.env` and refuse a
+TCP connection the test process itself opens through `TCPSocket` or
+`Socket.tcp` (what `Net::HTTP` and the API clients use) to a host other than
+loopback (`test/support/network_tripwire.rb`): a test that loses its stub
+fails with `NetworkTripwire::Refused` instead of sending a request. Child
+processes a test starts and raw `Socket#connect` calls are not covered. Only
+a run that includes `test/api/` (`rake test`,
 `rake test:api`, or a single file from that directory) loads `.env` and
 runs without the tripwire.
 

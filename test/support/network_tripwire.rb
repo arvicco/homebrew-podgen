@@ -6,6 +6,8 @@ require "socket"
 # named failure instead of a real request: any TCP connection to a host
 # other than loopback is refused before name resolution. Loopback stays
 # open for local test servers (the browser tier, TCPServer fixtures).
+# Covered: TCPSocket and Socket.tcp, the paths Net::HTTP and the API
+# clients take. Not covered: child processes and raw Socket#connect.
 module NetworkTripwire
   # Not a StandardError: a `rescue => e` or a retry loop in the code under
   # test must not turn the refusal into a pass.

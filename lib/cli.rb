@@ -77,7 +77,7 @@ module PodgenCLI
 
   DRY_RUN_HINT = "note: --dry-run was read as an option value or is not honoured by this command; " \
     "put it right after the podcast name (generate/publish/tweet) or before the command " \
-    "(podgen --dry-run <command>, honoured by generate/publish/unpublish/tweet only)"
+    "(podgen --dry-run <command>; of the guarded commands only generate/publish/unpublish/tweet honour it)"
 
   def self.owner_action?(command_name, argv, options)
     return true if OWNER_ACTIONS.include?(command_name)

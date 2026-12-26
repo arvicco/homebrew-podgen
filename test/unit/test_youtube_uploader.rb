@@ -250,6 +250,22 @@ class TestYouTubeUploader < Minitest::Test
     FileUtils.rm_rf(dir) if dir
   end
 
+  # The first read creates the file: it is private from that moment, and a
+  # file left readable by an earlier version is closed when the store opens.
+  def test_token_file_is_private_from_its_first_read
+    dir = Dir.mktmpdir("podgen_yt_token")
+    token_file = File.join(dir, "youtube_token.json")
+
+    YouTubeUploader::PrivateFileTokenStore.new(file: token_file).load("default")
+    assert_equal 0o600, File.stat(token_file).mode & 0o777, "created by the first read"
+
+    File.chmod(0o644, token_file)
+    YouTubeUploader::PrivateFileTokenStore.new(file: token_file)
+    assert_equal 0o600, File.stat(token_file).mode & 0o777, "an existing readable file is closed on open"
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   def test_consent_token_file_is_the_uploaders
     assert_equal YouTubeUploader::TOKEN_FILE, YouTubeConsent::TOKEN_FILE
   end
