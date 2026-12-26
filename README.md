@@ -53,7 +53,7 @@ BLUESKY_APP_PASSWORD=...      # Optional: https://bsky.app/settings/app-password
 SOCIALDATA_API_KEY=...        # Optional: https://socialdata.tools
 OPENAI_API_KEY=...            # Required for language pipeline (Whisper transcription) and `translator: openai` languages
 OPENAI_TRANSLATION_MODEL=gpt-6.2-sol # Optional: OpenAI translation model for `translator: openai` languages (default: gpt-6.2-sol)
-WHISPER_MODEL=gpt-4o-mini-transcribe  # Optional: default gpt-4o-mini-transcribe, alt whisper-1
+WHISPER_MODEL=gpt-transcribe          # Optional: OpenAI transcription model (default: gpt-transcribe; whisper-1 and the gpt-4o transcribe models are retired 2027-02-26)
 GROQ_API_KEY=...              # Optional: Groq transcription engine (language pipeline)
 GROQ_WHISPER_MODEL=whisper-large-v3   # Optional: Groq Whisper model (default: whisper-large-v3)
 LINGQ_API_KEY=...             # Optional: LingQ upload (language pipeline)
@@ -777,7 +777,7 @@ The video thumbnail is always downloaded as a fallback. When `base_image` is con
 
 - Place `intro.mp3` and `outro.mp3` in the podcast directory for custom jingles
 - Music detection uses bandpass filtering (300-3000 Hz) for intros and silence detection for outros
-- Default transcription model is `gpt-4o-mini-transcribe` (set `WHISPER_MODEL=whisper-1` for timestamps/segments)
+- Default transcription model is `gpt-transcribe` (sent the language as `languages[]`); `whisper-1` (the only model with timestamps/segments) and the gpt-4o transcribe models are retired by OpenAI on 2027-02-26
 
 ### LingQ Upload
 
@@ -1817,7 +1817,7 @@ podgen/
 │   ├── url_cleaner.rb        # Strip tracking params (utm_*, fbclid, etc.)
 │   ├── transcription/
 │   │   ├── base_engine.rb         # Shared base class (retries, logging)
-│   │   ├── openai_engine.rb       # OpenAI Whisper / gpt-4o-transcribe (engine: "open")
+│   │   ├── openai_engine.rb       # OpenAI gpt-transcribe (engine: "open")
 │   │   ├── elevenlabs_engine.rb   # ElevenLabs Scribe (engine: "elab"); transcribe_lines for boundary marking
 │   │   ├── spoken_lines.rb        # Word timestamps → sentence lines timed by spoken words + audio-event spans
 │   │   ├── groq_engine.rb         # Groq hosted Whisper + word timestamps (engine: "groq")
@@ -2080,7 +2080,7 @@ Every Claude call logs its token counts (`Input: … | Output: …`) in `logs/<p
 
 **Language pipeline** per episode:
 
-- OpenAI transcription (gpt-4o-mini-transcribe): ~$0.01-0.03 depending on duration
+- OpenAI transcription (gpt-transcribe): billed per audio minute (see OpenAI pricing)
 - Claude (sonnet line, description cleanup/generation at low effort): a few thousand tokens per episode
 - No TTS or research costs
 

@@ -202,7 +202,7 @@ class TestSourceFixtures < Minitest::Test
     readme = File.join(dir, "README.md")
     File.write(readme, "| hn | `sources/hn/search_by_date.json` | x | NOT RECORDED | t |\n")
     rec = FixtureRecorder.new(out: out, fixture_dir: dir, readme: readme)
-    %i[fetch_bluesky fetch_x fetch_claude_web fetch_elevenlabs_scribe].each { |m| rec.define_singleton_method(m) { raise "stubbed: no network in tests" } }
+    %i[fetch_bluesky fetch_x fetch_claude_web fetch_elevenlabs_scribe fetch_openai_transcribe].each { |m| rec.define_singleton_method(m) { raise "stubbed: no network in tests" } }
     rec.define_singleton_method(:fetch_hn, &hn)
     rec
   end
@@ -283,6 +283,21 @@ class TestSourceFixtures < Minitest::Test
     assert FixtureRecorder.unusable?("elevenlabs_scribe", {"words" => []})
     assert FixtureRecorder.unusable?("elevenlabs_scribe", {"words" => [{"type" => "spacing", "text" => " "}]})
     refute FixtureRecorder.unusable?("elevenlabs_scribe", {"words" => [{"type" => "word", "text" => "Hi"}]})
+  end
+
+  # P34-2: the gpt-transcribe response shape (text, languages) has a
+  # recorder target; usage is dropped, an answer without text is refused.
+  def test_synthetic_trim_openai_transcribe_keeps_text_and_languages
+    body = {"text" => "Hi.", "languages" => [{"code" => "en"}], "usage" => {"type" => "duration", "seconds" => 1}}
+
+    trimmed = FixtureRecorder.trim_openai_transcribe(body)
+
+    assert_equal({"text" => "Hi.", "languages" => [{"code" => "en"}]}, trimmed)
+  end
+
+  def test_recorder_refuses_openai_transcribe_body_without_text
+    assert FixtureRecorder.unusable?("openai_transcribe", {"text" => " ", "languages" => []})
+    refute FixtureRecorder.unusable?("openai_transcribe", {"text" => "Hi.", "languages" => []})
   end
 
   def test_recorder_writes_scribe_fixture_under_transcription_and_stamps_row

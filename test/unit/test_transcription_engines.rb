@@ -353,6 +353,66 @@ class TestOpenaiEngine < Minitest::Test
     end
   end
 
+  # P34-2: the request field for the language follows the model.
+
+  def with_whisper_model(model)
+    original = ENV["WHISPER_MODEL"]
+    model ? ENV["WHISPER_MODEL"] = model : ENV.delete("WHISPER_MODEL")
+    yield
+  ensure
+    original ? ENV["WHISPER_MODEL"] = original : ENV.delete("WHISPER_MODEL")
+  end
+
+  def sent_body(model)
+    body = nil
+    post = lambda do |_url, **kw|
+      body = kw[:body].except(:file)
+      MockHTTPResponse.new(code: 200, body: { "text" => "hi" }.to_json, "success?": true)
+    end
+    with_whisper_model(model) do
+      HTTParty.stub(:post, post) { Transcription::OpenaiEngine.new(language: "sl").transcribe(@audio.path) }
+    end
+    body
+  end
+
+  def test_initialize_default_model_is_gpt_transcribe
+    with_whisper_model(nil) do
+      assert_equal "gpt-transcribe", Transcription::OpenaiEngine.new(language: "sl").instance_variable_get(:@model)
+    end
+  end
+
+  def test_openai_engine_sends_languages_array_to_gpt_transcribe
+    body = sent_body("gpt-transcribe")
+
+    assert_equal "sl", body["languages[]"]
+    refute body.key?(:language)
+    assert_equal "gpt-transcribe", body[:model]
+  end
+
+  def test_transcribe_recorded_gpt_transcribe_response_returns_its_text
+    fixture = File.join(__dir__, "..", "fixtures", "transcription", "openai_transcribe.json")
+    body = File.read(fixture)
+    response = MockHTTPResponse.new(code: 200, body: body, "success?": true)
+
+    with_whisper_model("gpt-transcribe") do
+      HTTParty.stub(:post, response) do
+        result = Transcription::OpenaiEngine.new(language: "en").transcribe(@audio.path)
+
+        assert_equal JSON.parse(body)["text"], result[:text]
+        assert_empty result[:segments]
+      end
+    end
+  end
+
+  def test_transcribe_older_models_keep_language_field
+    %w[gpt-4o-mini-transcribe gpt-4o-transcribe whisper-1].each do |model|
+      body = sent_body(model)
+
+      assert_equal "sl", body[:language], model
+      refute body.key?("languages[]"), model
+    end
+  end
+
   # transcribe raises on API error
 
   def test_transcribe_raises_on_api_error

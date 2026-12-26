@@ -204,7 +204,7 @@ module PodgenCLI
       opts.separator "  language  Download from RSS, --file, or --url (YouTube), transcribe, assemble MP3"
       opts.separator ""
       opts.separator "Transcription engines (`- engine:` under ## Audio in guidelines.md):"
-      opts.separator "  open      OpenAI Whisper / gpt-4o-transcribe (default)"
+      opts.separator "  open      OpenAI gpt-transcribe (default)"
       opts.separator "  elab      ElevenLabs Scribe v2"
       opts.separator "  groq      Groq hosted Whisper"
       opts.separator "  List multiple engines for side-by-side comparison mode."

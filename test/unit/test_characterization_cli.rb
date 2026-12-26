@@ -58,7 +58,7 @@ class TestCharacterizationCLI < Minitest::Test
       language  Download from RSS, --file, or --url (YouTube), transcribe, assemble MP3
 
     Transcription engines (`- engine:` under ## Audio in guidelines.md):
-      open      OpenAI Whisper / gpt-4o-transcribe (default)
+      open      OpenAI gpt-transcribe (default)
       elab      ElevenLabs Scribe v2
       groq      Groq hosted Whisper
       List multiple engines for side-by-side comparison mode.
