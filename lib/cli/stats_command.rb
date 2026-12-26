@@ -8,7 +8,7 @@ root = File.expand_path("../..", __dir__)
 require_relative File.join(root, "lib", "format_helper")
 require_relative File.join(root, "lib", "yaml_loader")
 require_relative File.join(root, "lib", "podcast_config")
-require_relative File.join(root, "lib", "audio_assembler")
+require_relative File.join(root, "lib", "episode_duration")
 require_relative File.join(root, "lib", "episode_filtering")
 require_relative File.join(root, "lib", "episode_naming")
 require_relative File.join(root, "lib", "history_maps")
@@ -437,7 +437,7 @@ module PodgenCLI
 
       total_size = mp3s.sum { |f| file_size(f) }
       total_seconds = mp3s.sum { |f|
-        duration_map[File.basename(f)] || AudioAssembler.probe_duration(f) || File.size(f) / (192_000.0 / 8)
+        EpisodeDuration.seconds(f, recorded: duration_map[File.basename(f)])
       }
 
       # Date range from filenames
@@ -470,7 +470,7 @@ module PodgenCLI
       episode_details = mp3s.map do |path|
         fname = File.basename(path)
         size = file_size(path)
-        secs = duration_map[fname] || AudioAssembler.probe_duration(path) || size / (192_000.0 / 8)
+        secs = EpisodeDuration.seconds(path, recorded: duration_map[fname], size: size)
         {
           filename: fname,
           size_str: format_size(size),

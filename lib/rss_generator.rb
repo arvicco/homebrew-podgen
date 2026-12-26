@@ -8,7 +8,7 @@ require "yaml"
 require "open3"
 require_relative "loggable"
 require_relative "format_helper"
-require_relative "audio_assembler"
+require_relative "episode_duration"
 require_relative "episode_filtering"
 require_relative "feed_guid_record"
 require_relative "transcript_renderer"
@@ -20,13 +20,13 @@ class RssGenerator
   include TranscriptRenderer
 
   # Converts markdown transcripts/scripts to HTML for podcast apps.
-  # Skips files where the HTML is already up-to-date.
+  # Every page is rendered; one is written only when its bytes differ from
+  # the file on disk, so a renderer fix reaches old pages while an unchanged
+  # page keeps its mtime (a later sync uploads only what changed).
   def self.convert_transcripts(episodes_dir)
     renderer = new_renderer
     Dir.glob(File.join(episodes_dir, "*_{transcript,script}.md")).each do |md_path|
       html_path = md_path.sub(/\.md$/, ".html")
-      next if File.exist?(html_path) && File.mtime(html_path) >= File.mtime(md_path)
-
       text = File.read(md_path)
       body = if text.include?("## Transcript")
         text.split("## Transcript", 2).last
@@ -35,6 +35,8 @@ class RssGenerator
       end
       content = renderer.render_body_html(body, vocab: false)
       html = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"></head>\n<body>\n#{content}\n</body></html>\n"
+      next if File.exist?(html_path) && File.binread(html_path) == html.b
+
       AtomicWriter.write(html_path, html)
     end
   end
@@ -209,9 +211,9 @@ class RssGenerator
     el
   end
 
-  # Duration from history, falling back to ffprobe, then 192kbps estimate
+  # Duration from history, falling back to ffprobe, then a size estimate
   def format_duration(ep)
-    seconds = @duration_map[ep[:filename]] || AudioAssembler.probe_duration(ep[:path]) || ep[:size] / (192_000.0 / 8)
+    seconds = EpisodeDuration.seconds(ep[:path], recorded: @duration_map[ep[:filename]], size: ep[:size])
     FormatHelper.format_duration_mmss(seconds)
   end
 end

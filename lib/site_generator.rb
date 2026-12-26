@@ -12,6 +12,7 @@ require_relative "loggable"
 require_relative "format_helper"
 require_relative "language_names"
 require_relative "audio_assembler"
+require_relative "episode_duration"
 require_relative "episode_filtering"
 require_relative "episode_naming"
 require_relative "cover_resolver"
@@ -223,7 +224,7 @@ class SiteGenerator
       basename: basename,
       date: date,
       title: title,
-      duration: @duration_map[filename],
+      duration: EpisodeDuration.seconds(mp3_path, recorded: @duration_map[filename]),
       transcript_path: transcript_path,
       transcript_html: transcript_html,
       cover_file: find_episode_cover(basename),

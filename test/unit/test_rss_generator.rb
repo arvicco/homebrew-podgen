@@ -44,23 +44,33 @@ class TestRssGenerator < Minitest::Test
     assert_includes html, "<p>Content here.</p>"
   end
 
-  def test_convert_transcripts_skips_up_to_date_html
-    md = File.join(@episodes_dir, "test-2026-01-01_transcript.md")
-    File.write(md, "# T\n\n## Transcript\n\nOld text.")
+  # P33-5: a renderer fix reaches pages rendered before it, however old the
+  # markdown; an unchanged page keeps its bytes and mtime, so a later sync
+  # uploads only what changed.
+  def test_convert_transcripts_rewrites_html_that_differs_from_current_render
+    stale_md = File.join(@episodes_dir, "test-2026-01-01_transcript.md")
+    same_md = File.join(@episodes_dir, "test-2026-01-02_transcript.md")
+    File.write(stale_md, "# T\n\n## Transcript\n\nCurrent text.")
+    File.write(same_md, "# T\n\n## Transcript\n\nSame text.")
     RssGenerator.convert_transcripts(@episodes_dir)
+    stale_html = stale_md.sub(/\.md$/, ".html")
+    same_html = same_md.sub(/\.md$/, ".html")
+    current = File.read(stale_html)
+    same_bytes = File.binread(same_html)
 
-    html_path = md.sub(/\.md$/, ".html")
-    first_content = File.read(html_path)
+    File.write(stale_html, "<p>Rendered by an older renderer.</p>\n")
+    past = Time.now - 3600
+    File.utime(past - 60, past - 60, stale_md)
+    File.utime(past - 60, past - 60, same_md)
+    File.utime(past, past, stale_html)
+    File.utime(past, past, same_html)
 
-    # Touch HTML to be newer — should skip
-    sleep 0.05
-    File.write(html_path, first_content)
-    File.write(md, "# T\n\n## Transcript\n\nNew text.")
-    # Make md older than html
-    File.utime(Time.now - 10, Time.now - 10, md)
+    written = record_atomic_writes { RssGenerator.convert_transcripts(@episodes_dir) }
 
-    RssGenerator.convert_transcripts(@episodes_dir)
-    assert_equal first_content, File.read(html_path), "Should not rewrite up-to-date HTML"
+    assert_equal [stale_html], written
+    assert_equal current, File.read(stale_html)
+    assert_equal same_bytes, File.binread(same_html)
+    assert_equal past.to_i, File.mtime(same_html).to_i, "an identical page keeps its mtime"
   end
 
   def test_convert_transcripts_escapes_html_entities
