@@ -152,6 +152,66 @@ class TestRevocabCommand < Minitest::Test
     assert_equal before, File.read(path)
   end
 
+  # A classify answer with no array at all yields no entries; over a stored
+  # section that is a failure for the file, not an episode without words.
+  def test_process_transcript_keeps_stored_section_when_classify_returns_nothing
+    path = write_transcript("testpod-2026-03-10", body: "He **razglasil** it.", vocab: <<~VOCAB)
+      - **razglasiti** (C1 verb) — to announce
+    VOCAB
+    before = File.read(path)
+    errors = []
+    logger = stub_logger
+    logger.define_singleton_method(:error) { |msg| errors << msg }
+
+    result = Tell::Hunspell.stub(:supports?, false) do
+      build_command("testpod").send(:process_transcript, path, annotator: classifier_answering("I cannot list these words."),
+        language: "sl", cutoff: "B2", known_lemmas: Set.new, max: nil, filters: {}, logger: logger)
+    end
+
+    assert_equal :failed, result
+    assert_equal before, File.read(path)
+    assert_equal 1, errors.length
+    assert_includes errors.first, "testpod-2026-03-10"
+    assert_includes errors.first, "no words"
+  end
+
+  def test_process_transcript_without_stored_section_accepts_an_empty_classify
+    path = write_transcript("testpod-2026-03-10", body: "Plain text.")
+
+    result = Tell::Hunspell.stub(:supports?, false) do
+      build_command("testpod").send(:process_transcript, path, annotator: classifier_answering("No words here."),
+        language: "sl", cutoff: "B2", known_lemmas: Set.new, max: nil, filters: {}, logger: stub_logger)
+    end
+
+    assert_equal :annotated, result
+    refute_includes File.read(path), "## Vocabulary"
+  end
+
+  def test_run_empty_classify_over_stored_section_fails_that_file_only
+    with_section = write_transcript("testpod-2026-09-01", body: "Old text.", vocab: "**B2**\n- **word** (n.) — thing")
+    write_transcript("testpod-2026-09-02", body: "New text.")
+    before = File.read(with_section)
+    site = Object.new
+    site.define_singleton_method(:generate) { nil }
+
+    cmd = build_command_with("--no-ledger", "--no-cache", "testpod")
+    code = nil
+    out, err = capture_io do
+      stub_run_setup(cmd) do
+        Tell::Hunspell.stub(:supports?, false) do
+          VocabularyAnnotator.stub(:new, classifier_answering("Nothing to list.")) do
+            SiteGenerator.stub(:new, site) { code = cmd.run }
+          end
+        end
+      end
+    end
+
+    assert_equal 1, code
+    assert_includes out, "re-annotated 1, skipped 0, failed 1 (testpod-2026-09-01)"
+    assert_includes err, "testpod-2026-09-01"
+    assert_equal before, File.read(with_section)
+  end
+
   # --- --date flag ---
 
   def test_date_flag_sets_episode_id
@@ -531,6 +591,18 @@ class TestRevocabCommand < Minitest::Test
     cmd.define_singleton_method(:require_podcast!) { |_| nil }
     cmd.define_singleton_method(:load_config!) { @config }
     yield
+  end
+
+  # A real annotator whose classify call gets this text back (no JSON array).
+  def classifier_answering(text)
+    usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(1, 1, 0, 0)
+    message = Struct.new(:content, :stop_reason, :model, :usage)
+      .new([Struct.new(:type, :text).new("text", text)], "end_turn", "m", usage)
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) { |**_| message }
+    annotator = VocabularyAnnotator.new("test-key", model: "m", logger: stub_logger)
+    annotator.instance_variable_set(:@client, Struct.new(:messages).new(fake_messages))
+    annotator
   end
 
   def stub_annotator(marked_result, vocab_result)

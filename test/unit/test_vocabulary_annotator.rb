@@ -65,6 +65,23 @@ class TestVocabularyAnnotator < Minitest::Test
     end
   end
 
+  def test_annotate_require_classified_raises_on_an_empty_classify
+    stub_classify_empty do
+      assert_raises(VocabularyAnnotator::EmptyClassification) do
+        @annotator.annotate("hello", language: "English", cutoff: "B1", require_classified: true)
+      end
+    end
+  end
+
+  def test_annotate_require_classified_passes_when_entries_are_later_filtered
+    entries = [{ word: "hello", lemma: "hello", level: "B2", pos: "noun" }]
+    @annotator.stub(:classify_words, entries) do
+      marked, vocab = @annotator.annotate("hello", language: "English", cutoff: "B1",
+        known_lemmas: Set["hello"], require_classified: true)
+      assert_equal ["hello", ""], [marked, vocab]
+    end
+  end
+
   # --- P25-2: a language without an installed dictionary is a counted warning ---
 
   def test_annotate_without_dictionary_for_the_language_logs_a_counted_warning

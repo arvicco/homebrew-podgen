@@ -27,6 +27,11 @@ class VocabularyAnnotator
   REEXPOSURE_SHARE = 0.25
   PHRASE_BOUNDARY = /(?<=[.!?,;:—–\n])/
 
+  # Raised by annotate(require_classified: true) when the classify step
+  # yields no entries (an answer without an array, nothing salvaged, or a
+  # second refusal), so a caller holding a stored section keeps it.
+  class EmptyClassification < RuntimeError; end
+
   def initialize(api_key, model: nil, logger: nil)
     @logger = logger
     @client = Anthropic::Client.new(api_key: api_key, timeout: AnthropicClient::REQUEST_TIMEOUT)
@@ -39,10 +44,12 @@ class VocabularyAnnotator
   # cache: a VocabCache — cached lemmas skip the enrichment call (per target
   # language); new enrichments are stored and the cache saved once.
   # episode: the basename recorded as a new cache entry's first_seen.
+  # require_classified: an empty classify result raises EmptyClassification
+  # instead of returning an empty section.
   # ledger: a VocabLedger — lemmas it does not allow (spaced re-exposure) are
   # dropped, except include_words.
   def annotate(text, language:, cutoff:, known_lemmas: Set.new, max: nil, filters: {}, include_words: Set.new, target_language: "English", target_languages: nil,
-    cache: nil, episode: nil, ledger: nil)
+    cache: nil, episode: nil, ledger: nil, require_classified: false)
     cutoff = cutoff.upcase
     unless CEFR_LEVELS.include?(cutoff)
       raise ArgumentError, "Invalid CEFR level: #{cutoff}. Must be one of: #{CEFR_LEVELS.join(', ')}"
@@ -73,6 +80,7 @@ class VocabularyAnnotator
     includes = include_words.map { it.to_s.downcase }
     exempt_words = (key_terms + includes).uniq
     entries = classify_words(text, language, cutoff, filters, exempt_words, includes: includes)
+    raise EmptyClassification, "vocabulary classification returned no words" if require_classified && entries.empty?
     entries = sanitize_script(entries, language)
     entries = dedup_by_lemma(entries, exempt_words.to_set)
     mark_key_entries!(entries, key_terms)
