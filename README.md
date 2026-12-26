@@ -929,7 +929,7 @@ podgen cover lahko_noc                                        # all episodes
 podgen cover lahko_noc 2026-04-07                             # specific episode (also: --date)
 podgen cover lahko_noc 2026-04-07 --title "New Title"         # override the rendered title
 podgen cover lahko_noc --missing-only                         # only episodes without a cover
-podgen cover lahko_noc --dry-run                              # preview without writing files
+podgen --dry-run cover lahko_noc                              # preview without writing files (global flag, before the command)
 podgen cover lahko_noc --title "Custom Title"                 # manual preview into <podcast_dir>/cover_preview.jpg
 podgen cover lahko_noc 2026-04-07 --image auto                # search web, rank with Claude vision, fall back to overlay
 podgen cover lahko_noc --image auto                           # batch — auto-search every episode (~$0.02 each)
@@ -940,7 +940,6 @@ podgen cover --clean                                          # same, across all
 | Flag                | Description                                          |
 | ------------------- | ---------------------------------------------------- |
 | `--missing-only`    | Skip episodes that already have a cover              |
-| `--dry-run`         | Preview without writing files                        |
 | `--base-image PATH` | Override `base_image` from `## Image`                |
 | `--output PATH`     | Output path (manual mode)                            |
 | `--font NAME`       | Override font family                                 |
@@ -1132,7 +1131,7 @@ To re-annotate vocabulary on previously published episodes:
 ```bash
 podgen revocab <podcast> [episode-id]     # specific episode or all
 podgen revocab <podcast> --missing-only   # only episodes without vocabulary
-podgen revocab <podcast> --dry-run        # preview without changes
+podgen --dry-run revocab <podcast>        # preview without changes (global flag, before the command)
 podgen revocab <podcast> --from 2026-09-01 --to 2026-09-30 --limit 10  # date range (inclusive), earliest N
 podgen revocab <podcast> --no-ledger      # ignore earlier episodes (no re-exposure rule, no key words)
 podgen revocab <podcast> --no-cache       # enrich every lemma afresh; vocab_cache.yml neither read nor written
