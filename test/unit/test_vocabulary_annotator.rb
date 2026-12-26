@@ -154,6 +154,40 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_includes result[0][:words], "skomignila"
   end
 
+  # P33-4: the classifier listed the diminutive's plural as its own entry
+  # and as a form of the diminutive (one story, two entries for one word).
+  def test_dedup_by_lemma_merges_an_entry_whose_lemma_is_another_entrys_form
+    entries = [
+      { word: "jetrca", lemma: "jetrca", level: "B2", pos: "noun" },
+      { word: "jetrca", lemma: "jetrce", level: "C1", pos: "noun" }
+    ]
+    result = @annotator.send(:dedup_by_lemma, entries)
+
+    assert_equal ["jetrce"], result.map { it[:lemma] }
+    assert_equal "C1", result.first[:level]
+    assert_equal ["jetrca"], result.first[:words]
+  end
+
+  def test_dedup_by_lemma_keeps_a_lemma_that_is_a_form_of_another_part_of_speech
+    entries = [
+      { word: "vozilo", lemma: "vozilo", level: "B1", pos: "noun" },
+      { word: "vozilo", lemma: "voziti", level: "A2", pos: "verb" }
+    ]
+    result = @annotator.send(:dedup_by_lemma, entries)
+
+    assert_equal %w[vozilo voziti], result.map { it[:lemma] }
+  end
+
+  def test_dedup_by_lemma_keeps_a_lemma_another_entrys_prefixed_lemma_ends_with
+    entries = [
+      { word: "zwykły", lemma: "zwykły", level: "A2", pos: "adj" },
+      { word: "zwykły", lemma: "niezwykły", level: "B1", pos: "adj" }
+    ]
+    result = @annotator.send(:dedup_by_lemma, entries)
+
+    assert_equal %w[zwykły niezwykły], result.map { it[:lemma] }
+  end
+
   def test_dedup_by_lemma_keeps_distinct_lemmas
     entries = [
       { word: "skomignil", lemma: "skomigniti", level: "C1", pos: "verb", translation: "shrugged", definition: "A." },

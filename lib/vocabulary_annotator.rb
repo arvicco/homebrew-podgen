@@ -761,7 +761,34 @@ class VocabularyAnnotator
         by_lemma[key] = entry.merge(words: [entry[:word]])
       end
     end
-    by_lemma.values
+    merge_lemmas_listed_as_forms(by_lemma.values)
+  end
+
+  # An entry whose lemma another entry of the same part of speech lists as
+  # one of its forms is that entry's word (a diminutive's plural classified
+  # as its own lemma: "jetrca" beside "jetrce" *jetrca*): its forms join
+  # that entry, whose level and part of speech are kept. A host lemma that
+  # ends with the lemma is a prefixed or compound word of its own
+  # ("niezwykły", "pretrd"): no merge.
+  def merge_lemmas_listed_as_forms(entries)
+    absorbed = Set.new
+    entries.each do |entry|
+      lemma = entry[:lemma].to_s.downcase
+      host = entries.find do |other|
+        !other.equal?(entry) && !absorbed.include?(other.object_id) && same_pos?(entry, other) &&
+          !other[:lemma].to_s.downcase.end_with?(lemma) &&
+          other[:words].any? { |w| w.to_s.downcase == lemma }
+      end
+      next unless host
+
+      entry[:words].each { |w| host[:words] << w unless host[:words].any? { |h| h.to_s.downcase == w.to_s.downcase } }
+      absorbed << entry.object_id
+    end
+    entries.reject { absorbed.include?(it.object_id) }
+  end
+
+  def same_pos?(a, b)
+    a[:pos].nil? || b[:pos].nil? || a[:pos].to_s.strip.casecmp?(b[:pos].to_s.strip)
   end
 
   # Deterministic cognate filter: compare lemma against translations in similar
