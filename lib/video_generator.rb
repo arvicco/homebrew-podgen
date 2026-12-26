@@ -2,6 +2,7 @@
 
 require "open3"
 require_relative "loggable"
+require_relative "audio_assembler"
 
 # Creates an MP4 video from a static cover image and audio file.
 # Output is YouTube-optimized: 1920x1080 HD, H.264 + AAC, faststart.
@@ -29,7 +30,7 @@ class VideoGenerator
   # leaves no partial mp4 for the next batch to reuse.
   def generate(audio_path, image_path, output_path)
     part_path = "#{output_path}.part.mp4"
-    cmd = ffmpeg_command(image_path, audio_path, part_path)
+    cmd = ffmpeg_command(image_path, audio_path, part_path, AudioAssembler.probe_duration(audio_path))
     log("Generating video: #{output_path}")
 
     stderr, status = run_with_deadline(cmd)
@@ -75,7 +76,12 @@ class VideoGenerator
     # already gone
   end
 
-  def ffmpeg_command(image_path, audio_path, output_path)
+  # -shortest alone lets the looped still run well past the audio (the
+  # muxer buffers seconds of one-frame-a-second video before it sees the
+  # audio end), so the output is cut at the probed audio length; -shortest
+  # is the fallback when the probe fails (together with -t it clips the
+  # audio's last fraction of a second to the last whole video frame).
+  def ffmpeg_command(image_path, audio_path, output_path, audio_seconds = nil)
     [
       "ffmpeg", "-y",
       "-loop", "1", "-framerate", "1", "-i", image_path,
@@ -85,7 +91,7 @@ class VideoGenerator
       "-c:a", "aac", "-b:a", "128k",
       "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black",
       "-pix_fmt", "yuv420p",
-      "-shortest",
+      *(audio_seconds ? ["-t", format("%.3f", audio_seconds)] : ["-shortest"]),
       "-movflags", "+faststart",
       output_path
     ]

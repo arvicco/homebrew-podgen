@@ -75,7 +75,7 @@ class TestVideoGenerator < Minitest::Test
     output_path = File.join(@tmpdir, "episode.mp4")
     mp3_path = File.join(@tmpdir, "episode.mp3")
     File.write(mp3_path, "audio")
-    partial_write = ->(_image, _audio, part_path) {
+    partial_write = ->(_image, _audio, part_path, _seconds) {
       ["sh", "-c", 'echo partial > "$0"; echo "Conversion failed!" >&2; exit 1', part_path]
     }
 
@@ -130,6 +130,37 @@ class TestVideoGenerator < Minitest::Test
     assert_operator VideoGenerator::ENCODE_TIMEOUT, :<=, 3600
   end
 
+  # A looped still at one frame a second with -shortest alone ran the video
+  # stream well past the audio (a 10 s audio gave a 30 s video stream).
+  def test_generate_video_ends_with_the_audio
+    skip "ffmpeg not available" unless ffmpeg_available?
+
+    audio_path = create_test_audio(seconds: 10)
+    output_path = File.join(@tmpdir, "episode.mp4")
+
+    @generator.generate(audio_path, create_test_image, output_path)
+
+    video = stream_duration(output_path, "v:0")
+    audio = stream_duration(output_path, "a:0")
+    assert_in_delta audio, video, 1.0, "video stream #{video}s vs audio stream #{audio}s"
+    assert_in_delta 10.0, audio, 1.0
+  end
+
+  def test_ffmpeg_command_caps_the_output_at_the_audio_length
+    cmd = @generator.send(:ffmpeg_command, "img.jpg", "audio.mp3", "out.mp4", 284.5)
+
+    assert_equal ["-t", "284.500"], cmd[cmd.index("-t"), 2]
+    assert_equal "out.mp4", cmd.last
+    refute_includes cmd, "-shortest", "with -t it clips the audio's tail to the last whole frame"
+  end
+
+  def test_ffmpeg_command_without_a_known_length_relies_on_shortest
+    cmd = @generator.send(:ffmpeg_command, "img.jpg", "audio.mp3", "out.mp4", nil)
+
+    refute_includes cmd, "-t"
+    assert_includes cmd, "-shortest"
+  end
+
   def test_generate_success_leaves_only_the_mp4
     skip "ffmpeg not available" unless ffmpeg_available?
 
@@ -146,7 +177,7 @@ class TestVideoGenerator < Minitest::Test
 
   # A command that records its pid, leaves a part file and never finishes.
   def stuck_command(pid_path)
-    ->(_image, _audio, part_path) {
+    ->(_image, _audio, part_path, _seconds) {
       ["sh", "-c", 'echo $$ > "$0"; echo partial > "$1"; exec sleep 60', pid_path, part_path]
     }
   end
@@ -162,9 +193,15 @@ class TestVideoGenerator < Minitest::Test
     system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
   end
 
-  def create_test_audio
+  def stream_duration(path, stream)
+    out, = Open3.capture2("ffprobe", "-v", "error", "-select_streams", stream,
+      "-show_entries", "stream=duration", "-of", "csv=p=0", path)
+    Float(out.strip)
+  end
+
+  def create_test_audio(seconds: 1)
     path = File.join(@tmpdir, "test.mp3")
-    system("ffmpeg", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+    system("ffmpeg", "-f", "lavfi", "-i", "sine=frequency=440:duration=#{seconds}",
       "-c:a", "libmp3lame", "-b:a", "128k", path,
       out: File::NULL, err: File::NULL)
     path
