@@ -839,9 +839,10 @@ class VocabularyAnnotator
   # "wyjść" / "wychodzić"), or when the lemma is exempt.
   #
   # Every merge is decided on the forms as classified, before any merge, so
-  # the outcome does not depend on the order of the entries: among several
-  # hosts the first by lemma is taken, a chain ends at its last host, and
-  # entries that host each other in a ring are all kept.
+  # the outcome does not depend on the order of the entries. When in doubt
+  # the entry is kept: it merges only into its one possible host, and only
+  # when that host is not itself another entry's form, so nothing travels
+  # along a chain past the checks above, and a ring is kept whole.
   def merge_lemmas_listed_as_forms(entries, exempt = Set.new)
     lemma_of = entries.to_h { [it.object_id, it[:lemma].to_s.downcase] }
     listed = entries.to_h { |e| [e.object_id, e[:words].map { it.to_s.downcase }] }
@@ -855,33 +856,22 @@ class VocabularyAnnotator
       lemma = lemma_of[entry.object_id]
       next if exempt.include?(lemma)
 
-      host = mergeable.select do |other|
+      hosts = mergeable.select do |other|
         !other.equal?(entry) && same_pos?(entry, other) &&
           !compound_of?(lemma_of[other.object_id], lemma) && lists.call(other, entry)
-      end.min_by { lemma_of[it.object_id] }
-      host_of[entry.object_id] = host if host
+      end
+      host_of[entry.object_id] = hosts.first if hosts.one?
     end
 
     absorbed = Set.new
     entries.each do |entry|
-      host = last_host(entry, host_of) or next
+      host = host_of[entry.object_id]
+      next if host.nil? || host_of[host.object_id]
+
       entry[:words].each { |w| host[:words] << w unless host[:words].any? { |h| h.to_s.downcase == w.to_s.downcase } }
       absorbed << entry.object_id
     end
     entries.reject { absorbed.include?(it.object_id) }
-  end
-
-  # The end of the entry's chain of hosts; nil when it has none or the
-  # chain runs in a ring.
-  def last_host(entry, host_of)
-    seen = Set[entry.object_id]
-    host = host_of[entry.object_id]
-    while host && host_of[host.object_id]
-      return nil unless seen.add?(host.object_id)
-
-      host = host_of[host.object_id]
-    end
-    host
   end
 
   def compound_of?(host_lemma, lemma)

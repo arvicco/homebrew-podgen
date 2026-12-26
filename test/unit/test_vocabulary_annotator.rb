@@ -1786,7 +1786,17 @@ class TestVocabularyAnnotator < Minitest::Test
       { word: "muc", lemma: "mačka", level: "A1", pos: "noun" }
     ]
 
-    { homographs => %w[ruta šal šala], cycle => %w[a b c], chain => %w[mačka] }.each do |entries, expected|
+    row = ->(word, lemma, pos = "noun") { { word: word, lemma: lemma, level: "B1", pos: pos } }
+    # x is a form of y, y a form of the prefixed "niex": x must not reach it.
+    prefixed = [row["x", "x"], row["y", "y"], row["x", "y"], row["niex", "niex"], row["y", "niex"]]
+    # a noun, an entry without a part of speech, an adjective.
+    bridge = [row["a", "a"], row["b", "b", nil], row["a", "b", nil], row["c", "c", "adjective"], row["b", "c", "adjective"]]
+    two_hosts = [row["x", "x"], row["p", "p"], row["x", "p"], row["q", "q"], row["x", "q"]]
+
+    {
+      homographs => %w[ruta šal šala], cycle => %w[a b c], chain => %w[mačka mucek],
+      prefixed => %w[niex x], bridge => %w[a c], two_hosts => %w[p q x]
+    }.each do |entries, expected|
       outcomes = entries.each_slice(1).to_a.permutation.first(720).map do |order|
         @annotator.send(:dedup_by_lemma, order.flatten.map(&:dup)).map { it[:lemma] }.sort
       end.uniq
@@ -1890,6 +1900,14 @@ class TestVocabularyAnnotator < Minitest::Test
 
     assert_equal "je rekel in razglasil novico.", curly
     assert_equal "in razglasil novico.", straight
+  end
+
+  def test_first_sentence_keeps_an_opening_quote
+    entry = { word: "razglasil", lemma: "razglasiti", words: ["razglasil"] }
+
+    sentence = @annotator.send(:first_sentence, entry, "Rekel je. »Pridi,« je razglasil.")
+
+    assert_equal "»Pridi,« je razglasil.", sentence
   end
 
   def test_enrich_answer_echoing_the_sentence_in_the_lemma_still_glosses
