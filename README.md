@@ -74,7 +74,7 @@ CLAUDE_EFFORT_<ROLE>=low      # Optional: effort level (low|medium|high) for a r
                               #   `default` (or `none`/`off`) to turn effort off for that role without a warning.
 ELEVENLABS_MODEL_ID=eleven_multilingual_v2  # Optional: ElevenLabs TTS model
 ELEVENLABS_OUTPUT_FORMAT=mp3_44100_128      # Optional: ElevenLabs output format
-ELEVENLABS_SCRIBE_MODEL=scribe_v2           # Optional: ElevenLabs transcription model
+ELEVENLABS_SCRIBE_MODEL=scribe_v3           # Optional: ElevenLabs transcription model (default: scribe_v3)
 ```
 
 ### Project root resolution

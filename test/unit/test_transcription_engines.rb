@@ -655,6 +655,14 @@ class TestElevenlabsEngine < Minitest::Test
     assert_equal "elab", @engine.engine_name
   end
 
+  # P34-3
+  def test_initialize_default_model_is_scribe_v3
+    original = ENV.delete("ELEVENLABS_SCRIBE_MODEL")
+    assert_equal "scribe_v3", Transcription::ElevenlabsEngine.new(language: "sl").instance_variable_get(:@model)
+  ensure
+    ENV["ELEVENLABS_SCRIBE_MODEL"] = original if original
+  end
+
   # build_segments_from_words (private)
 
   def test_build_segments_from_words_splits_on_period

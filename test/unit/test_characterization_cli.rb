@@ -59,7 +59,7 @@ class TestCharacterizationCLI < Minitest::Test
 
     Transcription engines (`- engine:` under ## Audio in guidelines.md):
       open      OpenAI gpt-transcribe (default)
-      elab      ElevenLabs Scribe v2
+      elab      ElevenLabs Scribe v3
       groq      Groq hosted Whisper
       List multiple engines for side-by-side comparison mode.
 
