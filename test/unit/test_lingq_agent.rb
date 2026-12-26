@@ -298,9 +298,30 @@ class TestLingQAgent < Minitest::Test
     end
 
     assert_equal 7654321, error.lesson_id
+    assert_equal "Il Re dei Gamberetti", error.title
     assert_kind_of RuntimeError, error, "callers rescuing RuntimeError see no change"
     assert_equal 'LingQ upload failed: HTTP 400: {"originalUrl" => ["A lesson with the same URL already exists", ' \
                  '"Il Re dei Gamberetti", "https://www.lingq.com/en/learn/it/web/editor/7654321"]}', error.message
+  end
+
+  def test_post_with_retry_lesson_exists_400_without_title_carries_nil_title
+    body = { "originalUrl" => [
+      "A lesson with the same URL already exists", "https://www.lingq.com/en/learn/it/web/editor/42/"
+    ] }.to_json
+    response = Struct.new(:code, :body).new(400, body)
+    error = HTTParty.stub(:post, response) do
+      assert_raises(LingQAgent::LessonExists) { LingQAgent.new.send(:post_with_retry, "https://x/", {}) }
+    end
+
+    assert_equal 42, error.lesson_id
+    assert_nil error.title
+  end
+
+  def test_lesson_exists_same_title_normalises_and_needs_a_title
+    named = LingQAgent::LessonExists.new("m", lesson_id: 1, title: "  Una Storia ")
+    assert named.same_title?("una storia")
+    refute named.same_title?("Altra storia")
+    refute LingQAgent::LessonExists.new("m", lesson_id: 1).same_title?("Una storia")
   end
 
   def test_post_with_retry_other_400_raises_plain_runtime_error

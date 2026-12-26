@@ -16,13 +16,31 @@ class LingQAgent
 
   # HTTP 400 "A lesson with the same URL already exists": the lesson is on
   # LingQ already (Q-81). Same message as the plain failure; lesson_id is
-  # the existing lesson, parsed from the editor URL in the response body.
+  # the existing lesson, parsed from the editor URL in the response body;
+  # title is that lesson's title from the same body (nil when absent).
+  # The URL may belong to another episode (a reused basename), so callers
+  # record lesson_id only when same_title? holds.
   class LessonExists < RuntimeError
-    attr_reader :lesson_id
+    attr_reader :lesson_id, :title
 
-    def initialize(message, lesson_id:)
+    def initialize(message, lesson_id:, title: nil)
       super(message)
       @lesson_id = lesson_id
+      @title = title
+    end
+
+    # Normalised comparison (strip/downcase); no title in the body is no match.
+    def same_title?(other)
+      return false if title.nil? || other.nil?
+
+      title.strip.downcase == other.to_s.strip.downcase
+    end
+
+    # The refusal for a lesson that is not this episode's, naming both titles.
+    def mismatch_message(episode_title)
+      held = title ? "\"#{title}\"" : "(no title in the answer)"
+      "LingQ already holds lesson #{lesson_id} #{held} for this URL; " \
+        "this episode is \"#{episode_title}\", not recorded"
     end
   end
 
@@ -97,23 +115,27 @@ class LingQAgent
         raise RetriableError, "HTTP #{response.code}: #{parse_error(response)}"
       else
         message = "LingQ upload failed: HTTP #{response.code}: #{parse_error(response)}"
-        existing = response.code == 400 && existing_lesson_id(response.body)
-        raise LessonExists.new(message, lesson_id: existing) if existing
+        existing = response.code == 400 && existing_lesson(response.body)
+        raise LessonExists.new(message, **existing) if existing
         raise message
       end
     end
   end
 
-  # The id of the lesson LingQ already holds for this originalUrl, from a
-  # 400 body like {"originalUrl": ["A lesson with the same URL already
-  # exists", "<title>", ".../web/editor/<id>"]}; nil for any other body.
-  def existing_lesson_id(body)
+  # The lesson LingQ already holds for this originalUrl, from a 400 body
+  # like {"originalUrl": ["A lesson with the same URL already exists",
+  # "<title>", ".../web/editor/<id>"]}: {lesson_id:, title:} (title nil
+  # when the body carries none); nil for any other body.
+  def existing_lesson(body)
     parsed = JSON.parse(body.to_s)
     errors = parsed["originalUrl"] if parsed.is_a?(Hash)
     return nil unless errors.is_a?(Array) && errors.any? { |e| e.to_s.include?("already exists") }
 
-    errors.each { |e| return Integer($1) if e.to_s =~ %r{/editor/(\d+)/?\z} }
-    nil
+    editor = %r{/editor/(\d+)/?\z}
+    id = errors.filter_map { |e| e.to_s[editor, 1] }.first or return nil
+
+    title = errors.map(&:to_s).find { |e| !e.include?("already exists") && !e.match?(editor) && !e.strip.empty? }
+    {lesson_id: Integer(id), title: title}
   rescue JSON::ParserError
     nil
   end

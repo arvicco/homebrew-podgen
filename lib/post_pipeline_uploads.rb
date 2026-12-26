@@ -59,7 +59,13 @@ class PostPipelineUploads
     record_lingq_upload(lc[:collection], base_name, lesson_id)
 
     @logger.phase_end("LingQ Upload")
-  rescue LingQAgent::LessonExists => e # tracking success: the lesson is on LingQ, record it as LingQPublisher does (Q-82)
+  rescue LingQAgent::LessonExists => e # tracking success only for this episode's lesson (same title), as LingQPublisher; another episode's is a counted warning, never recorded
+    unless e.same_title?(episode[:title])
+      message = e.mismatch_message(episode[:title])
+      @logger.log("Warning: LingQ upload failed: #{message} (non-fatal, continuing)")
+      @warnings << "LingQ upload failed (#{message})"
+      return
+    end
     begin
       record_lingq_upload(lc[:collection], base_name, e.lesson_id)
       @logger.log("  LingQ: lesson already exists (#{e.lesson_id}) — recorded")
