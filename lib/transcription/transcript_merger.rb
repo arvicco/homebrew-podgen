@@ -87,7 +87,7 @@ module Transcription
 
     # [leading, trailing] counts of commentary paragraphs; only the edges are
     # examined, never the middle. context: the episode's title and
-    # description, whose echo at an edge is commentary too (P34-4).
+    # description; an edge equal to the description is commentary too (P34-4).
     def commentary_edges(text, sources, context = nil)
       vocab = sources.compact.flat_map { |s| normalized_words(s) }.to_set
       echo = echo_check(sources, context)
@@ -107,31 +107,17 @@ module Transcription
       words.count { |w| vocab.include?(w) }.fdiv(words.size) < COMMENTARY_OVERLAP
     end
 
-    # A paragraph that, normalised, is the title, or is / contains the
-    # description, or (COMMENTARY_MIN_WORDS words or more) lies inside the
-    # description. Exempt what the engines heard: the title when an engine's
-    # text begins with it, a description part found word for word in an
-    # engine's text. nil without context.
+    # A paragraph that, normalised, equals the whole description, when the
+    # description has COMMENTARY_MIN_WORDS words or more and no engine's
+    # text holds it word for word. nil when there is no such description.
     def echo_check(sources, context)
-      title = normalized_words(context&.dig(:title)).join(" ")
-      description = normalized_words(context&.dig(:description)).join(" ")
-      return nil if title.empty? && description.empty?
+      words = normalized_words(context&.dig(:description))
+      return nil if words.size < COMMENTARY_MIN_WORDS
 
-      spoken = sources.compact.map { |s| " #{normalized_words(s).join(" ")} " }
-      lambda do |paragraph|
-        words = normalized_words(paragraph)
-        text = words.join(" ")
-        next false if text.empty?
+      description = words.join(" ")
+      return nil if sources.compact.any? { " #{normalized_words(it).join(" ")} ".include?(" #{description} ") }
 
-        if !title.empty? && text == title
-          next spoken.none? { it.start_with?(" #{title} ") }
-        end
-        next false if description.empty?
-
-        echoed = " #{text} ".include?(" #{description} ") ||
-          (words.size >= COMMENTARY_MIN_WORDS && " #{description} ".include?(" #{text} "))
-        echoed && spoken.none? { it.include?(" #{text} ") }
-      end
+      ->(paragraph) { normalized_words(paragraph).join(" ") == description }
     end
 
     # @language is a code (ja, zh-CN) or a name (Japanese).
@@ -212,8 +198,8 @@ module Transcription
         - Compare the transcripts sentence by sentence and word by word
         - Where two or more engines agree on a word or phrase, that reading stands, even when it looks ungrammatical, dialectal, archaic or unusual
         - Where all engines differ, prefer the reading that fits the names in the episode's title and description (when given) and the surrounding story; otherwise the reading closest to what the engines share
-        - The stem of a proper name that the episode's title or description spells is written with that spelling, even where the engines agree on another; its grammatical ending (case, number) stays as the engines heard it, so this rule never changes which form of the name was spoken; it applies to names only
-        - Fix a spelling only when another engine has that word spelled right; apart from such a name's stem, never write a form that no engine wrote
+        - A proper name that the episode's title or description spells is written the way the title or description spells that name, even where the engines agree on another spelling, adapted only by the grammatical ending (case, number) the engines heard; do not invent a form: if unsure how the spelled name takes that ending, keep the engines' form. This rule never changes which form of the name was spoken; it applies to names only
+        - Fix a spelling only when another engine has that word spelled right; apart from such a name, never write a form that no engine wrote
         - If a sentence appears in only one engine and looks like a hallucination (repetitive, nonsensical, or out of context), omit it
         - If a "captions" source is included, it contains auto-generated YouTube captions — these are lower quality (no punctuation, timing artifacts, possible errors) but can help as a tiebreaker when STT engines disagree on a word or phrase; they never outvote two engines that agree
         #{CONTEXT_RULE}
@@ -278,7 +264,7 @@ module Transcription
         You are a transcript cleanup expert. You receive a raw transcript from a speech-to-text engine. Your job is to produce a clean version that keeps the words as they were spoken.
 
         Rules:
-        - Fix a spelling only when the episode's title and description (when given) or the captions show that word spelled right; otherwise leave each word as the engine wrote it. For a name this fixes the spelling of its stem only; its grammatical ending (case, number) stays as the engine heard it
+        - Fix a spelling only when the captions show that word spelled right, or, for a name only, when the episode's title or description (when given) spells that name; otherwise leave each word as the engine wrote it. Such a name is written the way the title or description spells that name, adapted only by the grammatical ending (case, number) the engine heard; do not invent a form: if unsure how the spelled name takes that ending, keep the engine's form
         #{CONTEXT_RULE}
         #{CLEANUP_RULES}
         Formatting rules:

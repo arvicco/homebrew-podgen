@@ -92,13 +92,32 @@ class TestTranscriptMerger < Minitest::Test
     reconciler.reconcile({ "open" => "x", "groq" => "y" })
     system = client.last_call[:system]
 
-    # The stem follows the title; the ending stays as heard ("kralja
-    # Matjaža" against a title "Kralj Matjaž").
-    assert_includes system, "The stem of a proper name that the episode's title or description spells " \
-      "is written with that spelling, even where the engines agree on another"
-    assert_includes system, "its grammatical ending (case, number) stays as the engines heard it"
+    # The name follows the title, adapted by the ending heard ("kralja
+    # Matjaža" against a title "Kralj Matjaž"); never an invented form.
+    assert_includes system, "A proper name that the episode's title or description spells is written the way " \
+      "the title or description spells that name, even where the engines agree on another spelling, adapted only " \
+      "by the grammatical ending (case, number) the engines heard"
+    assert_includes system, "do not invent a form: if unsure how the spelled name takes that ending, keep the engines' form"
     assert_includes system, "never changes which form of the name was spoken"
-    refute_includes system, "is written with that spelling, even where the engines agree on another; this applies"
+    refute_match(/\bstem\b/, system)
+  end
+
+  # The cleanup prompt uses the title and description for names only, as
+  # CONTEXT_RULE says; captions may still show any word's spelling.
+  def test_cleanup_prompt_takes_only_names_from_the_title_and_description
+    reconciler = build_reconciler
+    client = stub_client(reconciler, "x")
+
+    reconciler.cleanup("x", context: { title: "Kralj Matjaž", description: "Pravljica." })
+    system = client.last_call[:system]
+
+    assert_includes system, "Fix a spelling only when the captions show that word spelled right, or, for a name only, " \
+      "when the episode's title or description (when given) spells that name"
+    assert_includes system, "written the way the title or description spells that name, adapted only by the " \
+      "grammatical ending (case, number) the engine heard"
+    assert_includes system, "do not invent a form: if unsure how the spelled name takes that ending, keep the engine's form"
+    refute_includes system, "show that word spelled right; otherwise"
+    refute_match(/\bstem\b/, system)
   end
 
   # --- untrusted episode context (P34-4) ---
@@ -146,69 +165,94 @@ class TestTranscriptMerger < Minitest::Test
     end
   end
 
-  # --- commentary guard over the episode's title and description (P34-4) ---
+  # --- commentary guard over the episode's description (P34-4) ---
 
   TITLE = "Deklica ob gozdu"
   DESCRIPTION = "Majhna deklica je živela v hiši ob gozdu in vsak dan pela pesmi pri studencu."
   CONTEXT = { title: TITLE, description: DESCRIPTION }.freeze
+  # The merge mixes the engines' readings, so its opening paragraph occurs
+  # word for word in neither engine text.
+  MERGED_OPENING = "Bila je nekoč mala deklica, ki je živela v hiši ob gozdu."
+  MERGED_STORY = "#{MERGED_OPENING}\n\nVsak dan je hodila po vodo k studencu in pela pesmi."
 
-  def test_commentary_edges_title_and_description_table
-    merger = build_reconciler
-    sources = [ENGINE_A, ENGINE_B]
-    table = {
-      # the title alone, which the engines did not hear first
-      "#{TITLE}\n\n#{STORY}" => [1, 0],
-      # the description echoed at either edge, or quoted inside a paragraph
-      "#{STORY}\n\n#{DESCRIPTION}" => [0, 1],
-      "#{DESCRIPTION}\n\n#{STORY}" => [1, 0],
-      "#{STORY}\n\nOpis epizode: #{DESCRIPTION}" => [0, 1],
-      # a part of the description of COMMENTARY_MIN_WORDS words or more
-      "#{STORY}\n\nMajhna deklica je živela v hiši ob gozdu." => [0, 1],
-      # a shorter part is measured by overlap only
-      "#{STORY}\n\nPela pesmi pri studencu." => [0, 0],
-      # the story opening with the title's words inside a longer paragraph
-      "Deklica ob gozdu je bila majhna in je živela v hiši.\n\n#{STORY}" => [0, 0]
+  # Story text that only resembles the title or description is kept with
+  # a single model call.
+  def test_reconcile_story_resembling_the_context_is_kept_with_one_call
+    engines = { "open" => ENGINE_A, "groq" => ENGINE_B }
+    cases = {
+      "one-word description inside the opening" =>
+        [engines, { title: TITLE, description: "Deklica" }, MERGED_STORY],
+      "short-phrase description inside the opening" =>
+        [engines, { title: TITLE, description: "Mala deklica." }, MERGED_STORY],
+      "title read aloud, its name respelled from the title" =>
+        [{ "open" => "Kralj Matjas. #{ENGINE_A}", "groq" => "Kralj Matias. #{ENGINE_B}" },
+          { title: "Kralj Matjaž", description: DESCRIPTION }, "Kralj Matjaž\n\n#{STORY}"],
+      "engines open with an audio tag before the title" =>
+        [{ "open" => "[glasba] Deklica ob gozdu. #{ENGINE_A}", "groq" => "[glasba] Deklica ob gozdu. #{ENGINE_B}" },
+          CONTEXT, "#{TITLE}\n\n#{STORY}"],
+      "opening sentence quoted in the description" =>
+        [engines, { title: TITLE, description: "#{MERGED_OPENING} Poslušajte pravljico." }, MERGED_STORY],
+      "short description equal to an edge paragraph" =>
+        [engines, { title: TITLE, description: "Pela pesmi pri studencu." }, "#{STORY}\n\nPela pesmi pri studencu."]
     }
-    table.each do |text, expected|
-      assert_equal expected, merger.send(:commentary_edges, text, sources, CONTEXT), text[0, 60]
+    cases.each do |name, (texts, context, answer)|
+      merger = build_reconciler
+      client = seq_client(merger, [answer])
+
+      assert_equal answer, merger.reconcile(texts, context: context), name
+      assert_equal 1, client.calls.size, name
     end
   end
 
-  def test_commentary_edges_title_read_aloud_by_the_engines_is_kept
-    merger = build_reconciler
-    sources = ["Deklica ob gozdu. #{ENGINE_A}", ENGINE_B]
-
-    assert_equal [0, 0], merger.send(:commentary_edges, "#{TITLE}\n\n#{STORY}", sources, CONTEXT)
-  end
-
-  # A description that quotes the story: a paragraph the engines heard word
-  # for word is story text, not an echo of the description.
-  def test_commentary_edges_description_part_the_engines_heard_is_kept
-    merger = build_reconciler
-    quoting = { title: TITLE, description: "Vsak dan je hodila po vodo k studencu in pela pesmi. Poslušajte." }
-
-    assert_equal [0, 0], merger.send(:commentary_edges, STORY, [ENGINE_A, ENGINE_B], quoting)
-  end
-
-  def test_reconcile_title_answered_twice_is_dropped_with_counted_warning
+  def test_reconcile_edge_paragraph_equal_to_the_description_is_dropped_after_a_reask
     merger = build_reconciler
     logger = WarnLogger.new
     merger.instance_variable_set(:@logger, logger)
-    client = seq_client(merger, ["#{TITLE}\n\n#{STORY}"] * 2)
+    client = seq_client(merger, ["#{STORY}\n\n#{DESCRIPTION}"] * 2)
 
     result = merger.reconcile({ "open" => ENGINE_A, "groq" => ENGINE_B }, context: CONTEXT)
 
     assert_equal STORY, result
     assert_equal 2, client.calls.size
+    assert_equal 1, logger.warnings.size
     assert_match(/dropped 1 commentary paragraph/, logger.warnings.first)
   end
 
-  def test_cleanup_description_answered_then_clean_is_reasked_once
+  def test_reconcile_edge_paragraph_equal_to_the_description_an_engine_heard_is_kept
     merger = build_reconciler
-    client = seq_client(merger, ["#{STORY}\n\n#{DESCRIPTION}", STORY])
+    answer = "#{DESCRIPTION}\n\n#{STORY}"
+    client = seq_client(merger, [answer])
+
+    result = merger.reconcile({ "open" => "#{DESCRIPTION} #{ENGINE_A}", "groq" => ENGINE_B }, context: CONTEXT)
+
+    assert_equal answer, result
+    assert_equal 1, client.calls.size
+  end
+
+  def test_cleanup_edge_paragraph_equal_to_the_description_is_dropped_after_a_reask
+    merger = build_reconciler
+    client = seq_client(merger, ["#{DESCRIPTION}\n\n#{STORY}"] * 2)
 
     assert_equal STORY, merger.cleanup(ENGINE_A, context: CONTEXT)
     assert_equal 2, client.calls.size
+  end
+
+  def test_cleanup_edge_paragraph_equal_to_the_description_the_engine_heard_is_kept
+    merger = build_reconciler
+    answer = "#{STORY}\n\n#{DESCRIPTION}"
+    client = seq_client(merger, [answer])
+
+    assert_equal answer, merger.cleanup("#{ENGINE_A} #{DESCRIPTION}", context: CONTEXT)
+    assert_equal 1, client.calls.size
+  end
+
+  def test_cleanup_unspaced_language_with_context_skips_the_guard_with_one_call
+    merger = build_reconciler(language: "ja")
+    first_paragraph = JA_ANSWER.split("\n\n").first
+    client = seq_client(merger, [JA_ANSWER])
+
+    assert_equal JA_ANSWER, merger.cleanup(JA_SOURCE, context: { title: "T", description: first_paragraph })
+    assert_equal 1, client.calls.size
   end
 
   def test_reconcile_prompt_without_context_is_the_same_minus_the_context_block
