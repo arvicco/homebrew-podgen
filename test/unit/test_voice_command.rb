@@ -200,6 +200,27 @@ class TestVoiceCommand < Minitest::Test
     assert_match(/ERROR History not updated \(mypod-2026-04-29\/en\): RuntimeError: No history entry/, log)
   end
 
+  # Older history entries carry no basename: the episode at each same-day
+  # position is found the way rename! finds it, and the run succeeds.
+  def test_run_positional_history_entries_record_the_language_and_exit_zero
+    config, _base = voiced_episode_podcast
+    %w[mypod-2026-04-29a mypod-2026-04-29b].each do |b|
+      ScriptArtifact.write(File.join(config.episodes_dir, "#{b}_script.json"),
+        {title: "T", segments: [{name: "S", text: "x"}], sources: []})
+      File.write(File.join(config.episodes_dir, "#{b}_script.md"), "# T\n\nx.")
+    end
+    File.write(config.history_path, %w[First Second Third].map { |t|
+      {"date" => "2026-04-29", "title" => t, "topics" => [], "urls" => []}
+    }.to_yaml)
+
+    code, log = run_voice_with_fake_voicer(config, nil)
+
+    assert_equal 0, code, log
+    saved = YAML.load_file(config.history_path)
+    assert_equal [61.0, 61.0, 61.0], saved.map { |e| e.dig("languages", "en", "duration") }
+    assert(saved.none? { |e| e.key?("basename") })
+  end
+
   def test_run_unreadable_history_refuses_before_any_voicing
     config, base = voiced_episode_podcast
     File.write(config.history_path, "---\n")

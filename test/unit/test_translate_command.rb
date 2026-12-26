@@ -518,6 +518,22 @@ class TestTranslateCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  def test_run_positional_history_entry_records_the_language_and_exits_zero
+    config, _base = translatable_podcast(%w[en it])
+    File.write(config.history_path, %w[First Second].map { |t|
+      {"date" => "2026-01-15", "title" => t, "topics" => [], "urls" => []}
+    }.to_yaml)
+
+    code = run_translate(->(**) { Object.new.tap { |t| t.define_singleton_method(:translate) { |s| s } } })
+
+    assert_equal 0, code
+    saved = YAML.load_file(config.history_path)
+    assert_equal [{"it" => 42.5}, nil], saved.map { |e| e["languages"]&.transform_values { |m| m["duration"] } }
+    assert(saved.none? { |e| e.key?("basename") })
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   def test_run_unreadable_history_refuses_before_any_translation
     config, _base = translatable_podcast(%w[en it])
     File.write(config.history_path, "---\n")
