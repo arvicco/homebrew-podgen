@@ -216,6 +216,25 @@ class TestHunspell < Minitest::Test
     assert_equal %w[lupina lupino lupini], forms
   end
 
+  # --- P33-4: a homograph form is not linked to the wrong word ---
+
+  # Recorded from `hunspell -d sl_SI -s`: "vozilo vozilo", "vozilo vozil" —
+  # the noun (vehicle) is a headword and also the neuter participle of the
+  # headword "vozil", which is vozilo's genitive plural and "drove".
+  def test_expand_headword_lemma_does_not_link_a_form_spelled_as_its_other_root
+    forms = expand_stubbed("vozilo", roots: %w[vozilo vozil],
+      unmunched: %w[vozilo vozila vozilu vozilom vozil], stems: {})
+    assert_equal %w[vozilo vozila vozilu vozilom], forms
+  end
+
+  # The same stems, but "vozilo" is not a headword of the dictionary (only
+  # "vozil" is): the lemma is not a homograph, no form is dropped.
+  def test_expand_lemma_that_is_not_a_headword_keeps_a_form_spelled_as_its_other_root
+    forms = expand_stubbed("vozilo", roots: %w[vozilo vozil],
+      unmunched: %w[vozilo vozila vozilu vozilom vozil], stems: {}, headwords: %w[vozil])
+    assert_equal %w[vozilo vozila vozilu vozilom vozil], forms
+  end
+
   # --- P24-1: the .aff SET line decides the dictionary encoding ---
 
   # it_IT.aff carries `SET UTF-8` on line 36, after a comment block.
@@ -328,9 +347,9 @@ class TestHunspell < Minitest::Test
   # expand with every external seam stubbed: the .dic index holds the
   # unmunched words, `hunspell -s` of the lemma gives roots, unmunch prints
   # unmunched, and stems (a hash or a callable) answers the batch stemmer.
-  def expand_stubbed(lemma, roots:, unmunched:, stems:)
+  def expand_stubbed(lemma, roots:, unmunched:, stems:, headwords: nil)
     index = Hash.new { |h, k| h[k] = [] }
-    (unmunched + roots + [lemma]).uniq.each { |w| index[w] << "#{w}/A\n" }
+    (headwords || (unmunched + roots + [lemma]).uniq).each { |w| index[w] << "#{w}/A\n" }
     stems_impl = stems.respond_to?(:call) ? stems : ->(*) { stems }
     Tell::Hunspell.stub(:supports?, true) do
       Tell::Hunspell.stub(:utf8_paths, ["/x.dic", "/x.aff"]) do

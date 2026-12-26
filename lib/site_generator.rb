@@ -12,6 +12,7 @@ require_relative "loggable"
 require_relative "format_helper"
 require_relative "language_names"
 require_relative "audio_assembler"
+require_relative "episode_duration"
 require_relative "episode_filtering"
 require_relative "episode_naming"
 require_relative "cover_resolver"
@@ -223,7 +224,7 @@ class SiteGenerator
       basename: basename,
       date: date,
       title: title,
-      duration: @duration_map[filename],
+      duration: shown_duration(mp3_path, filename),
       transcript_path: transcript_path,
       transcript_html: transcript_html,
       cover_file: find_episode_cover(basename),
@@ -415,6 +416,15 @@ class SiteGenerator
   end
 
   # --- Duration formatting ---
+
+  # The length the pages show: none when durations are switched off (so no
+  # probe is spent on it) or when the fallback finds less than a second.
+  def shown_duration(mp3_path, filename)
+    return nil unless @site_config.fetch(:show_duration, true)
+
+    seconds = EpisodeDuration.seconds(mp3_path, recorded: @duration_map[filename])
+    seconds if seconds && seconds >= 1
+  end
 
   def format_duration(seconds)
     FormatHelper.format_duration_mmss(seconds)

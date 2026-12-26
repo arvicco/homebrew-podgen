@@ -17,6 +17,13 @@ class TestSiteGenerator < Minitest::Test
     FileUtils.rm_rf(@dir)
   end
 
+  # An episode without a history duration falls back to ffprobe (P33-5);
+  # no test here shells out to it: a failed probe unless a test sets @probe.
+  def run
+    require "minitest/mock"
+    AudioAssembler.stub(:probe_duration, ->(path) { @probe&.call(path) }) { super }
+  end
+
   # --- scan_episodes ---
 
   def test_scan_episodes_finds_mp3s_for_english
@@ -233,6 +240,37 @@ class TestSiteGenerator < Minitest::Test
     assert File.exist?(File.join(output, "index.html"))
     assert File.exist?(File.join(output, "style.css"))
     assert File.exist?(File.join(output, "episodes", "mypod-2026-01-15.html"))
+  end
+
+  # P33-5: the site takes the feed's fallback when history has no duration
+  # (ffprobe, then the size estimate), so every episode shows a length.
+  def test_index_shows_duration_without_history_value
+    create_mp3("mypod-2026-01-15.mp3")
+    write_history([{ "date" => "2026-01-15", "title" => "My Episode" }])
+
+    probed = []
+    @probe = ->(path) {
+      probed << File.basename(path)
+      125.0
+    }
+    build_generator.generate
+
+    assert_equal ["mypod-2026-01-15.mp3"], probed
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    assert_includes index, "&middot; 2:05"
+    page = File.read(File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15.html"))
+    assert_includes page, "&middot; 2:05"
+  end
+
+  def test_index_shows_size_estimate_when_probe_fails
+    path = create_mp3("mypod-2026-01-15.mp3")
+    File.write(path, "x" * 240_000) # 192 kbps = 24000 bytes/s
+    write_history([{ "date" => "2026-01-15", "title" => "My Episode" }])
+
+    build_generator.generate # the probe fails (see #run)
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    assert_includes index, "&middot; 0:10"
   end
 
   def test_generate_index_contains_episode
@@ -568,6 +606,30 @@ class TestSiteGenerator < Minitest::Test
     index = File.read(File.join(@podcast_dir, "site", "index.html"))
     assert_includes index, ">A &amp; B</a>"
     refute_includes index, "&amp;amp;"
+  end
+
+  def test_hidden_durations_are_not_probed
+    create_mp3("mypod-2026-01-15.mp3")
+    write_history([{ "date" => "2026-01-15", "title" => "Test" }])
+    probed = []
+    @probe = ->(path) {
+      probed << path
+      90.0
+    }
+
+    build_generator(site_config: { show_duration: false }).generate
+
+    assert_empty probed
+  end
+
+  def test_length_under_a_second_is_not_shown
+    create_mp3("mypod-2026-01-15.mp3")
+    write_history([{ "date" => "2026-01-15", "title" => "Test" }])
+
+    build_generator.generate # the probe fails (see #run); the file is too small to estimate
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    refute_includes index, "0:00"
   end
 
   def test_generate_hides_duration

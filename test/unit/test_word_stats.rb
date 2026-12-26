@@ -310,6 +310,19 @@ class TestWordStats < Minitest::Test
     assert_equal ["alpha", "beta"], lemmas
   end
 
+  # Forms cached before an expansion rule change are recomputed: a cache
+  # keyed the old way (lemmas, language, hunspell flag only) is a miss.
+  def test_cache_from_before_the_forms_version_is_recomputed
+    write_transcript("ep1", body: "principe arriva.", vocabulary: "- **principe** (B1 n.) — prince\n")
+    old_hash = Digest::SHA256.hexdigest([["principe"].join("\x00"), "xx", false].join("|"))
+    File.write(File.join(@tmpdir, WordStats::CACHE_FILENAME),
+      YAML.dump("hash" => old_hash, "language" => "xx", "hunspell" => false, "forms" => {"principe" => ["stale"]}))
+
+    stats = WordStats.new(config: stub_config(language: "xx")).build
+
+    assert_equal ["principe"], stats.first.forms
+  end
+
   private
 
   def stub_config(language: "it")

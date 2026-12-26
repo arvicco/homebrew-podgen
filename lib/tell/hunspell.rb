@@ -98,7 +98,18 @@ module Tell
             .uniq
           # A root whose forms do not include the lemma is a different word
           # ("nuovamente" → "nuovo", "farcela" → "fare"): expand nothing.
-          return (forms.include?(lemma) ? forms : []) if verb_stem == lemma
+          if verb_stem == lemma
+            return [] unless forms.include?(lemma)
+            # fetch: the root lookups above autovivify index keys.
+            return forms if index.fetch(lemma, []).empty?
+
+            # A headword lemma that also stems to other roots is a homograph
+            # of them ("vozilo", vehicle, is also the participle of "vozil"):
+            # a form spelled as one of those roots ("vozil", the genitive
+            # plural, but also "drove") is that word, not linked to the lemma.
+            others = roots - [lemma]
+            return forms.reject { |form| others.include?(form) }
+          end
 
           # The stem search also reaches other words ("leteti" → "leta",
           # years): keep only forms that stem back to one of the lemma's roots.

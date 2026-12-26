@@ -3,6 +3,7 @@
 require_relative "../test_helper"
 require "video_generator"
 require "video_builder"
+require "minitest/mock"
 
 class TestVideoGenerator < Minitest::Test
   def setup
@@ -30,6 +31,14 @@ class TestVideoGenerator < Minitest::Test
 
     assert_includes cmd, "libx264"
     assert_includes cmd, "aac"
+  end
+
+  # ffmpeg's native AAC encoder can stop advancing on some mono speech at
+  # 192k; at 128k the same input encodes.
+  def test_audio_is_encoded_at_a_rate_the_encoder_converges_on
+    cmd = @generator.send(:ffmpeg_command, "img.jpg", "audio.mp3", "out.mp4")
+
+    assert_equal ["-c:a", "aac", "-b:a", "128k"], cmd[cmd.index("-c:a"), 4]
   end
 
   def test_ffmpeg_command_includes_youtube_optimizations
@@ -66,19 +75,59 @@ class TestVideoGenerator < Minitest::Test
     output_path = File.join(@tmpdir, "episode.mp4")
     mp3_path = File.join(@tmpdir, "episode.mp3")
     File.write(mp3_path, "audio")
-    failed = Struct.new(:success?, :exitstatus).new(false, 1)
-    partial_write = ->(*cmd) {
-      File.write(cmd.last, "partial")
-      ["", "Conversion failed!\n", failed]
+    partial_write = ->(_image, _audio, part_path) {
+      ["sh", "-c", 'echo partial > "$0"; echo "Conversion failed!" >&2; exit 1', part_path]
     }
 
-    Open3.stub :capture3, partial_write do
+    error = @generator.stub :ffmpeg_command, partial_write do
       assert_raises(RuntimeError) { @generator.generate(mp3_path, "cover.jpg", output_path) }
     end
 
+    assert_match(/exit 1\): Conversion failed!/, error.message)
     refute File.exist?(output_path), "a failed render must not leave an mp4"
     refute VideoBuilder.reusable?(mp3_path: mp3_path, video_path: output_path)
     assert_equal ["episode.mp3"], Dir.children(@tmpdir), "no part leftovers"
+  end
+
+  def test_generate_kills_ffmpeg_and_raises_when_it_exceeds_the_time_limit
+    output_path = File.join(@tmpdir, "episode.mp4")
+    pid_path = File.join(@tmpdir, "pid")
+    generator = VideoGenerator.new(timeout: 0.5)
+
+    error = generator.stub :ffmpeg_command, stuck_command(pid_path) do
+      assert_raises(VideoGenerator::TimedOut) { generator.generate("audio.mp3", "cover.jpg", output_path) }
+    end
+
+    assert_kind_of RuntimeError, error, "the caller reports it as this episode's failure"
+    assert_match(/0\.5s/, error.message)
+    refute process_alive?(Integer(File.read(pid_path))), "the stuck child must be gone"
+    assert_equal ["pid"], Dir.children(@tmpdir), "no mp4 and no part leftovers"
+  end
+
+  def test_generate_kills_ffmpeg_when_interrupted
+    output_path = File.join(@tmpdir, "episode.mp4")
+    pid_path = File.join(@tmpdir, "pid")
+    runner = Thread.new do
+      @generator.stub :ffmpeg_command, stuck_command(pid_path) do
+        @generator.generate("audio.mp3", "cover.jpg", output_path)
+      end
+    end
+    runner.report_on_exception = false
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+    sleep 0.05 until File.size?(pid_path) || !runner.alive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    assert File.size?(pid_path), "the fake command never started"
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    runner.raise(Interrupt)
+
+    assert_raises(Interrupt) { runner.value }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10, "must not wait for the child to finish"
+    refute process_alive?(Integer(File.read(pid_path))), "an interrupt must take the child with it"
+    assert_equal ["pid"], Dir.children(@tmpdir)
+  end
+
+  def test_default_time_limit_is_bounded
+    assert_operator VideoGenerator::ENCODE_TIMEOUT, :<=, 3600
   end
 
   def test_generate_success_leaves_only_the_mp4
@@ -94,6 +143,20 @@ class TestVideoGenerator < Minitest::Test
   end
 
   private
+
+  # A command that records its pid, leaves a part file and never finishes.
+  def stuck_command(pid_path)
+    ->(_image, _audio, part_path) {
+      ["sh", "-c", 'echo $$ > "$0"; echo partial > "$1"; exec sleep 60', pid_path, part_path]
+    }
+  end
+
+  def process_alive?(pid)
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  end
 
   def ffmpeg_available?
     system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
