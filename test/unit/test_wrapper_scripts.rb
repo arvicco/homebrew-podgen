@@ -137,6 +137,47 @@ class TestWrapperScripts < Minitest::Test
     end
   end
 
+  # A yield probe takes the lock for an instant to test it; the wrapper's
+  # take retries briefly so a probe landing then does not cost the job its
+  # lock.
+  def test_run_sh_takes_the_job_lock_released_shortly_after_its_first_try
+    stub_ruby
+    stub("bundle", %(#{probe_job_lock("myshow")}\necho "bundle $* locked=$LOCKED" >> "#{@log}"))
+    lock = File.join(@dir, "output", "myshow", ProductionRun::JOB_LOCK)
+    FileUtils.mkdir_p(File.dirname(lock))
+    held = File.open(lock, File::RDWR | File::CREAT)
+    held.flock(File::LOCK_EX)
+    releaser = Thread.new do
+      sleep 0.3
+      held.close
+    end
+
+    _out, err, status = run_script_bounded(15, "run.sh", "myshow")
+
+    assert status&.success?, err
+    refute_includes err, "job lock"
+    assert_equal ["bundle exec ruby bin/podgen --quiet generate myshow locked=yes"], calls
+  ensure
+    releaser&.join
+  end
+
+  def test_run_sh_held_job_lock_adds_under_three_seconds_before_the_job_runs
+    stub_ruby
+    lock = File.join(@dir, "output", "myshow", ProductionRun::JOB_LOCK)
+    FileUtils.mkdir_p(File.dirname(lock))
+    File.open(lock, File::RDWR | File::CREAT) do |held|
+      held.flock(File::LOCK_EX)
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      _out, err, status = run_script_bounded(15, "run.sh", "myshow")
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+      assert status&.success?, err
+      assert_includes err, "job lock"
+      assert_equal 1, calls.size
+      assert_operator elapsed, :<, 3
+    end
+  end
+
   # Children do not inherit the lock's descriptor: a background process the
   # job leaves behind does not keep the lock once the wrapper has exited.
   def test_run_sh_releases_the_job_lock_when_a_child_outlives_it

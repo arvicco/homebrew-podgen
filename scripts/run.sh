@@ -60,11 +60,15 @@ read_telegram_env "$PROJECT_DIR/podcasts/$PODCAST_NAME/.env"
 # file stays open on this shell's fd 9; ruby only takes the flock on it
 # (non-blocking), which lasts until this shell exits: the job's commands
 # run with fd 9 closed (9>&-), so a child left behind never keeps it.
-# A lock that cannot be taken (held elsewhere, or no ruby) is a warning on
-# stderr and the job runs at once — never a wait, never a failed job.
+# The take is up to 5 non-blocking tries 0.2 s apart: the yield probe tests
+# the lock by taking it for an instant, and a probe landing on the first try
+# must not cost the job its lock. A lock still not taken (held elsewhere, or
+# no ruby) is a warning on stderr and the job runs — never a longer wait,
+# never a failed job.
 mkdir -p "output/$PODCAST_NAME" 2> /dev/null
 if ! { exec 9>> "output/$PODCAST_NAME/job.lock"; } 2> /dev/null \
-  || ! ruby -e 'exit(File.for_fd(9, autoclose: false).flock(File::LOCK_EX | File::LOCK_NB) ? 0 : 1)' 2> /dev/null; then
+  || ! ruby -e 'f = File.for_fd(9, autoclose: false)
+    exit(5.times.any? { |i| sleep(0.2) if i > 0; f.flock(File::LOCK_EX | File::LOCK_NB) } ? 0 : 1)' 2> /dev/null; then
   echo "Warning: job lock output/$PODCAST_NAME/job.lock not taken; running unguarded" >&2
 fi
 
