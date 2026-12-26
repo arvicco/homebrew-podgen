@@ -149,6 +149,55 @@ class TestTranscriptMerger < Minitest::Test
     assert_equal 2, user_msg.scan("=== Engine:").size
   end
 
+  def test_sanitize_context_unicode_line_separators_collapse_to_one_space
+    reconciler = build_reconciler
+
+    assert_equal "a b c d e", reconciler.send(:sanitize_context, "a b\u0085c d 　e", 100)
+  end
+
+  def test_sanitize_context_zero_width_split_equals_reduce_to_one
+    reconciler = build_reconciler
+
+    assert_equal "x = y", reconciler.send(:sanitize_context, "x =​=​=⁠= y", 100)
+  end
+
+  def test_sanitize_context_fullwidth_equals_reduce_to_one
+    reconciler = build_reconciler
+
+    assert_equal "x = y", reconciler.send(:sanitize_context, "x ＝＝＝ y", 100)
+  end
+
+  def test_sanitize_context_box_drawing_runs_reduce_to_one_equals
+    reconciler = build_reconciler
+
+    assert_equal "x = y = z", reconciler.send(:sanitize_context, "x ╔════╗ y ═══ z", 100)
+  end
+
+  def test_context_block_omits_a_title_of_only_non_breaking_spaces
+    reconciler = build_reconciler
+
+    block = reconciler.send(:context_block, { title: "   ", description: "Pravljica." })
+    refute_includes block, "Title:"
+    assert_includes block, "Description: Pravljica."
+    assert_equal "", reconciler.send(:context_block, { title: " ", description: " ​ " })
+  end
+
+  def test_sanitize_context_caps_by_grapheme_without_splitting_an_emoji_sequence
+    reconciler = build_reconciler
+    family = "\u{1F468}‍\u{1F469}‍\u{1F467}"
+
+    assert_equal "abcd#{family}…", reconciler.send(:sanitize_context, "abcd#{family}ef", 5)
+  end
+
+  def test_sanitize_context_invalid_utf8_does_not_raise
+    reconciler = build_reconciler
+    bad = "Kralj\xFF Matjaž".dup.force_encoding("UTF-8")
+
+    result = reconciler.send(:sanitize_context, bad, 100)
+    assert result.valid_encoding?
+    assert_equal "Kralj Matjaž", result
+  end
+
   def test_system_prompts_name_the_context_untrusted_reference_text
     reconciler = build_reconciler
     client = stub_client(reconciler, "x")
