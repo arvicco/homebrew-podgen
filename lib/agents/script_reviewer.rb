@@ -349,8 +349,9 @@ class ScriptReviewer
     mark = REMOVAL_MARK
     text
       .gsub(/[ \t]*#{mark}(?:[ \t]*#{mark})*[ \t]*/, mark) # one mark per gap, no spaces around it
-      .gsub(/(\n*)^#{mark}\n((?:[ \t]*\n)*)/) do          # a line that held only a direction goes; of the breaks
-        $1.empty? ? "" : "\n" * [$1.size, 1 + $2.count("\n")].max # before and after it the larger one stays
+      .gsub(/(\n*)^((?:#{mark}\n(?:[ \t]*\n)*)+)/) do     # lines that held only directions go as one gap; of the
+        breaks = $2.split(mark).map { |piece| piece.count("\n") } # breaks before, between and after them
+        $1.empty? ? "" : "\n" * [$1.size, *breaks].max    # the largest stays
       end
       .gsub(/(?<!\.)\.#{mark}\.(?!\.)/, ".")             # "said. (beat). Then" keeps one period
       .gsub(/^#{mark}|#{mark}$|#{mark}(?=[,.;:!?])/, "")   # nothing at a line edge or before punctuation

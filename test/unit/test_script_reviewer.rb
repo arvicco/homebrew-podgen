@@ -506,6 +506,24 @@ class TestScriptReviewer < Minitest::Test
     assert_equal "Intro ends.\n\nNext paragraph.\nSame paragraph.\nStill the same.", corrected[:segments].first[:text]
   end
 
+  # Direction lines in a row are one gap: the largest break before, between
+  # or after them stays.
+  def test_check_stage_directions_consecutive_direction_lines_keep_the_paragraph_break
+    {
+      "A.\n[pause]\n(beat)\n\nB." => "A.\n\nB.",
+      "A.\n\n[pause]\n(beat)\nB." => "A.\n\nB.",
+      "A.\n[pause]\n\n(beat)\nB." => "A.\n\nB.",
+      "A.\n[pause]\n(beat)\nB." => "A.\nB.",
+      "[pause]\n(beat)\n\nB." => "B."
+    }.each do |text, expected|
+      script = make_script(segments: [{ name: "Segment 1", text: text }])
+
+      corrected, _ = build_reviewer.run_deterministic_checks(script)
+
+      assert_equal expected, corrected[:segments].first[:text], text.inspect
+    end
+  end
+
   # The language-script checks call no model, so they need no API key: a
   # show whose other languages come from another vendor can still run them.
   def test_check_language_script_runs_without_a_client_and_logs_each_fix
