@@ -17,7 +17,7 @@ class TestWrapperScripts < Minitest::Test
     %w[run.sh run_uploads.sh run_status.sh].each { |s| FileUtils.cp(File.join(ROOT, "scripts", s), File.join(@dir, "scripts", s)) }
     @bin = File.join(@dir, "stubbin")
     FileUtils.mkdir_p(@bin)
-    %w[dirname date].each { |tool| File.symlink(`/usr/bin/which #{tool}`.strip, File.join(@bin, tool)) }
+    %w[dirname date mkdir].each { |tool| File.symlink(`/usr/bin/which #{tool}`.strip, File.join(@bin, tool)) }
     @log = File.join(@dir, "calls.log")
     stub("bundle", %(echo "bundle $* awake=${STUB_AWAKE:-none}" >> "#{@log}"\nexit "${STUB_EXIT:-0}"))
   end
@@ -94,6 +94,83 @@ class TestWrapperScripts < Minitest::Test
     run_script("run.sh", "myshow", "--telegram", env: {"TELEGRAM_BOT_TOKEN" => "t", "TELEGRAM_CHAT_ID" => "c"})
 
     assert_empty calls.grep(/\Acurl /)
+  end
+
+  # P34-9: the wrapper holds output/<pod>/job.lock over generate AND publish
+  # (the probe is ProductionRun's own, run from the stub while it is called)
+  # and lets go of it when the job ends.
+  def test_run_sh_holds_the_job_lock_over_generate_and_publish
+    stub_ruby
+    stub("bundle", %(#{probe_job_lock("myshow")}\necho "bundle $* locked=$LOCKED" >> "#{@log}"))
+
+    _out, err, status = run_script("run.sh", "myshow", "--publish")
+
+    assert status.success?, err
+    assert_equal ["bundle exec ruby bin/podgen --quiet generate myshow locked=yes",
+      "bundle exec ruby bin/podgen publish myshow locked=yes"], calls
+    assert_equal [], ProductionRun.scheduled_jobs(output_root: File.join(@dir, "output")), "released at exit"
+  end
+
+  def test_run_sh_failed_generate_releases_the_job_lock
+    stub_ruby
+    _out, _err, status = run_script("run.sh", "myshow", "--publish", env: {"STUB_EXIT" => "3"})
+
+    assert_equal 3, status.exitstatus
+    assert File.exist?(File.join(@dir, "output", "myshow", ProductionRun::JOB_LOCK))
+    assert_equal [], ProductionRun.scheduled_jobs(output_root: File.join(@dir, "output"))
+  end
+
+  # A lock that cannot be taken (no ruby on PATH here) never stops the job.
+  def test_run_sh_runs_the_job_when_the_lock_cannot_be_taken
+    _out, err, status = run_script("run.sh", "myshow", "--publish")
+
+    assert status.success?
+    assert_equal 2, calls.size
+    assert_includes err, "job lock"
+  end
+
+  # P34-9: the wrapper no longer exports .env lines: bin/podgen's
+  # Dotenv.load never overrides a set variable, so an exported raw line kept
+  # its quotes and comment. The child loads .env with dotenv itself, as an
+  # interactive run does.
+  def test_run_sh_child_sees_unquoted_value
+    File.write(File.join(@dir, ".env"), %(KEY="a b"\nOTHER=x y # a note\n))
+    stub("bundle", <<~SH)
+      #{dotenv_child_ruby} -rdotenv -e 'Dotenv.load(".env"); puts "KEY=[\#{ENV["KEY"]}] OTHER=[\#{ENV["OTHER"]}]"' >> "#{@log}"
+    SH
+
+    run_script("run.sh", "myshow")
+
+    assert_equal ["KEY=[a b] OTHER=[x y]"], calls
+  end
+
+  # The Telegram keys the shell alerts use are read the way dotenv reads
+  # them: quotes dropped, a comment cut; the podcast's .env wins.
+  def test_run_sh_alert_reads_quoted_and_commented_telegram_keys
+    stub("curl", %({ printf 'curl'; printf ' [%s]' "$@"; echo; } >> "#{@log}"))
+    File.write(File.join(@dir, ".env"), %(TELEGRAM_BOT_TOKEN="tok1" # the bot\nexport TELEGRAM_CHAT_ID='c 1'\n))
+    FileUtils.mkdir_p(File.join(@dir, "podcasts", "myshow"))
+    File.write(File.join(@dir, "podcasts", "myshow", ".env"), "TELEGRAM_CHAT_ID=c2   # this show\n")
+
+    run_script("run.sh", "myshow", "--telegram", env: {"STUB_EXIT" => "1"})
+
+    alert = calls.grep(/\Acurl/).first.to_s
+    assert_includes alert, "[https://api.telegram.org/bottok1/sendMessage]"
+    assert_includes alert, "[chat_id=c2]"
+  end
+
+  def test_run_status_sh_alert_reads_quoted_telegram_keys_and_exports_nothing
+    stub_status_run
+    File.write(board_stamp, "#{Time.now.to_i}\n")
+    File.write(File.join(@dir, ".env"), %(TELEGRAM_BOT_TOKEN='tok1'\nTELEGRAM_CHAT_ID="c1" # chat\nKEY="a b"\n))
+    stub("curl", %({ printf 'curl'; printf ' [%s]' "$@"; echo "KEY=${KEY-unset}"; } >> "#{@log}"))
+
+    run_script("run_status.sh", env: {"STUB_CHANGES" => "NEW myshow: WARN x", "STUB_EXIT" => "1"})
+
+    alert = calls.grep(/\Acurl/).first.to_s
+    assert_includes alert, "[https://api.telegram.org/bottok1/sendMessage]"
+    assert_includes alert, "[chat_id=c1]"
+    assert_includes calls.join("\n"), "KEY=unset"
   end
 
   def test_run_uploads_sh_runs_under_caffeinate_and_keeps_exit_code
@@ -235,6 +312,22 @@ class TestWrapperScripts < Minitest::Test
 
   def stub_caffeinate
     stub("caffeinate", %(export STUB_AWAKE="$1"\nshift\nexec "$@"))
+  end
+
+  # The real interpreter as `ruby` on the stub PATH (the wrapper takes the
+  # job lock with it).
+  def stub_ruby
+    File.symlink(RbConfig.ruby, File.join(@bin, "ruby"))
+  end
+
+  # Shell lines setting LOCKED=yes|no from ProductionRun's own probe.
+  def probe_job_lock(pod)
+    %(#{RbConfig.ruby} -I#{File.join(ROOT, "lib")} -rproduction_run -e 'exit(ProductionRun.scheduled_jobs(output_root: "output") == ["#{pod}"] ? 0 : 1)' && LOCKED=yes || LOCKED=no)
+  end
+
+  # A ruby that can require dotenv without bundler (the stub env is bare).
+  def dotenv_child_ruby
+    "#{RbConfig.ruby} -I#{File.join(Gem.loaded_specs.fetch("dotenv").full_gem_path, "lib")}"
   end
 
   def run_script(script, *args, env: {})

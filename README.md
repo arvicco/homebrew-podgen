@@ -1265,6 +1265,8 @@ podgen schedule ruby_world --remove
 
 Once started, the wrappers (`scripts/run.sh`, `scripts/run_uploads.sh`) hold the Mac awake for the job's lifetime: the podgen command runs under `caffeinate -is` when `caffeinate` is on the PATH (plain otherwise, exit codes unchanged). The generate preflight then waits up to 120 s for the network (one lookup every 10 s) and fails with `no network after 120 s (preflight; the Mac may have been asleep)`. A job that launchd fires inside a seconds-long dark wake can still be lost before the wrapper starts; preventing that needs a macOS energy setting (no automatic sleep at the scheduled time, or a `pmset repeat wake` shortly before it).
 
+`scripts/run.sh` holds an exclusive lock on `output/<podcast>/job.lock` from before generate until after the publish, so the dev-loop's yield guard sees the whole job (a lock it cannot take is a warning on stderr, never a failed job). The wrappers export nothing from the `.env` files: podgen loads them itself with dotenv, so a scheduled run sees the same values as one started by hand. The shell reads only `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for its alerts, the way dotenv does (surrounding quotes dropped, an unquoted value cut at `#`).
+
 ### podgen status (content-progress check)
 
 `podgen status` prints one line per podcast (podcasts with an installed launchd
@@ -1929,7 +1931,7 @@ podgen/
 │   ├── run.sh                # launchd wrapper: generate, optional publish + Telegram alert
 │   ├── run_uploads.sh        # launchd wrapper: podgen uploads
 │   ├── run_status.sh         # launchd wrapper: status changes (+ weekly board) → Telegram
-│   ├── prod_guard.sh         # Dev-loop hook: yield while a production generate or the uploads batch runs, or near an installed job's UTC time
+│   ├── prod_guard.sh         # Dev-loop hook: yield while a production generate, a scheduled run.sh job or the uploads batch runs, or near an installed job's UTC time
 │   ├── serve.rb              # WEBrick static file server
 │   ├── tell_web.rb           # Tell Web UI launcher
 │   ├── install_hunspell_dicts.rb # Hunspell dictionaries for vocabulary frequency
@@ -1954,6 +1956,7 @@ podgen/
 │   ├── research_cache/       # Cached source results (24h)
 │   ├── debug/                # First-attempt review bundles (BLOCKER runs); raw script responses (opt-in)
 │   ├── run.lock              # Held while a generate runs
+│   ├── job.lock              # Held by scripts/run.sh over generate + publish
 │   └── uploads.lock          # Held while the uploads batch runs (output/ level, one per install)
 └── logs/
     ├── <name>/               # Run logs per podcast (token usage, warnings, phase timings)

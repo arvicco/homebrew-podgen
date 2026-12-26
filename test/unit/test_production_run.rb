@@ -258,6 +258,31 @@ class TestProductionRun < Minitest::Test
     end
   end
 
+  # P34-9: scripts/run.sh holds output/<pod>/job.lock across generate AND
+  # the publish after it, so the loop yields for the scheduled job's whole
+  # lifetime at any clock time, with or without a plist installed.
+  def test_yield_reason_held_job_lock_outside_window
+    write_plist("my_show", 14, 0, note: ["14:00", "+00:00"])
+    path = File.join(@root, "podx", ProductionRun::JOB_LOCK)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, "")
+    hold_lock(path)
+
+    with_tz("UTC") do
+      assert_equal "scheduled job active: podx", yield_at("03:00")
+      assert_equal "scheduled job active: podx", yield_at("20:00")
+    end
+  end
+
+  def test_yield_reason_free_job_lock_is_no_reason
+    path = File.join(@root, "podx", ProductionRun::JOB_LOCK)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, "")
+
+    with_tz("UTC") { assert_nil yield_at("03:00") }
+    assert_equal 0, File.size(path)
+  end
+
   # CRPR Gate 2 NIT 6: a read-only lock file is still probed (flock works on
   # a read-only descriptor), so a held lock is detected.
   def test_running_detects_held_lock_on_readonly_file

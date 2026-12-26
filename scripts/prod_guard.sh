@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # P2-0 PreToolUse hook: the dev-loop YIELDS while a production generate holds
-# output/<podcast>/run.lock, while the uploads batch holds output/uploads.lock
-# (P18-5), or in the window around each installed launchd job's UTC time
+# output/<podcast>/run.lock, while scripts/run.sh holds output/<podcast>/job.lock
+# over generate + publish (P34-9), while the uploads batch holds
+# output/uploads.lock (P18-5), or in the window around each installed launchd job's UTC time
 # (5 min before to 40 min after; times read from the installed plists by
 # ProductionRun — no plist installed, no window).
 # Blocks Edit/Write/MultiEdit under lib/ bin/ scripts/ .claude/, and Bash

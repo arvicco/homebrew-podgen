@@ -45,8 +45,9 @@ verification, nothing else.
    `PODGEN_OWNER=1`); the settings.json deny list is a convenience
    layer that catches only the literal flags (`*--youtube*`,
    `*--lingq*`), not the enforcement.
-   While a production generate holds a run lock, the uploads batch
-   holds output/uploads.lock (P18-5), or during a scheduled launchd
+   While a production generate holds a run lock, a scheduled
+   scripts/run.sh job holds output/<podcast>/job.lock (P34-9), the
+   uploads batch holds output/uploads.lock (P18-5), or during a scheduled launchd
    window (times on the boards), the loop YIELDS: no edits under lib/
    bin/ scripts/, no branch switches or merges — enforced by
    scripts/prod_guard.sh (P2-0).
