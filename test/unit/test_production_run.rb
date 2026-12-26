@@ -274,6 +274,27 @@ class TestProductionRun < Minitest::Test
     end
   end
 
+  # The wrapper holds job.lock before generate starts: with it held the
+  # probe answers without touching any run.lock, whose momentary hold
+  # could make a starting generate's own non-blocking lock fail.
+  def test_yield_reason_held_job_lock_never_probes_run_lock
+    path = File.join(@root, "podx", ProductionRun::JOB_LOCK)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, "")
+    lock_path("podx")
+    hold_lock(path)
+    probed = []
+    real = ProductionRun.method(:locked?)
+    ProductionRun.stub(:locked?, ->(p) {
+      probed << File.basename(p)
+      real.call(p)
+    }) do
+      assert_equal "scheduled job active: podx", with_tz("UTC") { yield_at("03:00") }
+    end
+
+    refute_includes probed, "run.lock"
+  end
+
   def test_yield_reason_free_job_lock_is_no_reason
     path = File.join(@root, "podx", ProductionRun::JOB_LOCK)
     FileUtils.mkdir_p(File.dirname(path))

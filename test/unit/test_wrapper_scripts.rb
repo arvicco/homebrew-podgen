@@ -150,7 +150,11 @@ class TestWrapperScripts < Minitest::Test
     assert_equal [], ProductionRun.scheduled_jobs(output_root: File.join(@dir, "output"))
   ensure
     child = File.exist?(pid_file.to_s) && File.read(pid_file).to_i
-    Process.kill("TERM", child) if child && child > 0 rescue nil
+    begin
+      Process.kill("TERM", child) if child && child > 0
+    rescue Errno::ESRCH
+      nil
+    end
   end
 
   # A lock that cannot be taken (no ruby on PATH here) never stops the job.
@@ -390,7 +394,11 @@ class TestWrapperScripts < Minitest::Test
       stdin.close
       readers = [out, err].map { |io| Thread.new { io.read } }
       unless thread.join(seconds)
-        Process.kill("KILL", -thread.pid) rescue nil
+        begin
+          Process.kill("KILL", -thread.pid)
+        rescue Errno::ESRCH
+          nil
+        end
         thread.join
         return [readers[0].value, readers[1].value, nil]
       end

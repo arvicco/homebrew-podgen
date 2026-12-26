@@ -119,11 +119,14 @@ module ProductionRun
     window = launchd_window(now: now, plist_dir: plist_dir)
     return "launchd window #{window}" if window
 
-    names = running(output_root: output_root)
-    return "production run active: #{names.join(", ")}" unless names.empty?
-
+    # job.lock before run.lock (P34-9): the wrapper holds job.lock before
+    # generate starts, so a held one answers without the momentary run.lock
+    # probe that could make that generate's own LOCK_NB attempt fail.
     jobs = scheduled_jobs(output_root: output_root)
     return "scheduled job active: #{jobs.join(", ")}" unless jobs.empty?
+
+    names = running(output_root: output_root)
+    return "production run active: #{names.join(", ")}" unless names.empty?
 
     uploads_active?(output_root: output_root) ? "uploads batch active" : nil
   end
