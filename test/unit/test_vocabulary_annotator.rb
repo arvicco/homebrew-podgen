@@ -1878,13 +1878,74 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_match(/chunk 1 of 2/, warnings.first)
   end
 
-  def test_classify_words_parsed_empty_chunk_beside_a_failed_chunk_is_an_empty_result
-    annotator, warnings, _requests = scripted_annotator do |_system, content|
+  # A failed chunk beside a parsed empty one leaves half the text
+  # unclassified: a failure, not an empty result.
+  def test_classify_words_refused_chunk_beside_an_empty_chunk_returns_nil
+    annotator, _warnings, _calls = refusal_annotator_with_raw do |text, _model|
+      text.include?("PRVI") ? :refuse : "[]"
+    end
+
+    assert_nil annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+  end
+
+  def test_classify_words_parse_error_chunk_beside_an_empty_chunk_raises
+    annotator, _warnings, _requests = scripted_annotator do |_system, content|
       content.include?("PRVI") ? "[{bad}]" : "[]"
     end
 
-    assert_equal [], annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+    assert_raises(JSON::ParserError) do
+      annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+    end
+  end
+
+  def test_classify_words_failed_chunk_beside_entries_returns_the_entries_with_a_warning
+    annotator, warnings, _requests = scripted_annotator do |_system, content|
+      content.include?("PRVI") ? "[{bad}]" : %([{"word":"zavod","lemma":"zavod","level":"C1","pos":"noun"}])
+    end
+
+    result = annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+
+    assert_equal ["zavod"], result.map { it[:lemma] }
     assert_equal 1, warnings.size, warnings.inspect
+    assert_match(/chunk 1 of 2/, warnings.first)
+  end
+
+  def test_classify_words_empty_chunk_beside_empty_chunk_returns_an_empty_array
+    annotator, warnings, _requests = scripted_annotator do |_system, content|
+      content.include?("PRVI") ? "[]" : "  []  "
+    end
+
+    assert_equal [], annotator.send(:classify_words, two_chunk_text, "sl", "B1")
+    assert_empty warnings
+  end
+
+  # A non-empty array in which no entry has a valid shape is a broken
+  # answer; well-formed entries all filtered out are a real empty result.
+  def test_classify_single_non_empty_array_with_no_well_formed_entry_returns_nil
+    [
+      '[{"word":"miza","lemma":"miza","pos":"noun"}]',
+      '[{"word":"miza","lemma":"miza","level":"b2","pos":"noun"}]',
+      '[{"word":"miza","lemma":"miza","level":"X9","pos":"noun"}]',
+      '["miza", "zavod"]'
+    ].each do |answer|
+      annotator, _warnings, _requests = scripted_annotator { |_system, _content| answer }
+
+      assert_nil annotator.send(:classify_words, "Miza.", "sl", "B1"), answer
+    end
+  end
+
+  def test_classify_single_well_formed_entries_all_below_cutoff_return_an_empty_array
+    annotator, _warnings, _requests = scripted_annotator do |_system, _content|
+      '[{"word":"miza","lemma":"miza","level":"A1","pos":"noun"}, "stray"]'
+    end
+
+    assert_equal [], annotator.send(:classify_words, "Miza.", "sl", "B1")
+  end
+
+  def test_classify_single_empty_array_returns_an_empty_array
+    annotator, _warnings, _requests = scripted_annotator { |_system, _content| "[]" }
+
+    assert_equal [], annotator.send(:classify_words, "Miza.", "sl", "B1")
   end
 
   def test_classify_words_every_chunk_without_an_array_returns_nil
@@ -2031,6 +2092,27 @@ class TestVocabularyAnnotator < Minitest::Test
     logger.define_singleton_method(:log) { |_m| nil }
     logger.define_singleton_method(:warning) { |m| warnings << m }
     annotator = VocabularyAnnotator.new("test-key", model: "claude-sonnet-4-6", logger: logger)
+    annotator.instance_variable_set(:@client, Struct.new(:messages).new(fake_messages))
+    [annotator, warnings, calls]
+  end
+
+  # Fake classifier: the block maps (user text, model) to :refuse or the
+  # raw answer text.
+  def refusal_annotator_with_raw(&reply)
+    annotator, warnings, _requests = scripted_annotator { |_system, _content| "" }
+    usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(1, 1, 0, 0)
+    message = Struct.new(:content, :stop_reason, :model, :usage)
+    calls = []
+    lock = Mutex.new
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) do |model:, messages:, **|
+      text = messages.first[:content]
+      lock.synchronize { calls << [text, model] }
+      answer = reply.call(text, model)
+      next message.new([], "refusal", model, usage) if answer == :refuse
+
+      message.new([Struct.new(:type, :text).new("text", answer)], "end_turn", model, usage)
+    end
     annotator.instance_variable_set(:@client, Struct.new(:messages).new(fake_messages))
     [annotator, warnings, calls]
   end

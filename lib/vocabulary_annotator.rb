@@ -28,9 +28,9 @@ class VocabularyAnnotator
   PHRASE_BOUNDARY = /(?<=[.!?,;:—–\n])/
 
   # Raised by annotate(require_classified: true) when the classify step
-  # failed (an answer without an array, nothing salvaged, or a second
-  # refusal; chunked: every chunk), so a caller holding a stored section
-  # keeps it. A parsed empty array is a result, not a failure.
+  # failed (an answer without an array or without one well-formed entry,
+  # nothing salvaged, or a second refusal; chunked: a failed chunk and no
+  # chunk with entries), so a caller holding a stored section keeps it. A parsed empty array is a result, not a failure.
   class EmptyClassification < RuntimeError; end
 
   def initialize(api_key, model: nil, logger: nil)
@@ -212,9 +212,10 @@ class VocabularyAnnotator
     end
   end
 
-  # A chunk whose answer salvages nothing is a counted warning while another
-  # chunk answered; when every chunk failed, a parse error is raised, or nil
-  # returned when none was a parse error.
+  # A failed chunk is a counted warning only beside a chunk that returned
+  # entries. With a failed chunk and no entries at all the result is a
+  # failure: a parse error is raised, else nil. [] only when every chunk
+  # parsed.
   def classify_chunked(text, language, cutoff, filters, key_terms = [], includes: [])
     chunks = split_into_chunks(text)
     return classify_or_skip(text, language, cutoff, filters, key_terms, includes: includes) if chunks.length < 2
@@ -229,7 +230,8 @@ class VocabularyAnnotator
     end
     results = threads.map(&:value)
     failed = results.each_index.select { results[it].is_a?(JSON::ParserError) }
-    if results.none?(Array)
+    if results.none? { it.is_a?(Array) && !it.empty? }
+      return [] if results.all?(Array)
       raise results[failed.first] if failed.any?
 
       return nil
@@ -289,6 +291,12 @@ class VocabularyAnnotator
       return nil unless json_str
 
       entries = parse_salvaging(json_str, raw, "Classification", raise_if_empty: true)
+
+      # A non-empty answer with no well-formed entry is broken, not empty.
+      if entries.any? && entries.none? { well_formed_entry?(it) }
+        log_warning("Classification response held no well-formed entry; no vocabulary for this text")
+        return nil
+      end
 
       # Validate and normalize entries
       entries.select { |e| valid_entry?(e, cutoff, key_terms) }
@@ -820,10 +828,12 @@ class VocabularyAnnotator
   end
 
   # key_terms: candidates (loop call 4) bypass the cutoff.
+  def well_formed_entry?(entry)
+    entry.is_a?(Hash) && entry[:word] && entry[:lemma] && CEFR_LEVELS.include?(entry[:level])
+  end
+
   def valid_entry?(entry, cutoff, key_terms = [])
-    return false unless entry.is_a?(Hash)
-    return false unless entry[:word] && entry[:lemma] && entry[:level]
-    return false unless CEFR_LEVELS.include?(entry[:level])
+    return false unless well_formed_entry?(entry)
     return true if key_terms.include?(entry[:word].to_s.downcase) || key_terms.include?(entry[:lemma].to_s.downcase)
 
     cutoff_idx = CEFR_LEVELS.index(cutoff)

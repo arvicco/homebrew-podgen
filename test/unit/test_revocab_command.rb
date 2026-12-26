@@ -175,6 +175,34 @@ class TestRevocabCommand < Minitest::Test
     assert_includes errors.first, "no words"
   end
 
+  # One chunk refused twice and the other parsed empty: half the text was
+  # never classified, so the stored section is kept and the file fails.
+  def test_process_transcript_keeps_stored_section_when_a_chunk_refused_beside_an_empty_one
+    para = "Beseda " * 400
+    path = write_transcript("testpod-2026-03-10", body: "PRVI #{para}\n\nDRUGI #{para}", vocab: <<~VOCAB)
+      - **razglasiti** (C1 verb) — to announce
+    VOCAB
+    before = File.read(path)
+    usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(1, 1, 0, 0)
+    message = Struct.new(:content, :stop_reason, :model, :usage)
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) do |messages:, **|
+      next message.new([], "refusal", "m", usage) if messages.first[:content].include?("PRVI")
+
+      message.new([Struct.new(:type, :text).new("text", "[]")], "end_turn", "m", usage)
+    end
+    annotator = VocabularyAnnotator.new("test-key", model: "m", logger: stub_logger)
+    annotator.instance_variable_set(:@client, Struct.new(:messages).new(fake_messages))
+
+    result = Tell::Hunspell.stub(:supports?, false) do
+      build_command("testpod").send(:process_transcript, path, annotator: annotator,
+        language: "sl", cutoff: "B2", known_lemmas: Set.new, max: nil, filters: {}, logger: stub_logger)
+    end
+
+    assert_equal :failed, result
+    assert_equal before, File.read(path)
+  end
+
   # A parsed empty array, or entries all below the cutoff, is a real answer:
   # the stored section is cleared, not kept.
   def test_process_transcript_clears_stored_section_on_a_parsed_empty_array
