@@ -131,10 +131,11 @@ class YouTubeUploader
   end
 
   # Authorize and return a configured YouTube service.
-  # On first run, opens a browser for OAuth2 consent. force: true drops a
-  # stored grant that still refreshes and consents afresh (P34-7: the
+  # On first run, opens a browser for OAuth2 consent. force: true consents
+  # afresh although the stored grant still refreshes (P34-7: the
   # testing-status refresh token dies on day 7 whether or not it was used);
-  # off a terminal it refuses before the stored grant is touched.
+  # the stored grant is replaced only by a completed exchange, and off a
+  # terminal it refuses before the consent page opens.
   def authorize!(force: false)
     client_id = ENV["YOUTUBE_CLIENT_ID"]
     client_secret = ENV["YOUTUBE_CLIENT_SECRET"]
@@ -151,8 +152,9 @@ class YouTubeUploader
     if force
       raise NotInteractive, "a YouTube consent renewal needs a terminal; the stored token is kept" unless interactive_consent?
 
-      token_store.delete("default")
-      YouTubeConsent.clear!(@token_file)
+      # Nothing is deleted ahead of the flow: the code exchange overwrites
+      # the "default" grant and record! the consent time, so a flow that
+      # fails or is abandoned leaves the old grant and its record usable.
       credentials = nil
     end
     # A token consented before the consent record existed (transition only,
