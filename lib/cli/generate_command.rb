@@ -262,7 +262,7 @@ module PodgenCLI
         t
       else
         begin
-          topic_agent = TopicAgent.new(guidelines: @guidelines, recent_topics: @history.recent_topics_summary, logger: @logger)
+          topic_agent = TopicAgent.new(guidelines: @guidelines, recent_topics: @history.recent_topics_summary, logger: @logger, date: @today)
           t = topic_agent.generate
           @hn_queries = topic_agent.hn_queries
           @logger.log("Generated #{t.length} topics from guidelines")
@@ -303,7 +303,8 @@ module PodgenCLI
           exclude_urls: @history.recent_urls,
           logger: @logger,
           cache_dir: cache_dir,
-          hn_queries: @hn_queries || {}
+          hn_queries: @hn_queries || {},
+          date: @today
         )
         source_manager.research(topics)
       end
@@ -374,7 +375,8 @@ module PodgenCLI
           logger: @logger,
           priority_urls: priority_urls,
           links_config: @config.links_enabled? ? @config.links_config : nil,
-          recent_episodes: recent_script_summaries
+          recent_episodes: recent_script_summaries,
+          date: @today
         )
         script_agent.generate(research_data)
       end
@@ -479,7 +481,8 @@ module PodgenCLI
         logger: @logger,
         priority_urls: priority_urls,
         links_config: @config.links_enabled? ? @config.links_config : nil,
-        recent_episodes: recent_script_summaries
+        recent_episodes: recent_script_summaries,
+        date: @today
       )
       augmented_data = research_data + [{
         topic: "REVIEWER FEEDBACK — You MUST fix these issues in the new script",

@@ -28,8 +28,9 @@ class TopicAgent
   # Filled by #generate; empty until then.
   attr_reader :hn_queries
 
-  def initialize(guidelines:, recent_topics: nil, logger: nil)
+  def initialize(guidelines:, recent_topics: nil, logger: nil, date: Date.today)
     @logger = logger
+    @date = date
     init_anthropic_client(role: :topic)
     @guidelines = guidelines
     @recent_topics = recent_topics
@@ -39,7 +40,7 @@ class TopicAgent
   # Output: array of topic query strings (same format ResearchAgent expects)
   def generate
     log("Generating topics with #{@model}")
-    today = Date.today.strftime("%A, %B %-d, %Y (%Y-%m-%d)")
+    today = @date.strftime("%A, %B %-d, %Y (%Y-%m-%d)")
 
     with_retries(max: MAX_RETRIES, on: [*ANTHROPIC_RETRIABLE, StructuredOutputError]) do
       message, elapsed = measure_time do

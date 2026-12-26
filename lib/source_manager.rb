@@ -21,8 +21,9 @@ class SourceManager
     "x" => ->(opts) { XSource.new(**opts) }
   }.freeze
 
-  def initialize(source_config:, exclude_urls: Set.new, logger: nil, cache_dir: nil, hn_queries: {})
+  def initialize(source_config:, exclude_urls: Set.new, logger: nil, cache_dir: nil, hn_queries: {}, date: nil)
     @source_config = source_config
+    @date = date
     @hn_queries = hn_queries
     @exclude_urls = exclude_urls
     @logger = logger
@@ -120,6 +121,7 @@ class SourceManager
       case name
       when "exa"
         opts[:category] = config.first if config.is_a?(Array)
+        opts[:date] = @date if @date
       when "rss"
         opts[:feeds] = config.is_a?(Array) ? config : []
       when "hackernews"

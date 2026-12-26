@@ -588,6 +588,35 @@ class TestGenerateCommand < Minitest::Test
     assert_equal [RECENT, RECENT], calls.map { |kw| kw[:recent_episodes] }
   end
 
+  def test_run_date_reaches_topic_research_and_script_steps
+    history = recent_history(RECENT)
+    history.define_singleton_method(:recent_topics_summary) { nil }
+    history.define_singleton_method(:recent_urls) { Set.new }
+    cmd = script_step_command(history)
+    config = cmd.instance_variable_get(:@config)
+    config.define_singleton_method(:sources) { { "exa" => true } }
+    kwargs = Hash.new { |h, k| h[k] = [] }
+    topic_agent = Struct.new(:generate, :hn_queries).new(["Topic"], {})
+    manager = Object.new.tap { |m| m.define_singleton_method(:research) { |ts| ts.map { |t| { topic: t, findings: [{ url: "https://e.x/1" }] } } } }
+    script_agent = Object.new.tap { |a| a.define_singleton_method(:generate) { |_data| { title: "T", segments: [] } } }
+
+    TopicAgent.stub(:new, ->(**kw) { (kwargs[:topic] << kw) && topic_agent }) do
+      SourceManager.stub(:new, ->(**kw) { (kwargs[:research] << kw) && manager }) do
+        ScriptAgent.stub(:new, ->(**kw) { (kwargs[:script] << kw) && script_agent }) do
+          topics = cmd.send(:generate_topics)
+          data = cmd.send(:research_topics, topics)
+          cmd.send(:generate_script, topics, data, [])
+          cmd.send(:regenerate_script_with_feedback, data, [], "- fix")
+        end
+      end
+    end
+
+    run_date = Date.new(2026, 12, 25)
+    assert_equal [run_date], kwargs[:topic].map { |kw| kw[:date] }
+    assert_equal [run_date], kwargs[:research].map { |kw| kw[:date] }
+    assert_equal [run_date, run_date], kwargs[:script].map { |kw| kw[:date] }
+  end
+
   def test_recent_script_summaries_unreadable_history_is_a_warning_not_a_failure
     history = Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |*| raise Psych::SyntaxError.new("h", 1, 1, 0, "bad", "ctx") } }
     cmd = script_step_command(history)

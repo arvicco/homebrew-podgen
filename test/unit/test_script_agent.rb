@@ -227,6 +227,14 @@ class TestScriptAgent < Minitest::Test
     assert_includes base, "14.4 characters per second"
   end
 
+  def test_build_system_prompt_uses_given_run_date
+    agent = ScriptAgent.new(guidelines: "G", script_path: @script_path, date: Date.new(2026, 3, 4))
+
+    base = agent.send(:build_system_prompt).first[:text]
+
+    assert_includes base, "today's date is 2026-03-04 (Wednesday)"
+  end
+
   def test_build_system_prompt_without_target_length_has_no_budget
     base = build_agent.send(:build_system_prompt).first[:text]
 

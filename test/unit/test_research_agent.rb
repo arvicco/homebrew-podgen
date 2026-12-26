@@ -143,6 +143,18 @@ class TestResearchAgent < Minitest::Test
     assert_empty results
   end
 
+  def test_research_searches_the_week_before_the_given_run_date
+    agent = ResearchAgent.new(date: Date.new(2026, 3, 4))
+    params = nil
+    client = Object.new
+    client.define_singleton_method(:search) { |_q, **kw| (params = kw) && MockSearchResult.new([]) }
+    agent.instance_variable_set(:@client, client)
+
+    agent.research(["topic"])
+
+    assert_equal "2026-02-25", params[:start_published_date]
+  end
+
   def test_initialization_sets_results_per_topic
     agent = ResearchAgent.new(results_per_topic: 10)
     assert_equal 10, agent.instance_variable_get(:@results_per_topic)
