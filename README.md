@@ -1966,7 +1966,8 @@ podgen/
 ## Development
 
 ```bash
-bundle exec rake gate      # pre-commit gate: syntax + lint (standardrb; new files only — see .standard_todo.yml) + unit + offline integration
+bundle exec rake gate      # pre-commit gate: syntax + lint (standardrb; new files only — see .standard_todo.yml) + unit + offline integration + browser (headless Chrome; skipped with a warning when no Chrome is found, required in CI)
+bundle exec rake test:browser  # site page behaviour (vocabulary tooltips) in headless Chrome
 bundle exec rake test      # full suite (API-keyed tiers run only with keys present)
 bundle exec rake test:unit # fast tier only
 bundle exec rake health    # probe every registered external endpoint (network; see lib/source_registry.rb)

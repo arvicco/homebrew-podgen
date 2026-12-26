@@ -51,6 +51,24 @@ namespace :test do
     t.libs << "test"
     t.test_files = FileList["test/browser/*test*.rb"]
   end
+
+  # P34-12: the browser tier (headless Chrome through cuprite) in the gate.
+  # Chrome is found the way the driver finds it (BROWSER_PATH, then
+  # ferrum's default paths). Without it the tier is skipped with a loud
+  # line, or fails the gate when PODGEN_REQUIRE_BROWSER is set (CI).
+  task :browser_if_available do
+    require "ferrum"
+    chrome = ENV["BROWSER_PATH"] || Ferrum::Browser::Options::Chrome.options.detect_path
+    if chrome && File.executable?(chrome)
+      Rake::Task["test:browser"].invoke
+    elsif ENV["PODGEN_REQUIRE_BROWSER"]
+      abort "Browser tier required (PODGEN_REQUIRE_BROWSER) but no Chrome was found"
+    else
+      warn "=" * 72
+      warn "BROWSER TIER SKIPPED: no Chrome found; test/browser/ did not run"
+      warn "=" * 72
+    end
+  end
 end
 
 desc "Probe every registered external endpoint (network; owner-run, never in the gate)"
@@ -87,7 +105,7 @@ namespace :fixtures do
   end
 end
 
-desc "Pre-commit gate: syntax + warnings + unit + offline integration (all green or no commit)"
+desc "Pre-commit gate: syntax + warnings + unit + offline integration + browser (all green or no commit)"
 task :gate do
   require_relative "lib/syntax_check"
   sources = FileList["lib/**/*.rb", "test/**/*.rb", "bin/podgen", "bin/tell", "Rakefile"]
@@ -99,6 +117,7 @@ task :gate do
   sh "bundle exec standardrb"
   Rake::Task["test:unit"].invoke
   Rake::Task["test:integration_offline"].invoke
+  Rake::Task["test:browser_if_available"].invoke
 end
 
 task default: :test
