@@ -128,7 +128,7 @@ module Tell
       end
 
       def run(text, voice)
-        stdout, _, status = Open3.capture3("espeak-ng", "-q", "--ipa", "-v", voice, text)
+        stdout, _, status = Open3.capture3("espeak-ng", "-q", "--ipa", "-v", voice, "--", text)
         return nil unless status.success?
 
         output = stdout.strip

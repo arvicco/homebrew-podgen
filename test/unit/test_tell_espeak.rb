@@ -150,6 +150,22 @@ class TestTellEspeak < Minitest::Test
     assert_nil Tell::Espeak.ipa("hello", lang: "ja")
   end
 
+  def test_ipa_text_starting_with_dash_is_passed_after_double_dash
+    calls = []
+    status = Struct.new(:success?).new(true)
+    fake = lambda do |*argv|
+      calls << argv
+      ["fiks", "", status]
+    end
+    Tell::Espeak.stub(:supports?, true) do
+      Open3.stub(:capture3, fake) do
+        Tell::Espeak.ipa("-fX", lang: "it")
+      end
+    end
+    assert_equal 1, calls.size
+    assert_equal ["--", "-fX"], calls.first.last(2)
+  end
+
   # --- ipa_words (word-level) ---
 
   def test_ipa_words_single_word
