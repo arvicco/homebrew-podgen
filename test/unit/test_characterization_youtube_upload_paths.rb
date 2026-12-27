@@ -714,7 +714,7 @@ class TestCharacterizationYouTubeUploadPaths < Minitest::Test
       SubtitleReconciliationRunner::Result.new(status: reconcile_status, message: "stub #{reconcile_status}")
     }
     manager = Object.new
-    manager.define_singleton_method(:transcribe) do |_path|
+    manager.define_singleton_method(:transcribe) do |_path, **|
       calls << [:transcribe]
       raise "stt down" if transcribe_fail
       {segments: [{start: 0.0, end: 1.0, text: "stt"}]}

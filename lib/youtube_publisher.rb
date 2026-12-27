@@ -225,7 +225,8 @@ class YouTubePublisher
     end
 
     title, description = episode_metadata(ep, metadata)
-    srt_path = prepare_subtitles(ep, timestamps_authoritative: timestamps_authoritative)
+    srt_path = prepare_subtitles(ep, timestamps_authoritative: timestamps_authoritative,
+      context: {title: title, description: description})
 
     video_error = ensure_video(ep, cover_path, video_path)
     if video_error
@@ -346,7 +347,8 @@ class YouTubePublisher
     if run_post_upload_steps(active_uploader, ep[:video_id], base, ep[:owed], finishing: true) == :video_gone
       return EpisodeResult.new(status: :video_gone, base: base, video_id: ep[:video_id], attempted: false)
     end
-    say "  ✓ #{base} → https://youtu.be/#{ep[:video_id]}"
+    # stderr, like the dropped and failed outcomes: the quiet batch log keeps the trace (P34-8)
+    say_err "  ✓ #{base}: owed steps finished (#{ep[:owed].join(", ")}) → https://youtu.be/#{ep[:video_id]}"
     EpisodeResult.new(status: :finished, base: base, video_id: ep[:video_id], attempted: false)
   rescue => e # skippable per-episode: the steps stay owed; a quota stop still stops the batch
     say_err "  ✗ #{base} pending steps failed: #{e.class}: #{e.message}"
@@ -397,11 +399,11 @@ class YouTubePublisher
     [title, description]
   end
 
-  def prepare_subtitles(ep, timestamps_authoritative: false)
+  def prepare_subtitles(ep, timestamps_authoritative: false, context: nil)
     episodes_dir = @config.episodes_dir
     ts_path = File.join(episodes_dir, "#{ep[:base_name]}_timestamps.json")
     unless timestamps_authoritative
-      retranscribe_for_timestamps(ep[:mp3_path], ts_path, ep[:base_name]) unless File.exist?(ts_path)
+      retranscribe_for_timestamps(ep[:mp3_path], ts_path, ep[:base_name], context: context) unless File.exist?(ts_path)
       reconcile_subtitles_if_needed(ts_path, ep[:transcript_path]) if File.exist?(ts_path)
     end
     srt_path = File.join(episodes_dir, "#{ep[:base_name]}.srt")
@@ -455,7 +457,7 @@ class YouTubePublisher
     end
   end
 
-  def retranscribe_for_timestamps(mp3_path, ts_path, base_name)
+  def retranscribe_for_timestamps(mp3_path, ts_path, base_name, context: nil)
     language = @config.transcription_language
     unless language
       puts "  ⚠ #{base_name}: no transcription language configured, skipping subtitles" unless quiet?
@@ -478,7 +480,8 @@ class YouTubePublisher
       language: language,
       target_language: @config.target_language
     )
-    result = manager.transcribe(mp3_path)
+    result = manager.transcribe(mp3_path, context: context)
+    keep_engine_record(result, engine_code, base_name)
     segments, engine_code = TimestampPersister.extract_segments(result, engine_codes: [engine_code], language: language)
 
     if segments && !segments.empty?
@@ -493,6 +496,15 @@ class YouTubePublisher
     end
   rescue => e # skippable: video uploads without subtitles; regen can add them later
     say_err "  ⚠ #{base_name}: retranscription failed (#{e.class}: #{e.message}), uploading without subtitles"
+  end
+
+  # The re-transcription joins the episode's engine record (P34-1), beside
+  # the engines of the generate run; a failed write never costs the subtitles.
+  def keep_engine_record(result, engine_code, base_name)
+    path = Transcription::EngineTranscripts.path(@config.episodes_dir, base_name)
+    Transcription::EngineTranscripts.write(path, Transcription::EngineTranscripts.record(result, [engine_code]), merge: true)
+  rescue => e # skippable: the record is for measurement; subtitles go on without it
+    say_err "  ⚠ #{base_name}: engine transcript not kept (#{e.class}: #{e.message})"
   end
 
   def pick_timestamp_engine

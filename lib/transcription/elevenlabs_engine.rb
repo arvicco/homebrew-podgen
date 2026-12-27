@@ -13,7 +13,7 @@ module Transcription
     def initialize(language: "sl", logger: nil)
       super
       @api_key = ENV.fetch("ELEVENLABS_API_KEY") { raise "ELEVENLABS_API_KEY not set" }
-      @model = ENV.fetch("ELEVENLABS_SCRIBE_MODEL", "scribe_v2")
+      @model = ENV.fetch("ELEVENLABS_SCRIBE_MODEL", "scribe_v3")
     end
 
     def engine_name

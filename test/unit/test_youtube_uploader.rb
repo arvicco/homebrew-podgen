@@ -185,6 +185,91 @@ class TestYouTubeUploader < Minitest::Test
     FileUtils.rm_rf(dir) if dir
   end
 
+  # P34-7: a renewal while the stored token still refreshes. Without force
+  # the valid token is used as is and the consent page never opens.
+  # The real token store throughout: the old grant is replaced only by the
+  # exchange's own write, never deleted ahead of it.
+  def test_authorize_force_consent_with_valid_token_runs_consent_and_records_time
+    consented = 0
+    consent = ->(_a) {
+      consented += 1
+      ["code", "http://127.0.0.1:1"]
+    }
+    exchanged = []
+    exchange = lambda do |store, **kw|
+      exchanged << kw
+      store.store("default", NEW_GRANT)
+      :fresh
+    end
+
+    forced_renewal(consent: consent, exchange: exchange) do |run, token_file|
+      run.call
+
+      assert_equal 1, consented, "the consent runs although the token is valid"
+      assert_equal "code", exchanged.first[:code]
+      assert_equal NEW_GRANT, YouTubeUploader::PrivateFileTokenStore.new(file: token_file).load("default"),
+        "the new grant replaces the old one"
+      assert_in_delta Time.now, YouTubeConsent.time(token_file), 60, "the consent time is rewritten"
+    end
+  end
+
+  # P34-7: a renewal that does not complete leaves the still-valid grant and
+  # its consent record exactly as they were.
+  def test_authorize_force_consent_abandoned_without_a_code_keeps_token_and_record
+    forced_renewal(consent: ->(_a) { [nil, "http://127.0.0.1:1"] }) do |run, token_file|
+      before = renewal_files(token_file)
+      assert_raises(RuntimeError) { run.call }
+      assert_equal before, renewal_files(token_file)
+    end
+  end
+
+  def test_authorize_force_consent_interrupted_keeps_token_and_record
+    forced_renewal(consent: ->(_a) { raise Interrupt }) do |run, token_file|
+      before = renewal_files(token_file)
+      assert_raises(Interrupt) { run.call }
+      assert_equal before, renewal_files(token_file)
+    end
+  end
+
+  def test_authorize_force_consent_failed_exchange_keeps_token_and_record
+    exchange = ->(_store, **) { raise Signet::AuthorizationError, "invalid_grant" }
+    forced_renewal(consent: ->(_a) { ["code", "http://127.0.0.1:1"] }, exchange: exchange) do |run, token_file|
+      before = renewal_files(token_file)
+      assert_raises(Signet::AuthorizationError) { run.call }
+      assert_equal before, renewal_files(token_file)
+    end
+  end
+
+  def test_authorize_force_consent_without_terminal_refuses_and_keeps_the_token
+    dir = Dir.mktmpdir("podgen_yt_token")
+    token_file = File.join(dir, "youtube_token.json")
+    File.write(token_file, "{}\n")
+    at = Time.now - (6 * 86_400)
+    YouTubeConsent.record!(token_file, at)
+    valid = Object.new
+    valid.define_singleton_method(:expired?) { false }
+    authorizer = Object.new
+    authorizer.define_singleton_method(:get_credentials) { |_| valid }
+    store = Object.new
+    store.define_singleton_method(:delete) { |_| flunk "a refused renewal must keep the token" }
+    consent = Object.new
+    consent.define_singleton_method(:interactive?) { false }
+    consent.define_singleton_method(:call) { |_| flunk "consent must not run without a terminal" }
+    uploader = YouTubeUploader.new(consent: consent, token_file: token_file)
+
+    with_youtube_env do
+      Google::Auth::UserAuthorizer.stub(:new, authorizer) do
+        Google::Auth::Stores::FileTokenStore.stub(:new, store) do
+          assert_raises(YouTubeUploader::NotInteractive) { uploader.authorize!(force: true) }
+        end
+      end
+    end
+
+    assert_equal at.to_i, YouTubeConsent.time(token_file).to_i, "the consent record is untouched"
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   def test_authorize_rejected_grant_clears_the_consent_time
     _store, _logs = refresh_failing_with(Signet::AuthorizationError.new("invalid_grant"), interactive: false,
       consent_at: Time.now - 86_400) do |run, token_file|
@@ -579,6 +664,44 @@ class TestYouTubeUploader < Minitest::Test
 
     def initialize = @deleted = []
     def delete(id) = @deleted << id
+  end
+
+  OLD_GRANT = JSON.generate(client_id: "test-id", access_token: "a0", refresh_token: "r-old")
+  NEW_GRANT = JSON.generate(client_id: "test-id", access_token: "a1", refresh_token: "r-new")
+
+  # authorize!(force: true) over a real PrivateFileTokenStore holding
+  # OLD_GRANT and a consent record six days old; the stored credentials are
+  # valid. exchange stands in for the code exchange (it gets the store).
+  # Yields [runner, token_file].
+  def forced_renewal(consent:, exchange: ->(_store, **) { :fresh })
+    dir = Dir.mktmpdir("podgen_yt_token")
+    token_file = File.join(dir, "youtube_token.json")
+    YouTubeUploader::PrivateFileTokenStore.new(file: token_file).store("default", OLD_GRANT)
+    YouTubeConsent.record!(token_file, Time.now - (6 * 86_400))
+    valid = Object.new
+    valid.define_singleton_method(:expired?) { false }
+    store = nil
+    authorizer = Object.new
+    authorizer.define_singleton_method(:get_credentials) { |_| valid }
+    authorizer.define_singleton_method(:get_and_store_credentials_from_code) { |**kw| exchange.call(store, **kw) }
+    build = lambda do |_client, _scope, token_store|
+      store = token_store
+      authorizer
+    end
+    uploader = YouTubeUploader.new(consent: consent, token_file: token_file)
+
+    with_youtube_env do
+      Google::Auth::UserAuthorizer.stub(:new, build) do
+        yield(-> { uploader.authorize!(force: true) }, token_file)
+      end
+    end
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  # The bytes of the token file and of its consent record (nil when gone).
+  def renewal_files(token_file)
+    [token_file, YouTubeConsent.path(token_file)].map { |f| File.exist?(f) ? File.binread(f) : nil }
   end
 
   def with_youtube_env

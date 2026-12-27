@@ -5,9 +5,10 @@ require "transcription/engine_manager"
 
 # Mock engine that returns configurable results
 class MockTranscriptionEngine
-  attr_reader :transcribe_called
+  attr_reader :transcribe_called, :model
 
-  def initialize(result: nil, error: nil, delay: 0)
+  def initialize(result: nil, error: nil, delay: 0, model: nil)
+    @model = model
     @result = result
     @error = error
     @delay = delay
@@ -24,7 +25,7 @@ end
 
 # Mock reconciler
 class MockReconciler
-  attr_reader :reconcile_called, :cleanup_called, :last_texts
+  attr_reader :reconcile_called, :cleanup_called, :last_texts, :last_context
 
   def initialize(reconcile_result: "reconciled text", cleanup_result: "cleaned text", reconcile_error: nil, cleanup_error: nil)
     @reconcile_result = reconcile_result
@@ -35,15 +36,17 @@ class MockReconciler
     @cleanup_called = false
   end
 
-  def reconcile(texts)
+  def reconcile(texts, context: nil)
     @reconcile_called = true
     @last_texts = texts
+    @last_context = context
     raise @reconcile_error if @reconcile_error
     @reconcile_result
   end
 
-  def cleanup(text, captions: nil)
+  def cleanup(text, captions: nil, context: nil)
     @cleanup_called = true
+    @last_context = context
     raise @cleanup_error if @cleanup_error
     @cleanup_result
   end
@@ -154,6 +157,99 @@ class TestEngineManager < Minitest::Test
     refute mock_elab.transcribe_called
     assert_equal "elab text", output[:text]
     assert_equal "cleaned", output[:cleaned]
+  end
+
+  # P34-1: the model id of every engine asked comes from the engine itself.
+  def test_comparison_mode_result_names_each_engine_model
+    manager = build_manager(%w[open elab groq])
+    stub_engine(manager, "open", MockTranscriptionEngine.new(result: { text: "o" }, model: "model-o"))
+    stub_engine(manager, "elab", MockTranscriptionEngine.new(error: RuntimeError.new("down"), model: "model-e"))
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g" }, model: "model-g"))
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    assert_equal({ "open" => "model-o", "elab" => "model-e", "groq" => "model-g" }, output[:models])
+  end
+
+  def test_comparison_mode_precomputed_engine_model_is_named_without_a_request
+    mock_elab = MockTranscriptionEngine.new(result: { text: "second request" }, model: "model-e")
+    manager = Transcription::EngineManager.new(engine_codes: %w[elab groq], language: "sl",
+      precomputed: { "elab" => { text: "elab text", segments: [] } })
+    stub_engine(manager, "elab", mock_elab)
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g" }, model: "model-g"))
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    refute mock_elab.transcribe_called
+    assert_equal({ "elab" => "model-e", "groq" => "model-g" }, output[:models])
+  end
+
+  # A held result whose engine cannot be built (no key) still stands; the
+  # record names no model for it.
+  def test_comparison_mode_held_result_with_unbuildable_engine_keeps_text_and_nil_model
+    manager = Transcription::EngineManager.new(engine_codes: %w[elab groq], language: "sl",
+      precomputed: { "elab" => { text: "elab text", segments: [] } })
+    groq = MockTranscriptionEngine.new(result: { text: "g" }, model: "model-g")
+    manager.define_singleton_method(:build_engine) do |code|
+      raise ArgumentError, "no key for #{code}" if code == "elab"
+
+      groq
+    end
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    assert_equal "elab text", output[:all]["elab"][:text]
+    assert_equal({ "elab" => nil, "groq" => "model-g" }, output[:models])
+    assert_empty output[:errors]
+  end
+
+  def test_single_engine_result_names_its_model
+    manager = build_manager(["groq"])
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g", segments: [] }, model: "model-g"))
+    stub_reconciler(manager, MockReconciler.new)
+
+    output = manager.transcribe("/fake.mp3")
+
+    assert_equal({ "groq" => "model-g" }, output[:models])
+  end
+
+  # P34-4: the episode's title and description reach the merge.
+  def test_comparison_mode_passes_context_to_reconcile
+    manager = build_manager(%w[open groq])
+    stub_engine(manager, "open", MockTranscriptionEngine.new(result: { text: "o" }))
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g" }))
+    reconciler = MockReconciler.new
+    stub_reconciler(manager, reconciler)
+
+    manager.transcribe("/fake.mp3", context: { title: "T", description: "D" })
+
+    assert_equal({ title: "T", description: "D" }, reconciler.last_context)
+  end
+
+  def test_single_engine_passes_context_to_cleanup
+    manager = build_manager(["groq"])
+    stub_engine(manager, "groq", MockTranscriptionEngine.new(result: { text: "g", segments: [] }))
+    reconciler = MockReconciler.new
+    stub_reconciler(manager, reconciler)
+
+    manager.transcribe("/fake.mp3", context: { title: "T", description: "D" })
+
+    assert_equal({ title: "T", description: "D" }, reconciler.last_context)
+  end
+
+  def test_real_engines_expose_their_configured_model
+    saved = ENV.to_h.slice("OPENAI_API_KEY", "GROQ_API_KEY", "ELEVENLABS_API_KEY")
+    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { ENV[it] ||= "test-key" }
+
+    models = Transcription::EngineManager::REGISTRY.transform_values { it.new(language: "sl").model }
+
+    assert_equal %w[open elab groq], models.keys
+    assert(models.values.all? { it.is_a?(String) && !it.empty? }, models.inspect)
+  ensure
+    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { |k| saved.key?(k) ? ENV[k] = saved[k] : ENV.delete(k) }
   end
 
   def test_comparison_mode_falls_back_when_primary_fails
@@ -268,7 +364,7 @@ class TestEngineManager < Minitest::Test
     cleanup_called_with_captions = nil
 
     mock_reconciler = Object.new
-    mock_reconciler.define_singleton_method(:cleanup) do |text, captions: nil|
+    mock_reconciler.define_singleton_method(:cleanup) do |text, captions: nil, context: nil|
       cleanup_called_with_captions = captions
       "cleaned"
     end

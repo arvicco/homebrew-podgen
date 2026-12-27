@@ -145,6 +145,28 @@ class TestRegenCommand < Minitest::Test
     end
   end
 
+  # P34-10 (8): a failure names its exception class, like the srt step.
+  def test_video_failure_names_the_error_class
+    write_episode_files("mypod-2026-05-16")
+    fake_result = VideoBuilder::Result.new(status: :failed, message: "ffmpeg exited 1", error_class: "RuntimeError")
+    VideoBuilder.stub(:build, ->(**) { fake_result }) do
+      _, err = capture_io { @code = PodgenCLI::RegenCommand.new(["mypod", "2026-05-16", "--video"], {verbosity: :normal}).run }
+      assert_equal 1, @code
+      assert_includes err, "  ✗ mypod-2026-05-16: video step failed (RuntimeError: ffmpeg exited 1)\n"
+    end
+  end
+
+  def test_reconcile_failure_names_the_error_class
+    write_episode_files("mypod-2026-05-16")
+    fake_result = SubtitleReconciliationRunner::Result.new(status: :failed, message: "timeout", error_class: "Net::ReadTimeout")
+    SubtitleReconciliationRunner.stub(:run, ->(**) { fake_result }) do
+      SubtitleGenerator.stub(:generate_srt, ->(_, _) { true }) do
+        _, err = capture_io { PodgenCLI::RegenCommand.new(["mypod", "2026-05-16", "--reconcile"], {verbosity: :normal}).run }
+        assert_includes err, "  ✗ mypod-2026-05-16: reconcile failed (Net::ReadTimeout: timeout)\n"
+      end
+    end
+  end
+
   # ── --all path ─────────────────────────────────────────────────────
 
   def test_all_runs_three_steps_in_order

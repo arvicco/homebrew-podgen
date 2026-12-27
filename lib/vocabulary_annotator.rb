@@ -27,6 +27,12 @@ class VocabularyAnnotator
   REEXPOSURE_SHARE = 0.25
   PHRASE_BOUNDARY = /(?<=[.!?,;:—–\n])/
 
+  # Raised by annotate(require_classified: true) when the classify step
+  # failed (an answer without an array or without one well-formed entry,
+  # nothing salvaged, or a second refusal; chunked: a failed chunk and no
+  # chunk with entries), so a caller holding a stored section keeps it. A parsed empty array is a result, not a failure.
+  class EmptyClassification < RuntimeError; end
+
   def initialize(api_key, model: nil, logger: nil)
     @logger = logger
     @client = Anthropic::Client.new(api_key: api_key, timeout: AnthropicClient::REQUEST_TIMEOUT)
@@ -39,10 +45,12 @@ class VocabularyAnnotator
   # cache: a VocabCache — cached lemmas skip the enrichment call (per target
   # language); new enrichments are stored and the cache saved once.
   # episode: the basename recorded as a new cache entry's first_seen.
+  # require_classified: a failed classify raises EmptyClassification instead
+  # of returning an empty section.
   # ledger: a VocabLedger — lemmas it does not allow (spaced re-exposure) are
   # dropped, except include_words.
   def annotate(text, language:, cutoff:, known_lemmas: Set.new, max: nil, filters: {}, include_words: Set.new, target_language: "English", target_languages: nil,
-    cache: nil, episode: nil, ledger: nil)
+    cache: nil, episode: nil, ledger: nil, require_classified: false)
     cutoff = cutoff.upcase
     unless CEFR_LEVELS.include?(cutoff)
       raise ArgumentError, "Invalid CEFR level: #{cutoff}. Must be one of: #{CEFR_LEVELS.join(', ')}"
@@ -73,6 +81,11 @@ class VocabularyAnnotator
     includes = include_words.map { it.to_s.downcase }
     exempt_words = (key_terms + includes).uniq
     entries = classify_words(text, language, cutoff, filters, exempt_words, includes: includes)
+    if entries.nil?
+      raise EmptyClassification, "vocabulary classification failed; no words" if require_classified
+
+      entries = []
+    end
     entries = sanitize_script(entries, language)
     entries = dedup_by_lemma(entries, exempt_words.to_set)
     mark_key_entries!(entries, key_terms)
@@ -172,6 +185,8 @@ class VocabularyAnnotator
   # hitting max_tokens on the response. ~4000 chars ≈ ~1000 tokens input.
   CHUNK_THRESHOLD = 4000
 
+  # Returns the entries, or nil when classification failed (no answer to
+  # parse) — distinct from a parsed answer with no entries ([]).
   def classify_words(text, language, cutoff, filters = {}, key_terms = [], includes: [])
     if text.length > CHUNK_THRESHOLD
       return classify_chunked(text, language, cutoff, filters, key_terms, includes: includes)
@@ -193,12 +208,14 @@ class VocabularyAnnotator
     rescue AnthropicClient::RefusalError
       log_warning("vocabulary classification refused#{" " + part if part}; " \
         "its words are missing from the section")
-      []
+      nil
     end
   end
 
-  # A chunk whose answer salvages nothing is a counted warning while another
-  # chunk returned entries; when none did, its parse error is raised.
+  # A failed chunk is a counted warning only beside a chunk that returned
+  # entries. With a failed chunk and no entries at all the result is a
+  # failure: a parse error is raised, else nil. [] only when every chunk
+  # parsed.
   def classify_chunked(text, language, cutoff, filters, key_terms = [], includes: [])
     chunks = split_into_chunks(text)
     return classify_or_skip(text, language, cutoff, filters, key_terms, includes: includes) if chunks.length < 2
@@ -213,7 +230,12 @@ class VocabularyAnnotator
     end
     results = threads.map(&:value)
     failed = results.each_index.select { results[it].is_a?(JSON::ParserError) }
-    raise results[failed.first] if failed.any? && results.none? { it.is_a?(Array) && !it.empty? }
+    if results.none? { it.is_a?(Array) && !it.empty? }
+      return [] if results.all?(Array)
+      raise results[failed.first] if failed.any?
+
+      return nil
+    end
 
     failed.each do |i|
       log_warning("Classification response malformed for chunk #{i + 1} of #{chunks.length} " \
@@ -266,9 +288,15 @@ class VocabularyAnnotator
         log_warning("Classification response held no JSON array; no vocabulary for this text") unless json_str
       end
 
-      return [] unless json_str
+      return nil unless json_str
 
       entries = parse_salvaging(json_str, raw, "Classification", raise_if_empty: true)
+
+      # A non-empty answer with no well-formed entry is broken, not empty.
+      if entries.any? && entries.none? { well_formed_entry?(it) }
+        log_warning("Classification response held no well-formed entry; no vocabulary for this text")
+        return nil
+      end
 
       # Validate and normalize entries
       entries.select { |e| valid_entry?(e, cutoff, key_terms) }
@@ -800,10 +828,12 @@ class VocabularyAnnotator
   end
 
   # key_terms: candidates (loop call 4) bypass the cutoff.
+  def well_formed_entry?(entry)
+    entry.is_a?(Hash) && entry[:word] && entry[:lemma] && CEFR_LEVELS.include?(entry[:level])
+  end
+
   def valid_entry?(entry, cutoff, key_terms = [])
-    return false unless entry.is_a?(Hash)
-    return false unless entry[:word] && entry[:lemma] && entry[:level]
-    return false unless CEFR_LEVELS.include?(entry[:level])
+    return false unless well_formed_entry?(entry)
     return true if key_terms.include?(entry[:word].to_s.downcase) || key_terms.include?(entry[:lemma].to_s.downcase)
 
     cutoff_idx = CEFR_LEVELS.index(cutoff)

@@ -125,6 +125,8 @@ class TestVoiceCommand < Minitest::Test
         { title: "T", segments: [{ name: "S", text: "x" }], sources: [] })
       File.write(File.join(config.episodes_dir, "#{b}_script.md"), "# T\n\nx.")
     end
+    # P34-10: a voicing whose history entry cannot be written fails the run.
+    File.write(config.history_path, [{"date" => "2026-04-29", "title" => "T", "basename" => "mypod-2026-04-29"}].to_yaml)
     voiced = []
     fake_voicer = Object.new
     fake_voicer.define_singleton_method(:voice) { |output_path:, lang_code:, **| voiced << [File.basename(output_path), lang_code] }
@@ -186,7 +188,80 @@ class TestVoiceCommand < Minitest::Test
     assert_equal 61.0, entry.dig("languages", "en", "duration")
   end
 
+  # --- P34-10 (5): the history write is part of the result ---
+
+  def test_run_history_write_failure_after_voicing_is_a_counted_failure
+    config, base = voiced_episode_podcast
+    File.write(config.history_path, [{"date" => "2026-04-28", "title" => "Other", "basename" => "mypod-2026-04-28"}].to_yaml)
+
+    code, log = run_voice_with_fake_voicer(config, base)
+
+    assert_equal 1, code
+    assert_match(/ERROR History not updated \(mypod-2026-04-29\/en\): RuntimeError: No history entry/, log)
+  end
+
+  # Older history entries carry no basename: the episode at each same-day
+  # position is found the way rename! finds it, and the run succeeds.
+  def test_run_positional_history_entries_record_the_language_and_exit_zero
+    config, _base = voiced_episode_podcast
+    %w[mypod-2026-04-29a mypod-2026-04-29b].each do |b|
+      ScriptArtifact.write(File.join(config.episodes_dir, "#{b}_script.json"),
+        {title: "T", segments: [{name: "S", text: "x"}], sources: []})
+      File.write(File.join(config.episodes_dir, "#{b}_script.md"), "# T\n\nx.")
+    end
+    File.write(config.history_path, %w[First Second Third].map { |t|
+      {"date" => "2026-04-29", "title" => t, "topics" => [], "urls" => []}
+    }.to_yaml)
+
+    code, log = run_voice_with_fake_voicer(config, nil)
+
+    assert_equal 0, code, log
+    saved = YAML.load_file(config.history_path)
+    assert_equal [61.0, 61.0, 61.0], saved.map { |e| e.dig("languages", "en", "duration") }
+    assert(saved.none? { |e| e.key?("basename") })
+  end
+
+  def test_run_unreadable_history_refuses_before_any_voicing
+    config, base = voiced_episode_podcast
+    File.write(config.history_path, "---\n")
+
+    voiced = false
+    code = nil
+    _out, err = capture_io do
+      Voicer.stub(:new, ->(**) { voiced = true }) do
+        code = PodgenCLI::VoiceCommand.new(["--date", "2026-04-29", "--lang", "en", "--force", "mypod"], {verbosity: :quiet}).run
+      end
+    end
+
+    assert_equal 1, code
+    refute voiced, "no TTS is paid for an episode whose history cannot be written"
+    assert_includes err, "exists but is empty"
+    assert_includes File.read(config.history_path), "---", "the file is left as it was"
+    assert_equal "mypod-2026-04-29", base
+  end
+
   private
+
+  def voiced_episode_podcast
+    config = setup_fake_podcast("mypod", languages: %w[en it])
+    base = "mypod-2026-04-29"
+    ScriptArtifact.write(File.join(config.episodes_dir, "#{base}_script.json"),
+      {title: "T", segments: [{name: "S", text: "x"}], sources: []})
+    File.write(File.join(config.episodes_dir, "#{base}_script.md"), "# T\n\nx.")
+    [config, base]
+  end
+
+  def run_voice_with_fake_voicer(config, _base)
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| nil }
+    code = nil
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      AudioAssembler.stub(:probe_duration, 61.0) do
+        capture_io { code = PodgenCLI::VoiceCommand.new(["--date", "2026-04-29", "--lang", "en", "--force", "mypod"], {verbosity: :quiet}).run }
+      end
+    end
+    [code, File.read(config.log_path(Date.new(2026, 4, 29)))]
+  end
 
   def setup_fake_podcast(name, languages: nil)
     require "podcast_config"

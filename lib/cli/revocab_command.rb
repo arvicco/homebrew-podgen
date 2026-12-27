@@ -191,7 +191,9 @@ module PodgenCLI
       # Strip bold markers from previous annotation
       body = strip_bold_markers(parsed.body)
 
-      # Re-annotate
+      # Re-annotate. Over a stored section a failed classify fails this file
+      # (rescued below) instead of rewriting it without the section; a
+      # parsed answer with no entries clears the section.
       marked_body, vocabulary_md = annotator.annotate(
         body,
         language: language,
@@ -203,7 +205,8 @@ module PodgenCLI
         target_languages: target_languages,
         ledger: ledger,
         cache: cache,
-        episode: episode
+        episode: episode,
+        require_classified: !parsed.vocabulary.to_s.strip.empty?
       )
 
       # Rewrite transcript file

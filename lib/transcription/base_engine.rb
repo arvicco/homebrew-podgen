@@ -36,6 +36,9 @@ module Transcription
     RETRYABLE_ERRORS = [RetriableApiError, Net::OpenTimeout, Net::ReadTimeout, Errno::ETIMEDOUT,
       OpenSSL::SSL::SSLError, EOFError, Net::WriteTimeout, Errno::EHOSTUNREACH, Errno::ENETUNREACH].freeze
 
+    # The model id each engine sets from its ENV default (P34-1).
+    attr_reader :model
+
     def initialize(language: "sl", logger: nil)
       @language = language
       @logger = logger

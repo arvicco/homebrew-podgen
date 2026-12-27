@@ -26,23 +26,51 @@ for arg in "$@"; do
   esac
 done
 
-# Load .env files safely (handles unquoted values with spaces, unlike source)
-load_env() {
-  local file="$1"
+# P34-9: podgen loads its .env files itself (dotenv in bin/podgen and
+# PodcastConfig), so nothing is exported here: dotenv never overrides a set
+# variable, and an exported raw line kept its quotes and comment. Only the
+# Telegram keys the alerts below use are read, into shell variables, the way
+# dotenv reads them: surrounding quotes dropped, an unquoted value cut at `#`.
+TELEGRAM_KEY_RE='^[[:space:]]*(export[[:space:]]+)?(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)[[:space:]]*=[[:space:]]*(.*)$'
+QUOTED_RE="^'([^']*)'|^\"([^\"]*)\""
+read_telegram_env() {
+  local file="$1" line key value
   [ -f "$file" ] || return
   while IFS= read -r line || [ -n "$line" ]; do
-    # Skip comments and blank lines
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
-    [[ -z "$line" ]] && continue
-    # Only process KEY=VALUE lines
-    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*) ]] || continue
-    export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+    [[ "$line" =~ $TELEGRAM_KEY_RE ]] || continue
+    key="${BASH_REMATCH[2]}"
+    value="${BASH_REMATCH[3]}"
+    if [[ "$value" =~ $QUOTED_RE ]]; then
+      value="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+    else
+      value="${value%%#*}"
+      value="${value%"${value##*[![:space:]]}"}"
+    fi
+    printf -v "$key" '%s' "$value"
   done < "$file"
 }
 
-# Load root .env, then per-podcast .env (overrides), matching Ruby load order
-load_env "$PROJECT_DIR/.env"
-load_env "$PROJECT_DIR/podcasts/$PODCAST_NAME/.env"
+# Root .env, then the podcast's .env (overrides), matching Ruby load order
+read_telegram_env "$PROJECT_DIR/.env"
+read_telegram_env "$PROJECT_DIR/podcasts/$PODCAST_NAME/.env"
+
+# P34-9: hold output/<podcast>/job.lock (ProductionRun::JOB_LOCK) for the
+# job's lifetime — generate AND the publish after it — so the dev-loop's
+# yield probe (scripts/prod_guard.sh) sees the job at any clock time. The
+# file stays open on this shell's fd 9; ruby only takes the flock on it
+# (non-blocking), which lasts until this shell exits: the job's commands
+# run with fd 9 closed (9>&-), so a child left behind never keeps it.
+# The take is up to 5 non-blocking tries 0.2 s apart: the yield probe tests
+# the lock by taking it for an instant, and a probe landing on the first try
+# must not cost the job its lock. A lock still not taken (held elsewhere, or
+# no ruby) is a warning on stderr and the job runs — never a longer wait,
+# never a failed job.
+mkdir -p "output/$PODCAST_NAME" 2> /dev/null
+if ! { exec 9>> "output/$PODCAST_NAME/job.lock"; } 2> /dev/null \
+  || ! ruby -e 'f = File.for_fd(9, autoclose: false)
+    exit(5.times.any? { |i| sleep(0.2) if i > 0; f.flock(File::LOCK_EX | File::LOCK_NB) } ? 0 : 1)' 2> /dev/null; then
+  echo "Warning: job lock output/$PODCAST_NAME/job.lock not taken; running unguarded" >&2
+fi
 
 # ── Helper: send Telegram alert ──
 send_telegram_alert() {
@@ -80,7 +108,7 @@ send_telegram_text() {
 }
 
 # ── Run generate ──
-"${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen --quiet generate "$PODCAST_NAME"
+"${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen --quiet generate "$PODCAST_NAME" 9>&-
 GEN_EXIT=$?
 
 if [ $GEN_EXIT -ne 0 ]; then
@@ -114,7 +142,7 @@ fi
 # ── Run publish (only if generate succeeded) ──
 if [ "$PUBLISH" = true ]; then
   echo "$(date '+%Y/%m/%d %H:%M:%S') podgen publish $PODCAST_NAME begin" >&2
-  "${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen publish "$PODCAST_NAME"
+  "${KEEP_AWAKE[@]}" bundle exec ruby bin/podgen publish "$PODCAST_NAME" 9>&-
   PUB_EXIT=$?
   echo "$(date '+%Y/%m/%d %H:%M:%S') podgen publish $PODCAST_NAME end exit=$PUB_EXIT" >&2
   if [ $PUB_EXIT -ne 0 ]; then

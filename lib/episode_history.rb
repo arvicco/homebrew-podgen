@@ -133,14 +133,16 @@ class EpisodeHistory
   end
 
   # Record (or update) per-language voicing metadata on an existing episode.
-  # Looks up the entry by basename. Raises if no matching entry exists.
+  # Looks up the entry by basename, else by the same-day position an entry
+  # without one maps to (P34-10; no basename is written). Raises if no
+  # matching entry exists.
   # Used by `podgen voice` to mark a language as voiced after a successful run.
   # `primary: true` also refreshes an existing top-level "duration" (the one
   # the feed reads for the suffix-less mp3; Q-123). A missing key is not
   # added: it would land after "languages" and break the frozen key order.
   def record_language!(basename:, language_code:, duration: nil, voiced_at: nil, primary: false)
     entries = YamlLoader.load(@path, default: [], raise_on_error: true, empty: :raise)
-    idx = entries.index { |e| e["basename"] == basename }
+    idx = entry_index(entries, basename)
     raise "No history entry for basename #{basename.inspect}" unless idx
 
     entry = entries[idx]
@@ -176,6 +178,20 @@ class EpisodeHistory
 
   def stringify_language_keys(languages)
     languages.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+  end
+
+  # Index of the entry `basename` maps to under the HistoryMaps mapping
+  # (EpisodeNaming.each_history_basename: an explicit basename, else the
+  # same-day position), or nil.
+  def entry_index(entries, basename)
+    idx = entries.index { |e| e["basename"] == basename }
+    return idx if idx
+
+    parsed = EpisodeNaming.parse(basename)
+    return nil unless parsed
+
+    found, = EpisodeNaming.each_history_basename(entries, parsed[:podcast]).find { |_, mapped| mapped == basename }
+    found && entries.index { |e| e.equal?(found) }
   end
 
   # Gives each entry dated in `dates` that lacks an explicit basename the one

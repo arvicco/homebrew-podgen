@@ -10,6 +10,7 @@ require_relative "sources/hn_source"
 require_relative "sources/x_source"
 require_relative "sources/claude_web_source"
 require_relative "transcription/elevenlabs_engine"
+require_relative "transcription/openai_engine"
 
 # Records trimmed real responses of the network sources as test fixtures
 # (P1-10). NETWORK + OWNER-RUN only, via `rake fixtures:record`; never in the
@@ -32,7 +33,8 @@ class FixtureRecorder
     "bluesky" => ["sources/bluesky/search_posts.json", %w[BLUESKY_HANDLE BLUESKY_APP_PASSWORD]],
     "x" => ["sources/x/search.json", %w[SOCIALDATA_API_KEY]],
     "claude_web" => ["sources/claude_web/message.json", %w[ANTHROPIC_API_KEY]],
-    "elevenlabs_scribe" => ["transcription/elevenlabs_scribe_words.json", %w[ELEVENLABS_API_KEY]]
+    "elevenlabs_scribe" => ["transcription/elevenlabs_scribe_words.json", %w[ELEVENLABS_API_KEY]],
+    "openai_transcribe" => ["transcription/openai_transcribe.json", %w[OPENAI_API_KEY]]
   }.freeze
 
   # The P5-2b recording's clip: a short macOS `say` sentence (P18-6).
@@ -86,9 +88,14 @@ class FixtureRecorder
     body.slice("language_code", "language_probability", "text").merge("words" => words)
   end
 
+  # body: the gpt-transcribe response (text plus detected languages).
+  def self.trim_openai_transcribe(body)
+    body.slice("text", "languages")
+  end
+
   # True when a trimmed body could not exercise the parse path: no items, or
   # (claude_web) a truncated answer / no text block with citations, or
-  # (elevenlabs_scribe) no spoken word.
+  # (elevenlabs_scribe) no spoken word, or (openai_transcribe) no text.
   def self.unusable?(name, trimmed)
     case name
     when "hn" then Array(trimmed["hits"]).empty?
@@ -98,6 +105,7 @@ class FixtureRecorder
       trimmed["stop_reason"] != "end_turn" ||
         Array(trimmed["content"]).none? { |b| b["type"] == "text" && Array(b["citations"]).any? }
     when "elevenlabs_scribe" then Array(trimmed["words"]).none? { |w| w["type"] == "word" }
+    when "openai_transcribe" then trimmed["text"].to_s.strip.empty?
     else false
     end
   end
@@ -177,6 +185,18 @@ class FixtureRecorder
       raise "say failed" unless status.success?
       body = Transcription::ElevenlabsEngine.new(language: "en").send(:request_words, clip)
       self.class.trim_elevenlabs_scribe(body)
+    end
+  end
+
+  # The same `say` clip through the `open` engine's request path, in the
+  # engine's configured model (default gpt-transcribe since P34-2).
+  def fetch_openai_transcribe
+    Dir.mktmpdir("openai_fixture") do |dir|
+      clip = File.join(dir, "clip.m4a")
+      _out, _err, status = Open3.capture3("say", "-o", clip, "--data-format=aac", SCRIBE_CLIP_TEXT)
+      raise "say failed" unless status.success?
+      body = Transcription::OpenaiEngine.new(language: "en").send(:request_transcription, clip, false)
+      self.class.trim_openai_transcribe(body)
     end
   end
 

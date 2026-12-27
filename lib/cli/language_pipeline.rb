@@ -43,6 +43,8 @@ module PodgenCLI
   class LanguagePipeline
     # Collected degradations; GenerateCommand reports them in RUN-OUTCOME.
     attr_reader :warnings
+    # Why the run stopped when no error was logged (P34-10); RUN-OUTCOME first=.
+    attr_reader :refusal
 
     # Source candidates found gone (404/410) or, unattended, out of the
     # length range before a run gives up (one count for both, Q-120).
@@ -167,6 +169,7 @@ module PodgenCLI
       @story = nil
       @prepass_transcript = nil
       @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil
+      @engine_record = nil
     end
 
     # Raises StoryScreen::Rejected when +text+ repeats an episode already
@@ -217,14 +220,16 @@ module PodgenCLI
     # Validates --image option early. Returns exit code on error, nil on success.
     def validate_image_options
       if @options[:image] == "thumb" && !@youtube_url
-        $stderr.puts "Error: --image thumb is only valid with --url (YouTube)"
+        @refusal = "--image thumb is only valid with --url (YouTube)"
+        $stderr.puts "Error: #{@refusal}"
         return 1
       end
 
       if @options[:image] == "last"
         screenshot = CoverResolver.latest_screenshot
         unless screenshot
-          $stderr.puts "Error: no screenshots found on ~/Desktop"
+          @refusal = "no screenshots found on ~/Desktop"
+          $stderr.puts "Error: #{@refusal}"
           return 1
         end
         @options[:image] = screenshot
@@ -393,7 +398,7 @@ module PodgenCLI
       warning = "Episode duration #{actual} is #{reason} (allowed range #{range})"
 
       if @options[:ask_trim]
-        logger.log("Warning: #{warning}") # the owner decides at the prompt; not counted
+        logger.log("Asking: #{warning}") # the owner decides at the prompt; not counted, so no "Warning:" (P34-10)
         prompt = "Episode is #{reason} (#{actual}, allowed #{range}). [t]rim manually / e[x]clude / [a]bort? "
         $stdout.print(prompt)
         $stdout.flush
@@ -410,6 +415,7 @@ module PodgenCLI
         else
           archive_rejection("aborted", "length")
           logger.log("Aborted by user")
+          @refusal = "aborted at the length prompt (#{actual} is #{reason}, allowed #{range})"
           return 1
         end
       end
@@ -1292,11 +1298,12 @@ module PodgenCLI
       total_time = (Time.now - @pipeline_start).round(2)
       logger.log("Total pipeline time: #{total_time}s")
 
-      if @warnings.any?
+      warnings = @warnings + logger.logged_warnings # the union RUN-OUTCOME counts (P34-10)
+      if warnings.any?
         msg = "\u26A0 Episode ready (with warnings): #{@output_path}"
         logger.log(msg)
         puts msg unless @options[:verbosity] == :quiet
-        @warnings.each do |w|
+        warnings.each do |w|
           logger.log("  - #{w}")
           puts "  - #{w}" unless @options[:verbosity] == :quiet
         end
@@ -1321,7 +1328,9 @@ module PodgenCLI
         logger: logger,
         **held
       )
-      result = manager.transcribe(audio_path, captions: captions)
+      context = {title: @episode&.dig(:title), description: @episode&.dig(:description)}
+      result = manager.transcribe(audio_path, captions: captions, context: context)
+      @engine_record = Transcription::EngineTranscripts.record(result, engine_codes)
 
       if engine_codes.length > 1
         # Comparison mode — stash per-engine results for save_transcript and outro trim
@@ -1439,6 +1448,7 @@ module PodgenCLI
       else
         logger.log("Transcript saved to #{transcript_path}")
       end
+      save_engine_record(base_name)
 
       # Save per-engine transcripts only in verbose mode (for comparison/debugging)
       return unless @comparison_results&.any? && @options[:verbosity] == :verbose
@@ -1454,6 +1464,18 @@ module PodgenCLI
           logger.log("Comparison engine '#{code}' failed: #{error}")
         end
       end
+    end
+
+    # Each engine's raw text, model id and error, beside episodes/ (P34-1),
+    # whatever the verbosity; a failed write costs the record, not the episode.
+    def save_engine_record(base_name)
+      return unless @engine_record
+
+      path = Transcription::EngineTranscripts.path(@config.episodes_dir, base_name)
+      Transcription::EngineTranscripts.write(path, @engine_record)
+      logger.log("Engine transcripts saved to #{path}")
+    rescue => e # skippable: the record is for measurement; the episode goes on without it
+      warn!("Engine transcripts not saved (#{e.class}: #{e.message})")
     end
 
     def write_transcript_file(path, episode, transcript)
@@ -1563,7 +1585,7 @@ module PodgenCLI
       (@temp_files + (@trimmer&.temp_files || [])).each do |path|
         File.delete(path) if File.exist?(path)
       rescue => e # skippable: a leftover temp file; the episode is already produced
-        logger.log("Warning: failed to cleanup #{path}: #{e.class}: #{e.message}")
+        logger.log("Note: failed to clean up #{path}: #{e.class}: #{e.message}") # not counted, so no "Warning:" (P34-10)
       end
     end
   end

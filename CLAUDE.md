@@ -33,7 +33,7 @@ verification, nothing else.
    `master` (the gate-closing event), `gh release create`, `git tag`,
    OAuth consents, and the listener-facing CLI commands — `podgen
    publish`, `unpublish`, `uploads`, `tweet`, `schedule`, `analytics`
-   (Worker deploys), `generate --youtube/--lingq`. Everything
+   (Worker deploys), `youtube-auth`, `generate --youtube/--lingq`. Everything
    operational short of that — fetches, fixture recording, regens,
    verification rounds, builds — the loop runs itself, announced and
    verified, once the containing packet is adopted; it never hands the
@@ -45,8 +45,9 @@ verification, nothing else.
    `PODGEN_OWNER=1`); the settings.json deny list is a convenience
    layer that catches only the literal flags (`*--youtube*`,
    `*--lingq*`), not the enforcement.
-   While a production generate holds a run lock, the uploads batch
-   holds output/uploads.lock (P18-5), or during a scheduled launchd
+   While a production generate holds a run lock, a scheduled
+   scripts/run.sh job holds output/<podcast>/job.lock (P34-9), the
+   uploads batch holds output/uploads.lock (P18-5), or during a scheduled launchd
    window (times on the boards), the loop YIELDS: no edits under lib/
    bin/ scripts/, no branch switches or merges — enforced by
    scripts/prod_guard.sh (P2-0).
@@ -123,7 +124,7 @@ verification, nothing else.
 ## Commands
 
 ```
-bundle exec rake gate                 # pre-commit gate: syntax + lint + unit + offline integration; all green or no commit
+bundle exec rake gate                 # pre-commit gate: syntax + lint + unit + offline integration + browser (skipped loudly without Chrome); all green or no commit
 bundle exec rake test                 # full suite (incl. keyed API tiers locally)
 bundle exec rake test:unit            # fast tier only
 bundle exec ruby -Ilib:test test/unit/<file>.rb   # single file

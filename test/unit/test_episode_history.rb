@@ -385,6 +385,36 @@ class TestEpisodeHistory < Minitest::Test
     assert_equal %w[date title topics urls basename languages], entry.keys
   end
 
+  # P34-10: older history files hold entries without a basename, addressed
+  # by their position within the day (the mapping rename! resolves). The
+  # language lands on the entry at that position; no basename is written.
+  def test_record_language_positional_entries_records_on_the_entry_at_that_position
+    entries = [
+      {"date" => "2026-03-01", "title" => "Other day", "topics" => [], "urls" => []},
+      {"date" => "2026-03-02", "title" => "First", "topics" => [], "urls" => []},
+      {"date" => "2026-03-02", "title" => "Second", "topics" => [], "urls" => []},
+      {"date" => "2026-03-02", "title" => "Third", "topics" => [], "urls" => []}
+    ]
+    File.write(@history_path, entries.to_yaml)
+
+    {"pod-2026-03-02" => "en", "pod-2026-03-02a" => "it", "pod-2026-03-02b" => "es"}.each do |base, code|
+      @history.record_language!(basename: base, language_code: code, duration: 10.0)
+    end
+
+    saved = YAML.load_file(@history_path)
+    assert_equal [nil, {"en" => {"duration" => 10.0}}, {"it" => {"duration" => 10.0}}, {"es" => {"duration" => 10.0}}],
+      saved.map { |e| e["languages"] }
+    assert(saved.none? { |e| e.key?("basename") }, "no basename is written into an old entry")
+    assert_equal %w[date title topics urls languages], saved[1].keys
+  end
+
+  def test_record_language_positional_slot_past_the_day_raises
+    File.write(@history_path, [{"date" => "2026-03-02", "title" => "Only", "topics" => [], "urls" => []}].to_yaml)
+
+    err = assert_raises(RuntimeError) { @history.record_language!(basename: "pod-2026-03-02a", language_code: "en") }
+    assert_includes err.message, "No history entry"
+  end
+
   def test_record_language_raises_when_basename_missing
     err = assert_raises(RuntimeError) {
       @history.record_language!(basename: "nonexistent", language_code: "jp")

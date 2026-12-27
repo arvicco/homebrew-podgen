@@ -566,6 +566,87 @@ class TestYouTubePublisher < Minitest::Test
     assert_empty uploader.uploads
   end
 
+  # P34-1: the re-transcription for subtitles keeps its engine's text and
+  # model in the episode's engine record, beside the other engines.
+  def test_upload_episode_retranscription_keeps_the_engine_record
+    base = "ep-2026-01-15"
+    seed_ep(base)
+    config = stub_config(youtube_enabled: true)
+    config.transcription_engines = %w[groq]
+    record_path = File.join(@tmpdir, "engine_transcripts", "#{base}.json")
+    FileUtils.mkdir_p(File.dirname(record_path))
+    File.write(record_path, JSON.generate({"engines" => {"open" => {"model" => "m-o", "text" => "open"}}, "errors" => {}}))
+    manager = Object.new
+    manager.define_singleton_method(:transcribe) do |*, **|
+      {text: "groq raw", cleaned: "clean", models: {"groq" => "model-g"},
+       segments: [{start: 0.0, end: 1.0, text: "groq raw"}]}
+    end
+
+    skipped = Struct.new(:status, :message).new(:no_api_key, "")
+    Transcription::EngineManager.stub(:new, ->(**) { manager }) do
+      SubtitleReconciliationRunner.stub(:run, ->(**) { skipped }) do
+        capture_io { build_publisher(config: config, uploader: stub_uploader).upload_episode(ep_hash(base)) }
+      end
+    end
+
+    assert_equal({"engines" => {"open" => {"model" => "m-o", "text" => "open"},
+                                "groq" => {"model" => "model-g", "text" => "groq raw"}}, "errors" => {}},
+      JSON.parse(File.read(record_path)))
+    assert File.exist?(File.join(@episodes_dir, "#{base}_timestamps.json"))
+  end
+
+  # P34-4: the re-transcription's cleanup sees the episode's title and description.
+  def test_upload_episode_retranscription_hands_title_and_description_to_the_merge
+    base = "ep-2026-01-15"
+    seed_ep(base)
+    config = stub_config(youtube_enabled: true)
+    config.transcription_engines = %w[groq]
+    passed = nil
+    manager = Object.new
+    manager.define_singleton_method(:transcribe) do |_path, captions: nil, context: nil|
+      passed = context
+      {text: "g", segments: [{start: 0.0, end: 1.0, text: "g"}]}
+    end
+    skipped = Struct.new(:status, :message).new(:no_api_key, "")
+
+    Transcription::EngineManager.stub(:new, ->(**) { manager }) do
+      SubtitleReconciliationRunner.stub(:run, ->(**) { skipped }) do
+        capture_io do
+          build_publisher(config: config, uploader: stub_uploader)
+            .upload_episode(ep_hash(base), metadata: {title: "Hash Title", description: "Hash Desc"})
+        end
+      end
+    end
+
+    assert_equal({title: "Hash Title", description: "Hash Desc"}, passed)
+  end
+
+  def test_upload_episode_record_write_failure_still_writes_the_timestamps
+    base = "ep-2026-01-15"
+    seed_ep(base)
+    config = stub_config(youtube_enabled: true)
+    config.transcription_engines = %w[groq]
+    manager = Object.new
+    manager.define_singleton_method(:transcribe) do |*, **|
+      {text: "groq raw", cleaned: "clean", models: {"groq" => "model-g"},
+       segments: [{start: 0.0, end: 1.0, text: "groq raw"}]}
+    end
+
+    skipped = Struct.new(:status, :message).new(:no_api_key, "")
+    _out, err = capture_io do
+      Transcription::EngineManager.stub(:new, ->(**) { manager }) do
+        Transcription::EngineTranscripts.stub(:write, ->(*, **) { raise Errno::EACCES, "record" }) do
+          SubtitleReconciliationRunner.stub(:run, ->(**) { skipped }) do
+            build_publisher(config: config, uploader: stub_uploader).upload_episode(ep_hash(base))
+          end
+        end
+      end
+    end
+
+    assert File.exist?(File.join(@episodes_dir, "#{base}_timestamps.json"))
+    assert_includes err, "engine transcript not kept"
+  end
+
   def test_upload_episode_caller_metadata_wins_over_transcript_file
     seed_ep("ep-2026-01-15")
     uploader = stub_uploader
@@ -774,6 +855,23 @@ class TestYouTubePublisher < Minitest::Test
     assert_equal [%w[vid_x PLx]], uploader.playlist_calls, "the later owed step still runs"
     assert_equal({}, UploadTracker.new(@uploads_path).pending_steps(:youtube, "PLx"))
     assert_includes err, "#{base}: captions step dropped"
+  end
+
+  # P34-8: the uploads batch runs quiet; a finished owed step must still
+  # leave a trace in its stderr log, as the dropped and failed ones do.
+  def test_quiet_finished_owed_step_is_reported
+    base = seed_owed("ep-2026-01-15", "vid_x", %w[captions playlist], group: "PLx")
+    File.write(File.join(@episodes_dir, "#{base}.srt"), "1\n00:00:00,000 --> 00:00:01,000\nHi.\n")
+    uploader = stub_uploader
+
+    out, err = capture_io do
+      build_publisher(config: stub_config(youtube_enabled: true, playlist: "PLx"), uploader: uploader,
+        options: {verbosity: :quiet}).run
+    end
+
+    assert_equal({}, UploadTracker.new(@uploads_path).pending_steps(:youtube, "PLx"))
+    assert_includes err, "  ✓ #{base}: owed steps finished (captions, playlist) → https://youtu.be/vid_x"
+    refute_includes out, "✓"
   end
 
   def test_finish_owed_captions_conflict_409_clears_the_marker

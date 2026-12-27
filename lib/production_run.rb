@@ -24,6 +24,11 @@ module ProductionRun
   # YouTube code lazily, so a lib/ edit mid-batch could load half-edited code.
   UPLOADS_LOCK = "uploads.lock"
 
+  # P34-9: scripts/run.sh holds an exclusive flock on output/<podcast>/job.lock
+  # across generate AND the publish after it (publish takes no lock of its
+  # own), so the yield covers the whole scheduled job whatever the clock says.
+  JOB_LOCK = "job.lock"
+
   def default_plist_dir
     File.join(Dir.home, "Library", "LaunchAgents")
   end
@@ -79,6 +84,12 @@ module ProductionRun
       .map { |path| File.basename(File.dirname(path)) }
   end
 
+  # Podcast names whose scheduled wrapper (scripts/run.sh) holds job.lock.
+  def scheduled_jobs(output_root:)
+    Dir.glob(File.join(output_root, "*", JOB_LOCK)).sort.select { |path| locked?(path) }
+      .map { |path| File.basename(File.dirname(path)) }
+  end
+
   def active?(output_root:)
     !running(output_root: output_root).empty?
   end
@@ -107,6 +118,12 @@ module ProductionRun
   def yield_reason(output_root:, now: Time.now, plist_dir: default_plist_dir)
     window = launchd_window(now: now, plist_dir: plist_dir)
     return "launchd window #{window}" if window
+
+    # job.lock before run.lock (P34-9): the wrapper holds job.lock before
+    # generate starts, so a held one answers without the momentary run.lock
+    # probe that could make that generate's own LOCK_NB attempt fail.
+    jobs = scheduled_jobs(output_root: output_root)
+    return "scheduled job active: #{jobs.join(", ")}" unless jobs.empty?
 
     names = running(output_root: output_root)
     return "production run active: #{names.join(", ")}" unless names.empty?

@@ -123,7 +123,7 @@ module PodgenCLI
         $stderr.puts "  ✗ #{base}: reconcile skipped (#{result.message})"
         false
       when :failed
-        $stderr.puts "  ✗ #{base}: reconcile failed (#{result.message})"
+        $stderr.puts "  ✗ #{base}: reconcile failed (#{[result.error_class, result.message].compact.join(": ")})"
         false
       else
         # :already_reconciled can't fire — we pass force: true
@@ -157,7 +157,7 @@ module PodgenCLI
         $stderr.puts "  ✗ #{base}: #{result.message} (run `podgen cover #{@podcast_name} --missing-only` first)"
         false
       when :no_audio, :failed
-        $stderr.puts "  ✗ #{base}: video step failed (#{result.message})"
+        $stderr.puts "  ✗ #{base}: video step failed (#{[result.error_class, result.message].compact.join(": ")})"
         false
       end
     end

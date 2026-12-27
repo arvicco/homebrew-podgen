@@ -70,7 +70,10 @@ jobs:
           command -v unmunch
           test -f /usr/share/hunspell/sl_SI.dic
 
-      - name: Gate (syntax + lint + unit + offline integration)
+      # The browser tier runs on the runner image's Google Chrome; it is
+      # required here (a missing Chrome fails the gate, never a silent
+      # skip). FERRUM_CHROME_DOCKERIZE adds --no-sandbox for the runner.
+      - name: Gate (syntax + lint + unit + offline integration + browser)
         run: |
           set +e
           bundle exec rake gate > gate.log 2>&1
@@ -79,6 +82,8 @@ jobs:
           exit $status
         env:
           COVERAGE: "1"
+          PODGEN_REQUIRE_BROWSER: "1"
+          FERRUM_CHROME_DOCKERIZE: "true"
 
       # Every skip is a bug signal (golden rule 9). The budget is the 4
       # recorded-fixture skips in test/unit/test_source_fixtures.rb (bluesky
@@ -90,5 +95,5 @@ jobs:
           lines=$(grep -cE "$summary" gate.log)
           skips=$(grep -E "$summary" gate.log | grep -oE '[0-9]+ skips' | awk '{s += $1} END {print s + 0}')
           echo "test summaries: $lines, skips: $skips (budget 4)"
-          [ "$lines" -eq 2 ] || { echo "expected 2 Minitest summaries (unit + integration_offline)"; exit 1; }
+          [ "$lines" -eq 3 ] || { echo "expected 3 Minitest summaries (unit + integration_offline + browser)"; exit 1; }
           [ "$skips" -le 4 ] || { echo "skips $skips exceed the budget of 4"; exit 1; }

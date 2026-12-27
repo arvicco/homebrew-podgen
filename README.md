@@ -53,7 +53,7 @@ BLUESKY_APP_PASSWORD=...      # Optional: https://bsky.app/settings/app-password
 SOCIALDATA_API_KEY=...        # Optional: https://socialdata.tools
 OPENAI_API_KEY=...            # Required for language pipeline (Whisper transcription) and `translator: openai` languages
 OPENAI_TRANSLATION_MODEL=gpt-6.2-sol # Optional: OpenAI translation model for `translator: openai` languages (default: gpt-6.2-sol)
-WHISPER_MODEL=gpt-4o-mini-transcribe  # Optional: default gpt-4o-mini-transcribe, alt whisper-1
+WHISPER_MODEL=gpt-transcribe          # Optional: OpenAI transcription model (default: gpt-transcribe; whisper-1 and the gpt-4o transcribe models are retired 2027-02-26)
 GROQ_API_KEY=...              # Optional: Groq transcription engine (language pipeline)
 GROQ_WHISPER_MODEL=whisper-large-v3   # Optional: Groq Whisper model (default: whisper-large-v3)
 LINGQ_API_KEY=...             # Optional: LingQ upload (language pipeline)
@@ -74,7 +74,7 @@ CLAUDE_EFFORT_<ROLE>=low      # Optional: effort level (low|medium|high) for a r
                               #   `default` (or `none`/`off`) to turn effort off for that role without a warning.
 ELEVENLABS_MODEL_ID=eleven_multilingual_v2  # Optional: ElevenLabs TTS model
 ELEVENLABS_OUTPUT_FORMAT=mp3_44100_128      # Optional: ElevenLabs output format
-ELEVENLABS_SCRIBE_MODEL=scribe_v2           # Optional: ElevenLabs transcription model
+ELEVENLABS_SCRIBE_MODEL=scribe_v3           # Optional: ElevenLabs transcription model (default: scribe_v3)
 ```
 
 ### Project root resolution
@@ -131,6 +131,7 @@ ruby bin/podgen <command> [options]
 | `podgen test <name>`                  | Run a component test (research, hn, rss, tts, etc.)      |
 | `podgen schedule <podcast>`           | Install, remove, or inspect a daily launchd scheduler    |
 | `podgen uploads <pods>`               | Per-pod regen + R2 + LingQ, then a YouTube batch across pods (`--mode`, `--max`) |
+| `podgen youtube-auth`                 | Renew the YouTube consent from a terminal while the stored token is still valid |
 | `podgen init <podcast>`               | Initialize a new podcast (skeleton or from existing) |
 | `podgen backup`                       | Write one encrypted archive of this installation; `--verify <file>` proves one restorable ([Backup and restore](#backup-and-restore)) |
 | `podgen restore <file>`               | Restore a backup archive into this or another machine (`--into`, `--dry-run`, `--force`) |
@@ -315,6 +316,8 @@ podgen voice fulgur_news 2026-04-26 --force
 podgen render fulgur_news 0426
 ```
 
+`podgen voice` and `podgen translate` read `history.yml` strictly before any paid call: an empty or unreadable file stops them with exit 1 and nothing voiced. A voiced language whose history entry cannot be written (no entry for the episode, a write error) is logged as an `ERROR History not updated (...)` line and fails the run with exit 1, as a failed language does (`translate` now exits 1 when any language failed, like `voice`). `podgen reformat` ends with a tally, `reformatted N, skipped N, failed N (<episodes>)`, and exits 1 when any transcript failed.
+
 `--from-script` still works for backwards compatibility (it now reads the canonical JSON when present), but emits a deprecation notice pointing at `podgen voice`. It belongs to the news pipeline: on a language podcast it is refused.
 
 Language pipeline only:
@@ -371,7 +374,7 @@ Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` (10–15 min, ~10–14
 6. Annotate vocabulary (`## Vocabulary`), write word timestamps and `.srt` subtitles, render the `.mp4` for YouTube, and resolve the episode cover
 7. Optionally upload to LingQ (`--lingq`) and YouTube (`--youtube`)
 
-Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` + `<name>-YYYY-MM-DD_transcript.md`, `_timestamps.json`, `.srt`, `.mp4` and the cover
+Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` + `<name>-YYYY-MM-DD_transcript.md`, `_timestamps.json`, `.srt`, `.mp4` and the cover. Each engine's raw text, its model id and any engine error are kept in `output/<podcast>/engine_transcripts/<name>-YYYY-MM-DD.json` (outside `episodes/`: never in the feed, the site or the R2 sync; included in `podgen backup`); the YouTube step's re-transcription for subtitles adds its engine to the same file
 
 ## Creating a Podcast
 
@@ -777,7 +780,7 @@ The video thumbnail is always downloaded as a fallback. When `base_image` is con
 
 - Place `intro.mp3` and `outro.mp3` in the podcast directory for custom jingles
 - Music detection uses bandpass filtering (300-3000 Hz) for intros and silence detection for outros
-- Default transcription model is `gpt-4o-mini-transcribe` (set `WHISPER_MODEL=whisper-1` for timestamps/segments)
+- Default transcription model is `gpt-transcribe` (sent the language as `languages[]`); `whisper-1` (the only model with timestamps/segments) and the gpt-4o transcribe models are retired by OpenAI on 2027-02-26
 
 ### LingQ Upload
 
@@ -836,14 +839,14 @@ podgen publish lahko_noc --youtube --lingq
 
 Old episodes without timestamps are automatically retranscribed (single-engine, best available) to generate subtitles. The YouTube daily quota allows ~5 video uploads; the batch stops on quota exhaustion and resumes where it left off on the next run.
 
-**Authorization.** The token lives in `~/.config/podgen/youtube_token.json` and is shared by every podcast. When it is missing or can no longer be refreshed, the next upload opens the Google consent page in your browser and listens on a local port for the redirect. That happens only from a terminal: a scheduled run (launchd, cron, a redirected log) has nobody to click, so it refuses with one log line naming the token file, its size and date, at the first API call. The batch upload command then ends its YouTube phase for the remaining podcasts and exits non-zero, `podgen publish --youtube` exits non-zero, and `generate --youtube` logs the refusal as a warning and finishes the episode without the upload. Authorize once with `podgen publish <podcast> --youtube` from a terminal; the scheduled runs pick the token up from there.
+**Authorization.** The token lives in `~/.config/podgen/youtube_token.json` and is shared by every podcast. When it is missing or can no longer be refreshed, the next upload opens the Google consent page in your browser and listens on a local port for the redirect. That happens only from a terminal: a scheduled run (launchd, cron, a redirected log) has nobody to click, so it refuses with one log line naming the token file, its size and date, at the first API call. The batch upload command then ends its YouTube phase for the remaining podcasts and exits non-zero, `podgen publish --youtube` exits non-zero, and `generate --youtube` logs the refusal as a warning and finishes the episode without the upload. Authorize once with `podgen publish <podcast> --youtube` from a terminal; the scheduled runs pick the token up from there. `podgen youtube-auth` renews the consent from a terminal while the stored token still refreshes: it opens the consent page and, once the new grant is exchanged, replaces the stored one and records the consent time; a consent that is abandoned, interrupted or fails leaves the stored token and its consent time as they were, and off a terminal it refuses and keeps the token. Inside an agent session it is refused like the other upload commands.
 
 Each episode produces:
 - `{basename}_timestamps.json` — segment-level timestamps from transcription
 - `{basename}.srt` — SRT subtitles synchronized with the audio
 - `{basename}.mp4` — video (cover image + audio, 1920x1080)
 
-Subtitles are uploaded as captions in the episode's language. Upload tracking is shared with LingQ in `uploads.yml`. If the captions or playlist step fails after the video is live, the video stays tracked and the owed steps are kept under `youtube_pending:`; the next YouTube upload run finishes them before uploading anything new (a step that can never succeed — the video removed from YouTube, the `.srt` deleted, captions already present — is logged once and dropped), and `podgen status` names "uploaded without captions" from the batch log. Removing videos untracks only those YouTube actually deleted (or already gone); a refused delete stays tracked.
+Subtitles are uploaded as captions in the episode's language. Upload tracking is shared with LingQ in `uploads.yml`. If the captions or playlist step fails after the video is live, the video stays tracked and the owed steps are kept under `youtube_pending:`; the next YouTube upload run finishes them before uploading anything new (a step that can never succeed — the video removed from YouTube, the `.srt` deleted, captions already present — is logged once and dropped; a finished one is logged to stderr as `✓ <episode>: owed steps finished (captions, playlist)`, so the quiet batch log keeps it), and `podgen status` names "uploaded without captions" from the batch log. Removing videos untracks only those YouTube actually deleted (or already gone); a refused delete stays tracked.
 
 To remove all tracked YouTube videos for a podcast:
 
@@ -1265,6 +1268,8 @@ podgen schedule ruby_world --remove
 
 Once started, the wrappers (`scripts/run.sh`, `scripts/run_uploads.sh`) hold the Mac awake for the job's lifetime: the podgen command runs under `caffeinate -is` when `caffeinate` is on the PATH (plain otherwise, exit codes unchanged). The generate preflight then waits up to 120 s for the network (one lookup every 10 s) and fails with `no network after 120 s (preflight; the Mac may have been asleep)`. A job that launchd fires inside a seconds-long dark wake can still be lost before the wrapper starts; preventing that needs a macOS energy setting (no automatic sleep at the scheduled time, or a `pmset repeat wake` shortly before it).
 
+`scripts/run.sh` holds an exclusive lock on `output/<podcast>/job.lock` from before generate until after the publish, so the dev-loop's yield guard sees the whole job. The lock is tried without blocking, up to 5 times 0.2 s apart (the yield guard tests the lock by taking it for an instant, and a test landing on the first try must not cost the job its lock): one it still cannot take (held by another process) is a warning on stderr and the job runs, never a longer wait or a failed job. Only the wrapper shell holds it — generate and publish run without its descriptor — so it is released when the wrapper exits, whatever child processes remain. The wrappers export nothing from the `.env` files: podgen loads them itself with dotenv, so a scheduled run sees the same values as one started by hand. The shell reads only `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for its alerts, the way dotenv does (surrounding quotes dropped, an unquoted value cut at `#`).
+
 ### podgen status (content-progress check)
 
 `podgen status` prints one line per podcast (podcasts with an installed launchd
@@ -1312,7 +1317,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   as `<log>: <first warning>` or `<log>: run failed: <first error>`; or
   (older logs, or an `ok` outcome) it ends with an `ERROR` line or
   contains a `Warning:` / `WARNING` line, or the same warning appears in each of
-  the last 3 generate run logs (`--runs N` to change), or there is no history yet
+  the last 3 generate run logs (`--runs N` to change, N at least 1), or there is no history yet
   (`history.yml missing — N episodes on disk` when mp3s exist without it).
   Only generate runs count (a log with the `Podcast Agent started` line or a
   `RUN-OUTCOME` line): the `render`, `voice` and `translate` logs in the same
@@ -1369,7 +1374,15 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   that `scripts/run_uploads.sh` writes, only when the file was written in
   the last 7 days; a log with no marker yet reports nothing) adds one line
   per condition found, naming it only: `uploads_stderr.log: YouTube not authorized` /
-  `uploads_stderr.log: YouTube upload quota exceeded`.
+  `uploads_stderr.log: YouTube upload quota exceeded`. For any podcast, the
+  same latest batch names the show's failed site sync
+  (`uploads_stderr.log: R2 sync failed (site not updated; LingQ/YouTube skipped)`)
+  and its failed LingQ phase (`uploads_stderr.log: LingQ upload failed (N error(s))`),
+  from the `uploads: <pod> R2 sync FAILED` / `uploads: <pod> LingQ upload FAILED`
+  lines the batch prints. A batch that ended with a non-zero exit while no
+  line of it names a cause (no show's sync or LingQ failure, missing ledger,
+  or YouTube authorization) gives every show on its begin marker
+  `uploads_stderr.log: uploads batch ended exit=N`.
 - **WARN (story trims)** - for a show whose listening archive
   (`output/<podcast>/archive/`) holds 5 or more trim records of automatic
   cuts (`method` `auto`, `reviewed` or `corrected`), an OK-level note counts
@@ -1404,7 +1417,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
 - **WARN (YouTube consent)** - for podcasts with a `## YouTube` section: the
   stored consent is 6 or more days old (`youtube consent N d old — the token
   expires on day 7 while the OAuth app is in testing; re-consent from a
-  terminal`). While Google's OAuth consent screen is in "Testing", refresh
+  terminal: podgen youtube-auth`). While Google's OAuth consent screen is in "Testing", refresh
   tokens die 7 days after the consent. The consent time is kept beside the
   token (`youtube_token.json.consent`, written at each terminal consent; a
   token consented before it existed is dated by the token file's time at
@@ -1445,11 +1458,10 @@ from guidelines.md` for a Twitter warning, `read the run log in logs/my_show/,
 fix the cause, then podgen generate my_show` for a run-log finding, and so on;
 a finding no rule names gets no line. Conditions shared by every show print
 once after the rows instead of on each row: the YouTube consent sentence
-(the rows read `youtube consent: see below`) with its hint, `from a terminal,
-move ~/.config/podgen/youtube_token.json aside, then podgen publish <podcast>
---youtube` (no command re-consents a token that still refreshes: without the
-token the next terminal upload opens the consent page — and uploads what is
-pending), and `Daily check not scheduled`.
+(the rows read `youtube consent: see below`) with its hint, `from a terminal:
+podgen youtube-auth` (it renews the consent whether or not the token still
+refreshes; the next uploads batch uploads what is pending), and `Daily check
+not scheduled`.
 
 `--changes-since FILE` prints only what changed since the last run that
 used the same FILE, one line per finding, and writes the current findings
@@ -1815,7 +1827,7 @@ podgen/
 │   ├── url_cleaner.rb        # Strip tracking params (utm_*, fbclid, etc.)
 │   ├── transcription/
 │   │   ├── base_engine.rb         # Shared base class (retries, logging)
-│   │   ├── openai_engine.rb       # OpenAI Whisper / gpt-4o-transcribe (engine: "open")
+│   │   ├── openai_engine.rb       # OpenAI gpt-transcribe (engine: "open")
 │   │   ├── elevenlabs_engine.rb   # ElevenLabs Scribe (engine: "elab"); transcribe_lines for boundary marking
 │   │   ├── spoken_lines.rb        # Word timestamps → sentence lines timed by spoken words + audio-event spans
 │   │   ├── groq_engine.rb         # Groq hosted Whisper + word timestamps (engine: "groq")
@@ -1929,7 +1941,7 @@ podgen/
 │   ├── run.sh                # launchd wrapper: generate, optional publish + Telegram alert
 │   ├── run_uploads.sh        # launchd wrapper: podgen uploads
 │   ├── run_status.sh         # launchd wrapper: status changes (+ weekly board) → Telegram
-│   ├── prod_guard.sh         # Dev-loop hook: yield while a production generate or the uploads batch runs, or near an installed job's UTC time
+│   ├── prod_guard.sh         # Dev-loop hook: yield while a production generate, a scheduled run.sh job or the uploads batch runs, or near an installed job's UTC time
 │   ├── serve.rb              # WEBrick static file server
 │   ├── tell_web.rb           # Tell Web UI launcher
 │   ├── install_hunspell_dicts.rb # Hunspell dictionaries for vocabulary frequency
@@ -1954,6 +1966,7 @@ podgen/
 │   ├── research_cache/       # Cached source results (24h)
 │   ├── debug/                # First-attempt review bundles (BLOCKER runs); raw script responses (opt-in)
 │   ├── run.lock              # Held while a generate runs
+│   ├── job.lock              # Held by scripts/run.sh over generate + publish
 │   └── uploads.lock          # Held while the uploads batch runs (output/ level, one per install)
 └── logs/
     ├── <name>/               # Run logs per podcast (token usage, warnings, phase timings)
@@ -1963,7 +1976,8 @@ podgen/
 ## Development
 
 ```bash
-bundle exec rake gate      # pre-commit gate: syntax + lint (standardrb; new files only — see .standard_todo.yml) + unit + offline integration
+bundle exec rake gate      # pre-commit gate: syntax + lint (standardrb; new files only — see .standard_todo.yml) + unit + offline integration + browser (headless Chrome; skipped with a warning when no Chrome is found, required in CI)
+bundle exec rake test:browser  # site page behaviour (vocabulary tooltips) in headless Chrome
 bundle exec rake test      # full suite (API-keyed tiers run only with keys present)
 bundle exec rake test:unit # fast tier only
 bundle exec rake health    # probe every registered external endpoint (network; see lib/source_registry.rb)
@@ -2076,7 +2090,7 @@ Every Claude call logs its token counts (`Input: … | Output: …`) in `logs/<p
 
 **Language pipeline** per episode:
 
-- OpenAI transcription (gpt-4o-mini-transcribe): ~$0.01-0.03 depending on duration
+- OpenAI transcription (gpt-transcribe): billed per audio minute (see OpenAI pricing)
 - Claude (sonnet line, description cleanup/generation at low effort): a few thousand tokens per episode
 - No TTS or research costs
 

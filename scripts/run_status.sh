@@ -16,18 +16,28 @@ elif [ -f "$HOME/.zshrc" ]; then
   source "$HOME/.zshrc"
 fi
 
-# Load .env safely (same loader as run.sh; values with spaces are fine)
-load_env() {
-  local file="$1"
+# P34-9: podgen loads .env itself (dotenv), so nothing is exported here;
+# only the Telegram keys, read the way dotenv reads them (same reader as
+# run.sh: surrounding quotes dropped, an unquoted value cut at `#`).
+TELEGRAM_KEY_RE='^[[:space:]]*(export[[:space:]]+)?(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)[[:space:]]*=[[:space:]]*(.*)$'
+QUOTED_RE="^'([^']*)'|^\"([^\"]*)\""
+read_telegram_env() {
+  local file="$1" line key value
   [ -f "$file" ] || return
   while IFS= read -r line || [ -n "$line" ]; do
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
-    [[ -z "$line" ]] && continue
-    [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*) ]] || continue
-    export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+    [[ "$line" =~ $TELEGRAM_KEY_RE ]] || continue
+    key="${BASH_REMATCH[2]}"
+    value="${BASH_REMATCH[3]}"
+    if [[ "$value" =~ $QUOTED_RE ]]; then
+      value="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+    else
+      value="${value%%#*}"
+      value="${value%"${value##*[![:space:]]}"}"
+    fi
+    printf -v "$key" '%s' "$value"
   done < "$file"
 }
-load_env "$PROJECT_DIR/.env"
+read_telegram_env "$PROJECT_DIR/.env"
 
 # ── Helper: send Telegram alert (plain text; podcast names contain underscores) ──
 send_telegram_alert() {

@@ -130,6 +130,10 @@ class TestOwnerGuard < Minitest::Test
     [{}, "schedule", %w[pod --dry-run], true],
     [{dry_run: true}, "analytics", %w[deploy], true],
     [{}, "analytics", %w[deploy --dry-run], true],
+    # --- youtube-auth renews the YouTube consent (P34-7): never exempt ---
+    [{}, "youtube-auth", %w[], true],
+    [{dry_run: true}, "youtube-auth", %w[], true],
+    [{}, "youtube-auth", %w[--dry-run], true],
     # --- backup only reads; restore is owner-only when --force overwrites (P25-3) ---
     [{}, "backup", %w[], false],
     [{}, "backup", %w[--with-media --out d], false],

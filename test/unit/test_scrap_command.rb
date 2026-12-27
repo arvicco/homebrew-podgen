@@ -306,6 +306,22 @@ class TestScrapCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # P34-1: the engine record is a measurement record of the source, kept like
+  # the archive pair and named.
+  def test_run_keeps_the_engine_record_and_says_so
+    _config, root = scrap_fixture
+    FileUtils.mkdir_p(File.join(root, "engine_transcripts"))
+    File.write(File.join(root, "engine_transcripts", "scrappod-2026-03-15.json"), "{}")
+
+    code, out, = run_scrap
+
+    assert_equal 0, code
+    assert_equal ["scrappod-2026-03-15.json"], Dir.children(File.join(root, "engine_transcripts"))
+    assert_includes out, "Kept (each engine's transcript of this source): engine_transcripts/scrappod-2026-03-15.json"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   # CRPR: a corrupt uploads.yml fails the scrap before any file or row is removed.
   def test_run_corrupt_uploads_file_fails_before_deleting_anything
     ENV["PODGEN_ROOT"] = @tmpdir

@@ -743,12 +743,24 @@ class TestGenerateCommand < Minitest::Test
 
   def test_run_language_pipeline_outcome_counts_pipeline_warnings
     cmd = runnable_command("language")
-    fake = Struct.new(:warnings) { def run = 0 }.new(["Vocabulary annotation failed (RuntimeError: v)"])
+    fake = Struct.new(:warnings, :refusal) { def run = 0 }.new(["Vocabulary annotation failed (RuntimeError: v)"])
     code = nil
     PodgenCLI::LanguagePipeline.stub(:new, fake) { capture_io { code = cmd.run } }
 
     assert_equal 0, code
     assert_equal "RUN-OUTCOME status=warn warnings=1 errors=0 first=Vocabulary annotation failed (RuntimeError: v)",
+      last_log_line
+  end
+
+  # P34-10 (2): a pipeline exit without a logged error names its reason.
+  def test_run_language_pipeline_refusal_is_named_by_the_outcome
+    cmd = runnable_command("language")
+    fake = Struct.new(:warnings, :refusal) { def run = 1 }.new([], "--image thumb is only valid with --url (YouTube)")
+    code = nil
+    PodgenCLI::LanguagePipeline.stub(:new, fake) { capture_io { code = cmd.run } }
+
+    assert_equal 1, code
+    assert_equal "RUN-OUTCOME status=error warnings=0 errors=0 first=--image thumb is only valid with --url (YouTube)",
       last_log_line
   end
 
@@ -959,7 +971,7 @@ class TestGenerateCommand < Minitest::Test
     File.write(cmd.instance_variable_get(:@config).excluded_urls_path, "not: a list\n")
     built = false
     code = nil
-    PodgenCLI::LanguagePipeline.stub(:new, ->(**) { (built = true) and Struct.new(:warnings) { def run = 0 }.new([]) }) do
+    PodgenCLI::LanguagePipeline.stub(:new, ->(**) { (built = true) and Struct.new(:warnings, :refusal) { def run = 0 }.new([]) }) do
       capture_io { code = cmd.run }
     end
 
@@ -974,7 +986,7 @@ class TestGenerateCommand < Minitest::Test
     cmd = owner_data_command("language")
     File.write(cmd.instance_variable_get(:@config).excluded_urls_path, "")
     built = false
-    PodgenCLI::LanguagePipeline.stub(:new, ->(**) { (built = true) and Struct.new(:warnings) { def run = 0 }.new([]) }) do
+    PodgenCLI::LanguagePipeline.stub(:new, ->(**) { (built = true) and Struct.new(:warnings, :refusal) { def run = 0 }.new([]) }) do
       capture_io { cmd.run }
     end
 
@@ -1234,6 +1246,25 @@ class TestGenerateCommand < Minitest::Test
     assert_equal %w[sl en], recorded[:languages].keys
   end
 
+  # P34-10 (3): the summary and RUN-OUTCOME count the same warnings; a
+  # library warning (Logger#warning) alone used to leave the summary at ✓.
+  def test_finalize_with_only_library_warnings_reports_with_warnings
+    cmd, config = build_sl_en_command
+    logger = cmd.instance_variable_get(:@logger)
+    logger.define_singleton_method(:logged_warnings) { ["Source x down"] }
+    cmd.instance_variable_set(:@history, Object.new.tap { |h| h.define_singleton_method(:record!) { |**| nil } })
+    cmd.instance_variable_set(:@base_name, "mypod-2026-01-15")
+    cmd.instance_variable_set(:@pipeline_start, Time.now)
+    cmd.instance_variable_set(:@warnings, [])
+    paths = %w[mypod-2026-01-15 mypod-2026-01-15-en].map { |b| File.join(config.episodes_dir, "#{b}.mp3") }
+
+    AudioAssembler.stub(:probe_duration, 61.0) { capture_io { cmd.send(:finalize, paths, sl_script, [], []) } }
+
+    assert_includes logger.messages, "\u26A0 2 episode(s) produced (with warnings)"
+    assert_includes logger.messages, "  - Source x down"
+    refute_includes logger.messages, "\u2713 2 episode(s) produced"
+  end
+
   # --- P19-8 (Q-158): the first-attempt review bundle ---
 
   BLOCKER_ISSUE = {severity: "BLOCKER", check: "fact", segment: "Uvod", message: "Wrong date", auto_fixed: false}.freeze
@@ -1381,6 +1412,7 @@ class TestGenerateCommand < Minitest::Test
     def error(msg) = @messages << msg
     def phase_start(_) = nil
     def phase_end(_) = nil
+    def logged_warnings = []
   end
 
   def build_command

@@ -276,6 +276,34 @@ class TestUploadsCommand < Minitest::Test
     assert_equal 1, @code, "LingQ failure (non-rate-limit) should produce non-zero exit"
   end
 
+  # P34-8: the batch stderr names the pod whose LingQ phase failed, as it
+  # does for a failed site sync, so `podgen status` can attribute it.
+  def test_lingq_failure_names_the_pod_on_stderr
+    ok = ok_r2_result
+    cmd = stub_cmd(["pod_a"])
+    cmd.define_singleton_method(:run_r2_for) { |_| ok }
+    cmd.define_singleton_method(:run_lingq_for) do |_|
+      LQResult.new(uploaded: 0, attempted: 2, errors: [{type: :upload, message: "x"}, {type: :upload, message: "y"}])
+    end
+    cmd.define_singleton_method(:pending_count_for) { |_| 0 }
+
+    _out, err = capture_io { cmd.run }
+
+    assert_includes err, "uploads: pod_a LingQ upload FAILED (2 error(s))\n"
+  end
+
+  def test_lingq_not_configured_prints_no_failure_line
+    ok = ok_r2_result
+    cmd = stub_cmd(["pod_a"])
+    cmd.define_singleton_method(:run_r2_for) { |_| ok }
+    cmd.define_singleton_method(:run_lingq_for) { |_| LQResult.new(uploaded: 0, attempted: 0, errors: [{type: :not_configured, message: "x"}]) }
+    cmd.define_singleton_method(:pending_count_for) { |_| 0 }
+
+    _out, err = capture_io { cmd.run }
+
+    refute_includes err, "LingQ upload FAILED"
+  end
+
   # ── run_round_robin (characterization, private) ──
 
   def test_round_robin_rotates_one_upload_per_pod_per_round
