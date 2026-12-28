@@ -11,18 +11,32 @@ class YouTubeDownloader
   include Loggable
   DEFAULT_BROWSER = "chrome"
 
+  # Raised when yt-dlp is still running at its deadline. A RuntimeError, so
+  # callers treat it like any other failed yt-dlp run.
+  class TimedOut < RuntimeError; end
+
+  # Bounds on one yt-dlp run (P37-6): `--cookies-from-browser` can block on
+  # a keychain prompt, and a run without end would hold the caller and any
+  # lock it has. Queries (version, metadata, thumbnail, captions) take
+  # seconds; an audio download is bounded more loosely.
+  QUERY_TIMEOUT = 120
+  DOWNLOAD_TIMEOUT = 1800
+  KILL_GRACE = 2
+
   def initialize(logger: nil)
     @logger = logger
     @verified = false
     @browser = ENV.fetch("YOUTUBE_BROWSER", DEFAULT_BROWSER)
+    @query_timeout = QUERY_TIMEOUT
+    @download_timeout = DOWNLOAD_TIMEOUT
   end
 
   # Returns { id:, title:, description:, duration:, url:, uploader:, thumbnail: }
   def fetch_metadata(url)
     verify_yt_dlp!
     log("Fetching metadata: #{url}")
-    stdout, stderr, status = Open3.capture3(
-      "yt-dlp", *cookies_args, "--dump-json", "--no-playlist", url
+    stdout, stderr, status = capture(
+      "yt-dlp", *cookies_args, "--dump-json", "--no-playlist", url, timeout: @query_timeout
     )
     raise "yt-dlp metadata failed: #{stderr.strip}" unless status.success?
 
@@ -47,13 +61,14 @@ class YouTubeDownloader
     path = "#{stem}.%(ext)s"
 
     log("Downloading thumbnail: #{url}")
-    _stdout, stderr, status = Open3.capture3(
+    _stdout, stderr, status = capture(
       "yt-dlp", *cookies_args,
       "--write-thumbnail", "--skip-download",
       "--convert-thumbnails", "jpg",
       "--no-playlist",
       "-o", path,
-      url
+      url,
+      timeout: @query_timeout
     )
 
     unless status.success?
@@ -82,12 +97,13 @@ class YouTubeDownloader
     expected_path = "#{stem}.mp3"
 
     log("Downloading audio: #{url}")
-    _stdout, stderr, status = Open3.capture3(
+    _stdout, stderr, status = capture(
       "yt-dlp", *cookies_args,
       "-x", "--audio-format", "mp3",
       "--no-playlist",
       "-o", output_template,
-      url
+      url,
+      timeout: @download_timeout
     )
     raise "yt-dlp download failed: #{stderr.strip}" unless status.success?
     raise "Downloaded file not found: #{expected_path}" unless File.exist?(expected_path)
@@ -103,7 +119,7 @@ class YouTubeDownloader
     Dir.mktmpdir("podgen_subs") do |dir|
       output_template = File.join(dir, "subs")
 
-      _stdout, _stderr, status = Open3.capture3(
+      _stdout, _stderr, status = capture(
         "yt-dlp", *cookies_args,
         "--write-auto-subs", "--write-subs",
         "--sub-lang", language,
@@ -111,7 +127,8 @@ class YouTubeDownloader
         "--skip-download",
         "--no-playlist",
         "-o", output_template,
-        url
+        url,
+        timeout: @query_timeout
       )
 
       unless status.success?
@@ -148,6 +165,38 @@ class YouTubeDownloader
     ["--cookies-from-browser", @browser]
   end
 
+  # Runs cmd and returns [stdout, stderr, status], as Open3.capture3 does,
+  # within timeout seconds (P37-6). As VideoGenerator does for ffmpeg, the
+  # child is killed at the deadline (TimedOut) and when this thread is
+  # unwound by anything else; it runs in its own process group so the
+  # ffmpeg yt-dlp starts for a conversion goes with it.
+  def capture(*cmd, timeout:)
+    Open3.popen3(*cmd, pgroup: true) do |stdin, stdout, stderr, waiter|
+      stdin.close
+      readers = [stdout, stderr].map { |io| Thread.new { io.read } }
+      begin
+        unless waiter.join(timeout)
+          raise TimedOut, "#{cmd.first} did not finish within #{timeout}s and was killed"
+        end
+        [readers.first.value, readers.last.value, waiter.value]
+      ensure
+        stop_group(waiter)
+        readers.each(&:join)
+      end
+    end
+  end
+
+  # TERM, then KILL after KILL_GRACE, to the child's whole process group.
+  def stop_group(waiter)
+    return unless waiter.alive?
+
+    Process.kill("TERM", -waiter.pid)
+    Process.kill("KILL", -waiter.pid) unless waiter.join(KILL_GRACE)
+    waiter.join
+  rescue Errno::ESRCH
+    # already gone
+  end
+
   # Delegated to SubtitleParser for backward compatibility with tests.
   def strip_srt_timestamps(srt)
     SubtitleParser.parse_srt(srt)
@@ -156,7 +205,7 @@ class YouTubeDownloader
   def verify_yt_dlp!
     return if @verified
 
-    _out, _err, status = Open3.capture3("yt-dlp", "--version")
+    _out, _err, status = capture("yt-dlp", "--version", timeout: @query_timeout)
     unless status.success?
       raise "yt-dlp is not working correctly. Install with: brew install yt-dlp"
     end
