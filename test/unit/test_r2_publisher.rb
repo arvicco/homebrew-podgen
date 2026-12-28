@@ -62,8 +62,31 @@ class TestR2Publisher < Minitest::Test
     capture_io { publisher.run }
 
     args = calls.first
-    assert(args.each_cons(2).include?(["--include", "site/**/*_thumb.*"]), args.inspect)
-    assert(args.each_cons(2).include?(["--include", "site/**/*_cover.*"]), args.inspect)
+    assert(args.each_cons(2).include?(["--filter", "+ site/**/*_thumb.*"]), args.inspect)
+    assert(args.each_cons(2).include?(["--filter", "+ site/**/*_cover.*"]), args.inspect)
+  end
+
+  # P37-5: rclone applies every --include before any --exclude, so an
+  # --exclude cannot narrow an include. Ordered --filter rules keep the
+  # in-progress `<base>_concat.mp3` and AtomicWriter's `*.tmp.*` names
+  # (which the cover/thumb/favicon globs match) out of the bucket: the
+  # excludes first, the include globs next, everything else last.
+  def test_sync_args_exclude_in_progress_files_before_any_include
+    seed_ep("ep-2026-01-15")
+    calls = []
+    publisher = build_publisher(config: stub_config, runner: ->(env:, args:) {
+      calls << args
+      true
+    })
+
+    capture_io { publisher.run }
+
+    args = calls.first
+    refute_includes args, "--include", "no --include: it would win over the excludes"
+    rules = args.each_cons(2).filter_map { |flag, value| value if flag == "--filter" }
+    assert_equal ["- *_concat.mp3", "- *.tmp.*"], rules.first(2), rules.inspect
+    assert_equal R2Publisher::INCLUDE_GLOBS.map { |g| "+ #{g}" }, rules[2, R2Publisher::INCLUDE_GLOBS.size]
+    assert_equal "- **", rules.last
   end
 
   def test_sync_args_max_delete_option_overrides_the_bound
@@ -312,7 +335,7 @@ class TestR2Publisher < Minitest::Test
     out, = capture_io { publisher.run }
 
     assert_match(/R2 sync is show-wide .*2026-01-15 scopes the tweets only/, out)
-    assert_includes calls.first, "episodes/*.mp3"
+    assert_includes calls.first, "+ episodes/*.mp3"
   end
 
   # Q-160 point 10: a wrong explicit id is a failed run, as on LingQ and

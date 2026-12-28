@@ -43,6 +43,8 @@ class R2Publisher
     "site/custom.css",
     "site/favicon.*"
   ].freeze
+  # Files written in place while a generate or regen runs (P37-5).
+  EXCLUDE_GLOBS = ["*_concat.mp3", "*.tmp.*"].freeze
 
   Result = Struct.new(:synced, :tweets_posted, :errors, keyword_init: true) do
     def success? = errors.empty?
@@ -147,7 +149,13 @@ class R2Publisher
     includes << @config.image if @config.respond_to?(:image) && @config.image
 
     args = ["rclone", "sync", source_dir, dest]
-    includes.each { |f| args.push("--include", f) }
+    # P37-5: rclone applies every --include before any --exclude, so the
+    # in-progress `<base>_concat.mp3` and AtomicWriter's `*.tmp.*` names are
+    # kept out by ordered --filter rules: these excludes, the includes, then
+    # everything else.
+    EXCLUDE_GLOBS.each { |f| args.push("--filter", "- #{f}") }
+    includes.each { |f| args.push("--filter", "+ #{f}") }
+    args.push("--filter", "- **")
     args.push("--max-delete", (@options[:max_delete] || MAX_DELETE).to_s)
     args.push("--dry-run") if @options[:dry_run]
     args.push("-v") if @options[:verbosity] == :verbose
