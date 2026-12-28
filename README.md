@@ -1889,7 +1889,7 @@ podgen/
 │   ├── subtitle_reconciliation_runner.rb # Runs reconciliation once per episode (regen --reconcile)
 │   ├── video_builder.rb      # Cover + audio → .mp4 (reused while newer than the mp3)
 │   ├── video_generator.rb    # ffmpeg video rendering
-│   ├── deadline_command.rb   # External command with a deadline (killed on expiry: video render, thumbnails)
+│   ├── deadline_command.rb   # External command with a deadline (its process group killed on expiry: video render, thumbnails, yt-dlp)
 │   ├── rss_generator.rb      # RSS 2.0 + iTunes + Podcasting 2.0 feed, per language
 │   ├── site_generator.rb     # Static HTML website (ERB templates), per language
 │   ├── segment_timing.rb     # Sentence start times for the site's follow-along transcript

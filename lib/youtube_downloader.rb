@@ -5,6 +5,7 @@ require "json"
 require "tmpdir"
 require "securerandom"
 require_relative "loggable"
+require_relative "deadline_command"
 require_relative "subtitle_parser"
 
 class YouTubeDownloader
@@ -21,7 +22,6 @@ class YouTubeDownloader
   # seconds; an audio download is bounded more loosely.
   QUERY_TIMEOUT = 120
   DOWNLOAD_TIMEOUT = 1800
-  KILL_GRACE = 2
 
   def initialize(logger: nil)
     @logger = logger
@@ -166,35 +166,12 @@ class YouTubeDownloader
   end
 
   # Runs cmd and returns [stdout, stderr, status], as Open3.capture3 does,
-  # within timeout seconds (P37-6). As VideoGenerator does for ffmpeg, the
-  # child is killed at the deadline (TimedOut) and when this thread is
-  # unwound by anything else; it runs in its own process group so the
-  # ffmpeg yt-dlp starts for a conversion goes with it.
+  # within timeout seconds (P37-6). DeadlineCommand runs it in its own
+  # process group, so the ffmpeg yt-dlp starts for a conversion goes with it
+  # at the deadline (TimedOut) and when this thread is unwound otherwise.
   def capture(*cmd, timeout:)
-    Open3.popen3(*cmd, pgroup: true) do |stdin, stdout, stderr, waiter|
-      stdin.close
-      readers = [stdout, stderr].map { |io| Thread.new { io.read } }
-      begin
-        unless waiter.join(timeout)
-          raise TimedOut, "#{cmd.first} did not finish within #{timeout}s and was killed"
-        end
-        [readers.first.value, readers.last.value, waiter.value]
-      ensure
-        stop_group(waiter)
-        readers.each(&:join)
-      end
-    end
-  end
-
-  # TERM, then KILL after KILL_GRACE, to the child's whole process group.
-  def stop_group(waiter)
-    return unless waiter.alive?
-
-    Process.kill("TERM", -waiter.pid)
-    Process.kill("KILL", -waiter.pid) unless waiter.join(KILL_GRACE)
-    waiter.join
-  rescue Errno::ESRCH
-    # already gone
+    DeadlineCommand.capture3(*cmd, timeout: timeout) ||
+      raise(TimedOut, "#{cmd.first} did not finish within #{timeout}s and was killed")
   end
 
   # Delegated to SubtitleParser for backward compatibility with tests.
