@@ -1707,10 +1707,32 @@ class TestGuidelinesParser < Minitest::Test
       "## Stie\n- accent: red\n" => "heading '## Stie' looks like '## Site'; it is not read (headings must match exactly)",
       "##Audio\n- skip: 3\n" => "heading '##Audio' looks like '## Audio'; it is not read (headings must match exactly)",
       "## Sources:\n- exa\n" => "heading '## Sources:' looks like '## Sources'; it is not read (headings must match exactly)",
-      "## Transcription Engines\n- open\n" =>
-        "heading '## Transcription Engines' looks like '## Transcription Engine'; it is not read (headings must match exactly)"
+      "## Sorces\n- exa\n" => "heading '## Sorces' looks like '## Sources'; it is not read (headings must match exactly)",
+      "## Vocabulry\n- level: B1\n" => "heading '## Vocabulry' looks like '## Vocabulary'; it is not read (headings must match exactly)",
+      "## Audio:\n- skip: 3\n" => "heading '## Audio:' looks like '## Audio'; it is not read (headings must match exactly)",
+      "## audio\n- skip: 3\n" => "heading '## audio' looks like '## Audio'; it is not read (headings must match exactly)",
+      "##  Site \n- accent: red\n" => "heading '##  Site' looks like '## Site'; it is not read (headings must match exactly)",
+      "## Twiter\n- enabled: true\n" => "heading '## Twiter' looks like '## Twitter'; it is not read (headings must match exactly)",
+      "## Podcastt\n- name: X\n" => "heading '## Podcastt' looks like '## Podcast'; it is not read (headings must match exactly)",
+      "## Imgae\n- font: Arial\n" => "heading '## Imgae' looks like '## Image'; it is not read (headings must match exactly)",
+      "## Translation  glossary\n- a: b\n" =>
+        "heading '## Translation  glossary' looks like '## Translation Glossary'; it is not read (headings must match exactly)"
     }.each do |text, warning|
       assert_equal [warning], build_parser(text).warnings, text
+    end
+  end
+
+  # Ordinary words one letter away from a known heading (by substitution,
+  # insertion of a different letter or a plural "s") are free-form
+  # headings, not typos; nor are the prompt-only headings, which no section
+  # reader matches.
+  def test_ordinary_heading_near_a_known_one_does_not_warn
+    [
+      "Resources", "Courses", "Done", "Audit", "Size", "Game", "Names", "Lines",
+      "Tropics", "Images", "Languages", "Podcasts", "Formats", "Transcription Engines",
+      "Source", "Autor", "Fromat", "Tone:", "topics", "Format"
+    ].each do |heading|
+      assert_empty build_parser("## #{heading}\nSome text.\n").warnings, heading
     end
   end
 

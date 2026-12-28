@@ -54,11 +54,13 @@ class GuidelinesParser
   ].freeze
   AUDIO_KEYS = %w[engine skip cut autotrim min_pause trim_review tts_model target_language language].freeze
 
-  # Every "## Heading" the code reads, exactly as it must be written. A
-  # heading close to one of these but not equal to it is a typo whose
-  # section is never read (P35-5); other headings are free-form prompt text.
+  # Every "## Heading" a section reader matches, exactly as it must be
+  # written. A heading close to one of these but not equal to it is a typo
+  # whose section is never read (P35-5); other headings are free-form prompt
+  # text (Format, Tone and Topics included: they reach the model only as
+  # part of the whole guidelines text).
   KNOWN_HEADINGS = [
-    "Podcast", "Format", "Tone", "Topics", "Sources", "Audio", "Image", "Site", "LingQ",
+    "Podcast", "Sources", "Audio", "Image", "Site", "LingQ",
     "YouTube", "Twitter", "Links", "Vocabulary", "Translation Glossary", "Language",
     "Transcription Engine", "Name", "Author", "Type", "Target Language",
     "Transcription Language", "Skip Intro"
@@ -235,9 +237,19 @@ class GuidelinesParser
     nil
   end
 
-  # A "## X" line whose X is within a typo of a known heading but is not the
-  # exact "## <heading>" the section readers match (case, spacing, a stray
-  # letter or colon).
+  # A "## X" line that is not the exact "## <heading>" a section reader
+  # matches (trailing spaces are matched) but is a typo of one. The rule is
+  # deliberately narrow so that ordinary words near a heading ("Resources",
+  # "Size", "Done", "Names", "Languages") stay free-form. With X normalized
+  # (outer spaces and one trailing colon dropped, inner runs of spaces
+  # squeezed, case folded), X warns as heading H when:
+  #   (a) X equals H, or
+  #   (b) X is H with two neighbouring letters swapped ("Stie"), or
+  #   (c) H has 7+ letters and X is H with one letter dropped ("Sorces") or
+  #       one letter doubled ("Podcastt") — except dropping a final "s"
+  #       ("Source"), which is a word in its own right.
+  # A substituted letter, an inserted different letter and a plural "s" never
+  # warn: each of those as often makes a real word as a typo.
   HEADING_LINE = /^##(?!#)(.*)$/
 
   def warn_near_miss_headings
@@ -245,35 +257,34 @@ class GuidelinesParser
       rest = rest.rstrip
       next if KNOWN_HEADINGS.any? { rest == " #{it}" }
 
-      name = rest.strip.downcase
-      known = KNOWN_HEADINGS.find do |heading|
-        edit_distance(name, heading.downcase) <= ((heading.length <= 5) ? 1 : 2)
-      end
+      name = rest.strip.delete_suffix(":").strip.squeeze(" ").downcase
+      known = KNOWN_HEADINGS.find { heading_typo?(name, it.downcase) }
       next unless known
 
       @warnings << "heading '###{rest}' looks like '## #{known}'; it is not read (headings must match exactly)"
     end
   end
 
-  # Edit distance where swapping two neighbouring letters ("Stie") is one
-  # edit, like an insertion, deletion or substitution.
-  def edit_distance(a, b)
-    before = nil
-    previous = (0..b.length).to_a
-    (1..a.length).each do |i|
-      current = [i]
-      (1..b.length).each do |j|
-        cost = (a[i - 1] == b[j - 1]) ? 0 : 1
-        best = [previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost].min
-        if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]
-          best = [best, before[j - 2] + 1].min
-        end
-        current << best
-      end
-      before = previous
-      previous = current
+  def heading_typo?(name, heading)
+    return true if name == heading
+    return swapped_neighbours?(name, heading) if name.length == heading.length
+    return false if heading.delete(" ").length < 7
+
+    if name.length == heading.length - 1
+      return false if heading.end_with?("s") && name == heading.chop
+
+      heading.length.times.any? { |i| heading[0...i] + heading[(i + 1)..] == name }
+    elsif name.length == heading.length + 1
+      heading.length.times.any? { |i| heading[0..i] + heading[i] + heading[(i + 1)..] == name }
+    else
+      false
     end
-    previous.last
+  end
+
+  def swapped_neighbours?(name, heading)
+    diffs = name.length.times.reject { name[it] == heading[it] }
+    diffs.length == 2 && diffs[1] == diffs[0] + 1 &&
+      name[diffs[0]] == heading[diffs[1]] && name[diffs[1]] == heading[diffs[0]]
   end
 
   # Shared iterator for flat key-value sections.
