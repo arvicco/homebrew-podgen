@@ -564,8 +564,8 @@ class VocabularyAnnotator
       [tl, thread]
     end
 
-    calls.each do |tl, thread|
-      enrichments = thread.value
+    # Every call is joined before anything is raised: no call outlives this method.
+    calls.map { |tl, thread| [tl, thread.value] }.each do |tl, enrichments|
       raise enrichments if enrichments.is_a?(StandardError)
 
       by_lemma = enrichments_by_lemma(enrichments)

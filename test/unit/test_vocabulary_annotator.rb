@@ -851,6 +851,21 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_equal({ "English" => "house" }, entries.first[:translations])
   end
 
+  # A failing first language must not leave the other call running: its
+  # log lines would land in a later phase of the run.
+  def test_enrich_multi_language_first_language_error_waits_for_the_other_call
+    logs = []
+    replies = enrich_replies.merge("English" => RuntimeError.new("boom"))
+    annotator, = enrich_annotator(replies, logs, before_reply: ->(lang) { sleep 0.2 if lang == "Russian" })
+
+    error = assert_raises(RuntimeError) do
+      annotator.send(:enrich_multi_language!, [{ lemma: "hiša" }], language: "sl", target_languages: %w[English Russian], filters: {})
+    end
+
+    assert_equal "boom", error.message
+    assert(logs.any? { it.include?("Vocabulary enriched (Russian) in ") }, "the Russian call was still running at the raise")
+  end
+
   def test_enrich_multi_language_logs_name_the_language_and_stay_contiguous
     logs = []
     annotator, = enrich_annotator(enrich_replies, logs)
