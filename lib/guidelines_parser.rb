@@ -402,6 +402,10 @@ class GuidelinesParser
         @warnings << "Audio: trim_review '#{item.value}' is not a whole number from 0 to 100; ignored"
       else
         warn_unknown_key("Audio", item.key) unless AUDIO_KEYS.include?(item.key)
+        if item.key == "engine"
+          @warnings << "Audio: engine '#{item.value}' is not read; engines are given as a sub-list " \
+            "('- engine:' followed by indented '- <code>' items)"
+        end
         config[item.key.to_sym] = item.value
       end
     end

@@ -1736,6 +1736,14 @@ class TestGuidelinesParser < Minitest::Test
     end
   end
 
+  def test_inline_engine_under_audio_warns_that_engines_are_a_sub_list
+    parser = build_parser("## Audio\n- engine: groq\n")
+
+    assert_equal ["Audio: engine 'groq' is not read; engines are given as a sub-list " \
+      "('- engine:' followed by indented '- <code>' items)"], parser.warnings
+    assert_equal "groq", parser.audio_section[:engine]
+  end
+
   def test_free_form_and_exact_headings_do_not_warn
     parser = build_parser(<<~MD)
       # Podcast Guidelines
