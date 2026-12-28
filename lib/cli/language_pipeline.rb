@@ -748,7 +748,11 @@ module PodgenCLI
 
     def story_engine
       require_relative File.join(File.expand_path("../..", __dir__), "lib", "transcription", "elevenlabs_engine")
-      Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger)
+      require_relative File.join(File.expand_path("../..", __dir__), "lib", "transcription", "key_terms")
+      # The same key terms EngineManager gives its engines (P35-3): this
+      # prepass result is reused as the "elab" transcript.
+      key_terms = Transcription::KeyTerms.from({title: @episode&.dig(:title), description: @episode&.dig(:description)})
+      Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger, key_terms: key_terms)
     end
 
     def story_agent

@@ -39,9 +39,12 @@ module Transcription
     # The model id each engine sets from its ENV default (P34-1).
     attr_reader :model
 
-    def initialize(language: "sl", logger: nil)
+    # key_terms: proper names of the episode (KeyTerms.from, P35-3); each
+    # engine sends them in its vendor's own field, or not at all.
+    def initialize(language: "sl", logger: nil, key_terms: [])
       @language = language
       @logger = logger
+      @key_terms = key_terms
     end
 
     def transcribe(_audio_path)

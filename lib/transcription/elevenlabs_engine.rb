@@ -10,7 +10,15 @@ module Transcription
   class ElevenlabsEngine < BaseEngine
     ENDPOINT = "https://api.elevenlabs.io/v1/speech-to-text"
 
-    def initialize(language: "sl", logger: nil)
+    # Scribe's documented `keyterms` limits (P35-3): at most 1000 terms, 50
+    # characters and 5 words each, none of < > { } [ ] \. A term outside
+    # them is dropped, never sent (the API refuses the whole request).
+    KEYTERMS_MAX = 1000
+    KEYTERM_MAX_CHARS = 50
+    KEYTERM_MAX_WORDS = 5
+    KEYTERM_FORBIDDEN = /[<>{}\[\]\\]/
+
+    def initialize(language: "sl", logger: nil, key_terms: [])
       super
       @api_key = ENV.fetch("ELEVENLABS_API_KEY") { raise "ELEVENLABS_API_KEY not set" }
       @model = ENV.fetch("ELEVENLABS_SCRIBE_MODEL", "scribe_v3")
@@ -88,6 +96,7 @@ module Transcription
         language_code: @language,
         timestamps_granularity: "word"
       }
+      add_keyterms(body)
 
       response = begin
         HTTParty.post(
@@ -106,6 +115,25 @@ module Transcription
       end
 
       JSON.parse(response.body)
+    end
+
+    # Scribe reads a list as the same field name repeated (`keyterms`, no
+    # brackets: it ignores `keyterms[]`), and HTTParty brackets an Array
+    # value. So each term gets its own key, an unfrozen "keyterms" in a
+    # hash compared by identity. No term within the limits: body unchanged.
+    def add_keyterms(body)
+      terms = @key_terms.select { valid_keyterm?(it) }.first(KEYTERMS_MAX)
+      return body if terms.empty?
+
+      body.compare_by_identity
+      terms.each { body[+"keyterms"] = it }
+      body
+    end
+
+    def valid_keyterm?(term)
+      words = term.to_s.split
+      !words.empty? && words.size <= KEYTERM_MAX_WORDS && term.length <= KEYTERM_MAX_CHARS &&
+        !term.match?(KEYTERM_FORBIDDEN)
     end
 
     # Engine segment contract: start/end/text plus the whisper-style quality

@@ -2056,6 +2056,23 @@ class TestLanguagePipeline < Minitest::Test
     end
   end
 
+  # P35-3: the Scribe prepass gets the key terms of the episode's title and
+  # description, as the engines EngineManager builds do.
+  def test_story_engine_is_given_key_terms_from_the_episode
+    saved = ENV["ELEVENLABS_API_KEY"]
+    ENV["ELEVENLABS_API_KEY"] = "test-key"
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@episode,
+      {title: "Mačka Tilka", description: "Pravljico je zapisal Branko Vidmar."})
+
+    engine = pipeline.send(:story_engine)
+
+    assert_instance_of Transcription::ElevenlabsEngine, engine
+    assert_equal ["Mačka Tilka", "Branko Vidmar"], engine.instance_variable_get(:@key_terms)
+  ensure
+    saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
+  end
+
   def test_plan_story_trim_leaves_this_episode_own_record_out
     write_feed_record("old-2026-01-01", url: LISTEN_URL)
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})

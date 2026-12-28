@@ -14,7 +14,9 @@ module Transcription
     MAX_FILE_SIZE = 25 * 1024 * 1024 # 25 MB
     TARGET_SIZE_MB = 24.0 # leave 1 MB headroom
 
-    def initialize(language: "sl", logger: nil)
+    # key_terms are accepted and not sent: Groq's Whisper has no key-term
+    # field (P35-3).
+    def initialize(language: "sl", logger: nil, key_terms: [])
       super
       @api_key = ENV.fetch("GROQ_API_KEY") { raise "GROQ_API_KEY not set" }
       @model = ENV.fetch("GROQ_WHISPER_MODEL", "whisper-large-v3")

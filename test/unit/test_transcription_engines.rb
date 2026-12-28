@@ -969,3 +969,123 @@ class TestEngineFileHandleClosing < Minitest::Test
     assert_no_leaked_handles(Transcription::ElevenlabsEngine.new(language: "en"), { "text" => "hi", "words" => [] }.to_json)
   end
 end
+
+# ── Key terms (P35-3) ───────────────────────────────────────────────────────
+
+class TestEngineKeyTerms < Minitest::Test
+  TERMS = ["Mačka Tilka", "Branko Vidmar"].freeze
+
+  def setup
+    @audio = Tempfile.new(["test", ".mp3"])
+    @audio.write("fake audio data")
+    @audio.flush
+    @saved = %w[WHISPER_MODEL ELEVENLABS_SCRIBE_MODEL].to_h { [it, ENV.delete(it)] }
+  end
+
+  def teardown
+    @audio.close!
+    @saved.each { |k, v| v ? ENV[k] = v : ENV.delete(k) }
+  end
+
+  # The request body of each call posted.
+  def posted(response_body)
+    bodies = []
+    post = lambda do |_url, **kw|
+      bodies << kw[:body]
+      MockHTTPResponse.new(code: 200, body: response_body.to_json, "success?": true)
+    end
+    HTTParty.stub(:post, post) { yield }
+    bodies
+  end
+
+  # The body's non-file multipart fields as HTTParty puts them on the wire.
+  def wire_fields(body)
+    HTTParty::Request::Body.new(body, force_multipart: true).prepared_parts
+      .reject { |_k, _v, file| file }.map { |k, v, _| [k, v] }
+  end
+
+  def test_base_engine_stores_key_terms_defaulting_to_empty
+    assert_equal [], Transcription::BaseEngine.new(language: "sl").instance_variable_get(:@key_terms)
+    assert_equal TERMS, Transcription::BaseEngine.new(language: "sl", key_terms: TERMS).instance_variable_get(:@key_terms)
+  end
+
+  def test_openai_gpt_transcribe_sends_terms_as_keywords_array
+    engine = Transcription::OpenaiEngine.new(language: "sl", key_terms: TERMS)
+    body = posted({ "text" => "hi" }) { engine.transcribe(@audio.path) }.first
+
+    assert_equal [["model", "gpt-transcribe"], ["response_format", "json"], ["languages[]", "sl"],
+      ["keywords[]", "Mačka Tilka"], ["keywords[]", "Branko Vidmar"]], wire_fields(body)
+  end
+
+  def test_openai_without_terms_sends_todays_body
+    engine = Transcription::OpenaiEngine.new(language: "sl")
+    body = posted({ "text" => "hi" }) { engine.transcribe(@audio.path) }.first
+
+    assert_equal [:file, :model, :response_format, "languages[]"], body.keys
+    assert_equal [["model", "gpt-transcribe"], ["response_format", "json"], ["languages[]", "sl"]], wire_fields(body)
+  end
+
+  def test_openai_other_models_send_no_keywords
+    %w[gpt-4o-mini-transcribe gpt-4o-transcribe whisper-1].each do |model|
+      ENV["WHISPER_MODEL"] = model
+      engine = Transcription::OpenaiEngine.new(language: "sl", key_terms: TERMS)
+      response = { "text" => "hi", "segments" => [], "duration" => 1.0 }
+      body = posted(response) { engine.transcribe(@audio.path) }.first
+
+      assert_equal [:file, :model, :response_format, :language], body.keys, model
+    end
+  end
+
+  def test_elevenlabs_sends_each_term_as_a_repeated_keyterms_field
+    engine = Transcription::ElevenlabsEngine.new(language: "sl", key_terms: TERMS)
+    bodies = posted({ "text" => "hi", "words" => [] }) do
+      engine.transcribe(@audio.path)
+      engine.transcribe_lines(@audio.path)
+    end
+
+    assert_equal 2, bodies.size
+    bodies.each do |body|
+      assert_equal [["model_id", "scribe_v3"], ["language_code", "sl"], ["timestamps_granularity", "word"],
+        ["keyterms", "Mačka Tilka"], ["keyterms", "Branko Vidmar"]], wire_fields(body)
+    end
+  end
+
+  def test_elevenlabs_without_terms_sends_todays_body
+    engine = Transcription::ElevenlabsEngine.new(language: "sl")
+    bodies = posted({ "text" => "hi", "words" => [] }) do
+      engine.transcribe(@audio.path)
+      engine.transcribe_lines(@audio.path)
+    end
+
+    bodies.each do |body|
+      refute body.compare_by_identity?
+      assert_equal [:file, :model_id, :language_code, :timestamps_granularity], body.keys
+    end
+  end
+
+  def test_elevenlabs_drops_terms_outside_the_vendor_limits
+    bad = ["a" * 51, "Ena Dva Tri Štiri Pet Šest", "Ana <b>", "Ana {x}", "Ana [x]", "Ana \\ x", "", "  "]
+    engine = Transcription::ElevenlabsEngine.new(language: "sl", key_terms: bad + ["Rozina", "b" * 50])
+    body = posted({ "text" => "hi", "words" => [] }) { engine.transcribe(@audio.path) }.first
+
+    assert_equal ["Rozina", "b" * 50], wire_fields(body).filter_map { |k, v| v if k == "keyterms" }
+  end
+
+  def test_elevenlabs_all_terms_dropped_sends_todays_body
+    engine = Transcription::ElevenlabsEngine.new(language: "sl", key_terms: ["<x>"])
+    body = posted({ "text" => "hi", "words" => [] }) { engine.transcribe(@audio.path) }.first
+
+    refute body.compare_by_identity?
+    assert_equal [:file, :model_id, :language_code, :timestamps_granularity], body.keys
+  end
+
+  def test_groq_sends_nothing_for_terms
+    plain, with_terms = [[], TERMS].map do |terms|
+      engine = Transcription::GroqEngine.new(language: "sl", key_terms: terms)
+      body = posted({ "text" => "hi", "segments" => [] }) { engine.transcribe(@audio.path) }.first
+      wire_fields(body)
+    end
+
+    assert_equal plain, with_terms
+  end
+end

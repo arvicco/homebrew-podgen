@@ -240,6 +240,42 @@ class TestEngineManager < Minitest::Test
     assert_equal({ title: "T", description: "D" }, reconciler.last_context)
   end
 
+  # P35-3: every engine built is given the key terms of the episode context.
+  def test_transcribe_builds_every_engine_with_key_terms_from_context
+    built = {}
+    stubbed = Transcription::EngineManager::REGISTRY.to_h do |code, klass|
+      [klass, lambda do |**kw|
+        built[code] = kw
+        MockTranscriptionEngine.new(result: { text: code, segments: [] }, model: "m")
+      end]
+    end
+    manager = build_manager(%w[open elab groq])
+    stub_reconciler(manager, MockReconciler.new)
+    context = { title: "Mačka Tilka", description: "Pravljico je zapisal Branko Vidmar." }
+
+    stub_all(stubbed.to_a) { manager.transcribe("/fake.mp3", context: context) }
+
+    assert_equal %w[open elab groq].sort, built.keys.sort
+    built.each_value do |kw|
+      assert_equal ["Mačka Tilka", "Branko Vidmar"], kw[:key_terms]
+      assert_equal "sl", kw[:language]
+    end
+  end
+
+  def test_transcribe_without_context_builds_engines_with_no_key_terms
+    built = []
+    manager = build_manager(["open"])
+    stub_reconciler(manager, MockReconciler.new)
+    fake = lambda do |**kw|
+      built << kw
+      MockTranscriptionEngine.new(result: { text: "o", segments: [] })
+    end
+
+    Transcription::OpenaiEngine.stub(:new, fake) { manager.transcribe("/fake.mp3") }
+
+    assert_equal [[]], built.map { it[:key_terms] }
+  end
+
   def test_real_engines_expose_their_configured_model
     saved = ENV.to_h.slice("OPENAI_API_KEY", "GROQ_API_KEY", "ELEVENLABS_API_KEY")
     %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { ENV[it] ||= "test-key" }
@@ -436,5 +472,13 @@ class TestEngineManager < Minitest::Test
 
   def stub_reconciler(manager, mock_reconciler)
     manager.define_singleton_method(:build_reconciler) { mock_reconciler }
+  end
+
+  # Stubs .new on each [klass, fake] pair for the block.
+  def stub_all(pairs, &block)
+    return yield if pairs.empty?
+
+    klass, fake = pairs.first
+    klass.stub(:new, fake) { stub_all(pairs.drop(1), &block) }
   end
 end
