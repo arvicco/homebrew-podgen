@@ -23,12 +23,12 @@ class TestDeadlineCommand < Minitest::Test
   end
 
   def test_capture3_kills_the_child_and_returns_nil_on_expiry
-    pid_path = File.join(@tmpdir, "pid")
+    script = stuck_script("sleeper\n")
+    started = now
 
-    result = DeadlineCommand.capture3("sh", "-c", 'echo $$ > "$0"; exec sleep 60', pid_path, timeout: 0.5)
-
-    assert_nil result
-    refute process_alive?(Integer(File.read(pid_path))), "the stuck child must be gone"
+    assert_nil call_in_time(script, timeout: 0.5)
+    assert_operator now - started, :<, 0.5 + DeadlineCommand::KILL_GRACE + 2, "must return at the bound"
+    assert_none_left
   end
 
   # A command that leaves a grandchild holding its output pipes: killing the
@@ -104,12 +104,4 @@ class TestDeadlineCommand < Minitest::Test
   end
 
   def left? = system("pgrep", "-f", @tmpdir, out: File::NULL)
-
-
-  def process_alive?(pid)
-    Process.kill(0, pid)
-    true
-  rescue Errno::ESRCH
-    false
-  end
 end

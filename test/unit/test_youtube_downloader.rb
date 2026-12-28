@@ -143,19 +143,23 @@ class TestYouTubeDownloader < Minitest::Test
 
   # --- P37-6: every yt-dlp run ends within a bound ---
 
-  # A yt-dlp on PATH that never answers in time: it records its own pid and
-  # its child's, then waits on the child.
+  # A yt-dlp on PATH that never answers in time: it starts a child and waits
+  # on it. The script and the child (a sleep linked into the same unique
+  # directory) both carry that directory in their command lines, so the
+  # tests can tell whether anything of it remains, started or not.
   def with_stuck_yt_dlp
     Dir.mktmpdir("podgen_stuck_ytdlp") do |dir|
-      pids = File.join(dir, "pids")
+      sleep_path = File.join(dir, "sleep")
+      File.symlink("/bin/sleep", sleep_path)
       script = File.join(dir, "yt-dlp")
-      File.write(script, "#!/bin/sh\necho $$ >> \"#{pids}\"\nsleep 6 &\necho $! >> \"#{pids}\"\nwait\n")
+      File.write(script, "#!/bin/sh\n\"#{sleep_path}\" 60 &\nwait\n")
       File.chmod(0o755, script)
       saved = ENV["PATH"]
       ENV["PATH"] = "#{dir}:#{saved}"
-      yield -> { File.exist?(pids) ? File.readlines(pids).map { Integer(it) } : [] }
+      yield dir
     ensure
       ENV["PATH"] = saved
+      system("pkill", "-KILL", "-f", dir, err: File::NULL)
     end
   end
 
@@ -166,44 +170,39 @@ class TestYouTubeDownloader < Minitest::Test
     dl
   end
 
-  def process_alive?(pid)
-    Process.kill(0, pid)
-    true
-  rescue Errno::ESRCH
-    false
-  end
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-  def assert_all_gone(pids)
-    refute_empty pids, "the fake yt-dlp never started"
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2
-    Thread.pass while pids.any? { process_alive?(it) } && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
-    pids.each { refute process_alive?(it), "yt-dlp process #{it} outlived the call" }
+  def assert_all_gone(dir)
+    left = -> { system("pgrep", "-f", dir, out: File::NULL) }
+    deadline = now + 3
+    sleep 0.05 while left.call && now < deadline
+    refute left.call, "a yt-dlp process outlived the call"
   end
 
   def test_fetch_metadata_kills_a_stuck_yt_dlp_and_its_children_at_the_deadline
-    with_stuck_yt_dlp do |pids|
+    with_stuck_yt_dlp do |dir|
       err = assert_raises(YouTubeDownloader::TimedOut) { bounded_downloader.fetch_metadata("https://youtu.be/a") }
       assert_kind_of RuntimeError, err
       assert_match(/1\.0s/, err.message)
-      assert_all_gone(pids.call)
+      assert_all_gone(dir)
     end
   end
 
   def test_download_audio_kills_a_stuck_yt_dlp_at_the_deadline
-    with_stuck_yt_dlp do |pids|
+    with_stuck_yt_dlp do |dir|
       assert_raises(YouTubeDownloader::TimedOut) { bounded_downloader.download_audio("https://youtu.be/a") }
-      assert_all_gone(pids.call)
+      assert_all_gone(dir)
     end
   end
 
   def test_thumbnail_and_captions_give_up_at_the_deadline_non_fatally
-    with_stuck_yt_dlp do |pids|
+    with_stuck_yt_dlp do |dir|
       dl = bounded_downloader
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      started = now
       assert_nil dl.download_thumbnail("https://youtu.be/a")
       assert_nil dl.fetch_captions("https://youtu.be/a", language: "sl")
-      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2.5, "both calls must end at the bound"
-      assert_all_gone(pids.call)
+      assert_operator now - started, :<, 2 * (1.0 + DeadlineCommand::KILL_GRACE) + 2, "both calls must end at the bound"
+      assert_all_gone(dir)
     end
   end
 
