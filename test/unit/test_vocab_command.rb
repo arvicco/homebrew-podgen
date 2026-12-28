@@ -233,6 +233,44 @@ class TestVocabCommand < Minitest::Test
     assert_equal({"English" => "A wild canine"}, entry["definitions"])
   end
 
+  def test_edit_marks_the_entry_hand_edited
+    capture_io { build_command("edit", "testpod", "lupo", "--lang", "English", "--translation", "wolf").run }
+
+    assert_equal VocabCache::HAND_EDITED, VocabCache.new(cache_path).fetch("lupo")["source"]
+  end
+
+  # --- clear (P36-7) ---
+
+  def test_clear_removes_machine_entries_keeps_marked_and_prints_counts
+    cache = VocabCache.new(cache_path)
+    cache.store("gatto", translations: {"English" => "cat"})
+    cache.set("lupo", "English", translation: "wolf", source: VocabCache::HAND_EDITED)
+    cache.save
+    code = nil
+    out, = capture_io { code = build_command("clear", "testpod").run }
+
+    assert_equal 0, code
+    assert_includes out, "1 of 2 cleared, 1 hand-edited kept"
+    assert_equal ["lupo"], VocabCache.new(cache_path).lemmas
+    assert_equal 1, Dir.glob(File.join(File.dirname(cache_path), "vocab_cache-*.yml")).size
+  end
+
+  def test_clear_refuses_while_run_lock_is_held
+    cache = VocabCache.new(cache_path)
+    cache.store("gatto", translations: {"English" => "cat"})
+    cache.save
+    File.open(File.join(File.dirname(cache_path), "run.lock"), File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      code = nil
+      _out, err = capture_io { code = build_command("clear", "testpod").run }
+
+      assert_equal 1, code
+      assert_includes err, "run in progress"
+    end
+    assert_equal ["gatto"], VocabCache.new(cache_path).lemmas
+    assert_empty Dir.glob(File.join(File.dirname(cache_path), "vocab_cache-*.yml"))
+  end
+
   def test_edit_without_lang_is_usage_error
     code = nil
     _out, err = capture_io { code = build_command("edit", "testpod", "lupo", "--translation", "wolf").run }

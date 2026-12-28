@@ -1126,7 +1126,7 @@ A band that has fewer words than its share passes the unused slots to the next b
 #### Cross-episode memory: ledger and cache
 
 - **Ledger** — derived on every run from the show's own transcripts (nothing stored): a lemma already explained in an earlier episode is not explained again until enough episodes have passed — the 2nd explanation at least 8 episodes after the 1st, the 3rd at least 20 after the 2nd, the 4th at least 50 after the 3rd; after 4 explanations it is not explained again (a candidate for known vocabulary). Re-exposed lemmas may fill at most a quarter (rounded up) of the entries the section actually lists; when more qualify, the ones explained longest ago are kept and the freed places go to new words — with no new words left, the section is shorter. Re-exposed lemmas are named in the run log. `--include` words and key words bypass the ledger; known words always win. `revocab` sees only the episodes before the one it re-annotates.
-- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh.
+- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it.
 
 In **RSS transcript HTML** (for podcast apps), the vocabulary section is stripped and bold markers are removed, producing clean readable text. This is because podcast apps (Pocket Casts, Apple Podcasts, etc.) do not render HTML formatting or links in transcripts.
 
@@ -1158,6 +1158,7 @@ podgen vocab list lahko_noc                # show all known words
 podgen vocab review fiabe [--min 3]        # lemmas explained 3+ times (count, last episode), known ones excluded; --min must be at least 1
 podgen vocab review fiabe --promote        # add every listed lemma to known vocabulary
 podgen vocab edit fiabe accorgersi --lang English --translation "to notice" [--definition "..."]  # fix a cached gloss for future episodes
+podgen vocab clear fiabe                   # dated copy of the gloss cache, then drop machine-written entries (hand-edited kept)
 ```
 
 Known words are stored as lemmas (dictionary forms) in `podcasts/<name>/known_vocabulary.yml`. All derivatives (conjugations, cases) of a known lemma are automatically excluded — matching is on the lemma returned by Claude, not the surface form in the text.

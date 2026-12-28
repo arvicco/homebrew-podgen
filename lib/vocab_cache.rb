@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require_relative "atomic_writer"
 require_relative "yaml_loader"
 
@@ -17,7 +18,13 @@ require_relative "yaml_loader"
 # fetch for another part of speech is a miss, and storing one replaces the
 # entry (one gloss per lemma). An entry without "pos" (written before it
 # existed) matches any part of speech and takes the first one stored.
+#
+# "source" (P36-7, additive) is HAND_EDITED on an entry written by
+# `vocab edit`; machine-written entries carry none. clear_machine_entries!
+# drops the unmarked entries and keeps the marked ones.
 class VocabCache
+  HAND_EDITED = "owner"
+
   attr_reader :path
 
   # output/<pod>/vocab_cache.yml, next to the show's episodes dir.
@@ -54,11 +61,13 @@ class VocabCache
     entry
   end
 
-  # Overwrites one language's translation (and definition, when given).
-  def set(lemma, lang, translation:, definition: nil)
+  # Overwrites one language's translation (and definition, when given);
+  # source: marks the entry (HAND_EDITED from `vocab edit`).
+  def set(lemma, lang, translation:, definition: nil, source: nil)
     entry = slot(lemma)
     entry["translations"][lang.to_s] = translation
     entry["definitions"][lang.to_s] = definition if definition
+    entry["source"] = source if source
     @dirty = true
     entry
   end
@@ -75,6 +84,21 @@ class VocabCache
   # Entries whose first_seen is +basename+.
   def first_seen_by(basename)
     @data.values.select { it.is_a?(Hash) && it["first_seen"] == basename }
+  end
+
+  # Copies the stored file to vocab_cache-<date>.yml beside it (never over
+  # an existing copy, so a second clear on the same day keeps the original),
+  # then removes every entry not marked HAND_EDITED and saves.
+  # Returns {total:, cleared:, kept:, copy:, copy_written:}.
+  def clear_machine_entries!(date:)
+    copy = File.join(File.dirname(@path), "#{File.basename(@path, ".yml")}-#{date}.yml")
+    copy_written = File.exist?(@path) && !File.exist?(copy)
+    FileUtils.cp(@path, copy) if copy_written
+    total = @data.size
+    @data.select! { |_lemma, entry| entry.is_a?(Hash) && entry["source"] == HAND_EDITED }
+    @dirty = true if @data.size < total
+    save
+    {total: total, cleared: total - @data.size, kept: @data.size, copy: copy, copy_written: copy_written}
   end
 
   def save

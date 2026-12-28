@@ -43,6 +43,7 @@ module PodgenCLI
       when "list"   then list_words
       when "review" then review_words
       when "edit"   then edit_word
+      when "clear"  then clear_cache
       else usage; 2
       end
     end
@@ -154,9 +155,39 @@ module PodgenCLI
       end
 
       cache = VocabCache.for_config(@config)
-      cache.set(@word, @lang, translation: @translation, definition: @definition)
+      cache.set(@word, @lang, translation: @translation, definition: @definition, source: VocabCache::HAND_EDITED)
       cache.save
       puts "Cached #{@word.downcase} (#{@lang})"
+      0
+    end
+
+    # P36-7: keeps a dated copy of the gloss cache, then drops the
+    # machine-written entries (hand-edited ones stay). Holds the show's
+    # run lock meanwhile, so it refuses while a generate runs and no
+    # generate starts mid-clear.
+    def clear_cache
+      code = require_podcast!("vocab clear")
+      return code if code
+
+      load_config!
+      show_dir = File.dirname(@config.episodes_dir)
+      unless File.exist?(File.join(show_dir, "vocab_cache.yml"))
+        puts "#{@podcast_name}: no gloss cache, nothing to clear"
+        return 0
+      end
+
+      lock_path = File.join(show_dir, "run.lock")
+      File.open(lock_path, File::RDWR | File::CREAT, 0o644) do |lock|
+        unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+          $stderr.puts "A run in progress holds #{lock_path}; vocab clear refused"
+          return 1
+        end
+
+        counts = VocabCache.for_config(@config).clear_machine_entries!(date: Time.now.utc.strftime("%Y-%m-%d"))
+        copy_line = counts[:copy_written] ? "copy written to" : "copy already present, kept:"
+        puts "#{@podcast_name}: #{counts[:cleared]} of #{counts[:total]} cleared, #{counts[:kept]} hand-edited kept " \
+          "(#{copy_line} #{counts[:copy]})"
+      end
       0
     end
 
@@ -175,7 +206,7 @@ module PodgenCLI
     end
 
     def usage
-      $stderr.puts "Usage: podgen vocab <add|remove|list|review|edit> <podcast> [word] [--lang CODE]"
+      $stderr.puts "Usage: podgen vocab <add|remove|list|review|edit|clear> <podcast> [word] [--lang CODE]"
       $stderr.puts
       $stderr.puts "Subcommands:"
       $stderr.puts "  add <podcast> <word>      Add word to known vocabulary"
@@ -183,6 +214,7 @@ module PodgenCLI
       $stderr.puts "  list <podcast>            List known vocabulary words"
       $stderr.puts "  review <podcast>          Lemmas explained --min N (3) times; --promote adds them"
       $stderr.puts "  edit <podcast> <lemma>    Set a cached gloss: --lang LANGUAGE --translation T [--definition D]"
+      $stderr.puts "  clear <podcast>           Dated copy of the gloss cache, then drop its machine-written entries"
       $stderr.puts
       $stderr.puts "Options:"
       $stderr.puts "  --lang CODE   Language code (default: from podcast config)"
