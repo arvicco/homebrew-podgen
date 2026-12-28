@@ -60,20 +60,39 @@ class TestKeyTerms < Minitest::Test
   def test_annotate_key_term_below_cutoff_is_kept_and_flagged
     prompts = []
     captured = annotate_story(prompts: prompts, classified: [
-      {word: "asino", lemma: "asino", level: "A1", pos: "noun"},
-      {word: "campo", lemma: "campo", level: "A1", pos: "noun"},
+      {word: "asino", lemma: "asino", level: "A2", pos: "noun"},
+      {word: "campo", lemma: "campo", level: "A2", pos: "noun"},
       {word: "dorme", lemma: "dormire", level: "B1", pos: "verb"}
     ])
 
     vocab = captured[:vocab]
-    assert_includes vocab, "**asino** (A1 noun)"
-    assert_includes vocab, "**campo** (A1 noun)"
+    assert_includes vocab, "**asino** (A2 noun)"
+    assert_includes vocab, "**campo** (A2 noun)"
     assert captured[:entries].find { |e| e[:lemma] == "asino" }[:key]
     refute captured[:entries].find { |e| e[:lemma] == "dormire" }[:key]
 
     classify_prompt = prompts.find { |p| p.include?("identify all unique words") }
     assert_match(/regardless of their CEFR level.*asino/m, classify_prompt)
     refute_match(/teresa/i, classify_prompt)
+  end
+
+  # P36-3: a key term two or more levels below the show's level is not
+  # listed (A1 on a B1 show); one level below (A2) still is. An --include
+  # word is listed whatever its level.
+  def test_key_term_two_levels_below_show_level_is_not_listed
+    captured = annotate_story(classified: [
+      {word: "asino", lemma: "asino", level: "A1", pos: "noun"},
+      {word: "campo", lemma: "campo", level: "A2", pos: "noun"},
+      {word: "dorme", lemma: "dormire", level: "B1", pos: "verb"}
+    ])
+    vocab = captured[:vocab]
+    refute_includes vocab, "**asino**"
+    assert_includes vocab, "**campo** (A2 noun)"
+    assert_includes vocab, "**dormire** (B1 verb)"
+
+    included = annotate_story(include_words: Set.new(["asino"]),
+      classified: [{word: "asino", lemma: "asino", level: "A1", pos: "noun"}])
+    assert_includes included[:vocab], "**asino** (A1 noun)"
   end
 
   def test_annotate_skips_key_terms_without_earlier_episodes
@@ -102,12 +121,12 @@ class TestKeyTerms < Minitest::Test
         "# t\n\n## Transcript\n\nTesto.\n\n## Vocabulary\n\n- **asino** (A1 noun) — donkey. An animal.\n")
     end
     captured = annotate_story(ledger: VocabLedger.build(dir), max: 1, classified: [
-      {word: "asino", lemma: "asino", level: "A1", pos: "noun"},
+      {word: "asino", lemma: "asino", level: "A2", pos: "noun"},
       {word: "dorme", lemma: "dormire", level: "B1", pos: "verb"},
       {word: "corre", lemma: "correre", level: "B1", pos: "verb"}
     ])
     assert_includes captured[:vocab], "**asino**", "key bypasses the ledger"
-    # Like include_words, a key entry takes a slot but is never cut: the A1 key
+    # Like include_words, a key entry takes a slot but is never cut: the A2 key
     # wins the single slot over the B1 entries at the cutoff.
     assert_equal 1, captured[:vocab].scan("- **").length
   ensure

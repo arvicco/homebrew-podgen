@@ -1018,6 +1018,10 @@ For full CSS control, drop a `site.css` file in your podcast directory (`podcast
 
 **Front page paging:** The index renders the newest `index_episodes` episodes with their player and cover; every older episode is listed in the same page (title, date, duration, link) but hidden, with no player or image until a **Show more episodes (N remaining)** button reveals the next batch. Revealed players use `preload="none"` and covers load lazily, so opening the front page fetches at most `index_episodes` audio headers however long the archive is. Without JavaScript the older episodes stay hidden and a note points to the RSS feed.
 
+**Index thumbnails:** The front page shows each cover through a `<base>_thumb.jpg` next to it in `site/.../episodes/` (184 px on the short side, `magick -resize`), written only when missing or older than the cover; a `clean` regeneration copies the live site's thumbnail instead of re-making it. Episode pages keep the full cover. Without `magick` (or when it fails on a cover) the front page shows the full cover, as it did before thumbnails.
+
+**Follow-along transcript:** When an episode has a reconciled `<base>_timestamps.json`, each transcript sentence the timing matches is wrapped with its start time (`<span data-t="12.34">`); a click or tap on it plays the episode from there, and the sentence being spoken is highlighted while the audio plays (a small inline script, no library). A sentence the timing does not match, and every page without a reconciled timing file, renders exactly as before.
+
 **RSS icon:** When `base_url` is configured, a small feed icon appears next to the podcast title linking to the RSS feed.
 
 ### Source Links
@@ -1105,11 +1109,11 @@ When enabled, after the transcript is saved the pipeline sends the transcript te
 1. **Marked words** in the transcript — all occurrences of each vocabulary word are wrapped in `**bold**`
 2. **Vocabulary section** appended to the transcript file — entries with lemma, IPA pronunciation, CEFR level, part of speech, translation, and definition, **in the order the words first occur in the story**, so the list can be followed while listening. When the episode has key words (below), the section carries two sub-headings: `### Key words` first, then `### Also new`; without key words it is a single flat list. The entry line format is the same either way.
 
-On the generated **site**, bold vocabulary words become hoverable links with tooltip bubbles showing the vocabulary entry (IPA, part of speech, definition). The vocabulary section renders as a definition list with anchored entries (one `<h3>` and list per group when the sub-headings are present). Episode pages show a 📖 Vocabulary link in the header when vocabulary is present.
+On the generated **site**, bold vocabulary words become hoverable links with tooltip bubbles showing the vocabulary entry (IPA, part of speech, definition). The vocabulary section renders as a definition list with anchored entries (one `<h3>` and list per group when the sub-headings are present). Episode pages show a 📖 Vocabulary link in the header when vocabulary is present. A word the show explained in an earlier episode (and this one does not) gets, at its first occurrence on the page, a lighter underline and a tooltip "explained in <episode title>" with that episode's gloss; this is read from the earlier transcripts' vocabulary sections and touches only the site page (not the transcript file, the list or the lesson text).
 
 #### Key words
 
-Before classification, the annotator picks up to 8 story-critical words: words of 4+ letters that occur at least 3 times in the episode, are not proper nouns (a word capitalised in more than half of its mid-sentence occurrences, or never seen mid-sentence at all, is treated as a name), and appear in at most 15% of the show's earlier episodes, ranked by in-episode frequency × inverse document frequency across the show. The classifier is asked to include them whatever their level; matching entries are kept regardless of the CEFR cutoff, the `frequency` preset, the ledger and the `max` cap, and are listed first under `### Key words`. Only known words (below) remove them. Key words need at least one earlier episode to compare against: a show's first episode and `revocab --no-ledger` skip them (logged as `Key terms skipped: no earlier episodes`).
+Before classification, the annotator picks up to 8 story-critical words: words of 4+ letters that occur at least 3 times in the episode, are not proper nouns (a word capitalised in more than half of its mid-sentence occurrences, or never seen mid-sentence at all, is treated as a name), and appear in at most 15% of the show's earlier episodes, ranked by in-episode frequency × inverse document frequency across the show. The classifier is asked to include them whatever their level; matching entries are kept regardless of the CEFR cutoff (except one classified two or more levels below it, e.g. A1 on a B1 show, which is not listed unless it is an `--include` word), the `frequency` preset, the ledger and the `max` cap, and are listed first under `### Key words`. Only known words (below) remove them. Key words need at least one earlier episode to compare against: a show's first episode and `revocab --no-ledger` skip them (logged as `Key terms skipped: no earlier episodes`).
 
 #### Selection policy
 
@@ -1126,7 +1130,7 @@ A band that has fewer words than its share passes the unused slots to the next b
 #### Cross-episode memory: ledger and cache
 
 - **Ledger** — derived on every run from the show's own transcripts (nothing stored): a lemma already explained in an earlier episode is not explained again until enough episodes have passed — the 2nd explanation at least 8 episodes after the 1st, the 3rd at least 20 after the 2nd, the 4th at least 50 after the 3rd; after 4 explanations it is not explained again (a candidate for known vocabulary). Re-exposed lemmas may fill at most a quarter (rounded up) of the entries the section actually lists; when more qualify, the ones explained longest ago are kept and the freed places go to new words — with no new words left, the section is shorter. Re-exposed lemmas are named in the run log. `--include` words and key words bypass the ledger; known words always win. `revocab` sees only the episodes before the one it re-annotates.
-- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh.
+- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it.
 
 In **RSS transcript HTML** (for podcast apps), the vocabulary section is stripped and bold markers are removed, producing clean readable text. This is because podcast apps (Pocket Casts, Apple Podcasts, etc.) do not render HTML formatting or links in transcripts.
 
@@ -1158,6 +1162,7 @@ podgen vocab list lahko_noc                # show all known words
 podgen vocab review fiabe [--min 3]        # lemmas explained 3+ times (count, last episode), known ones excluded; --min must be at least 1
 podgen vocab review fiabe --promote        # add every listed lemma to known vocabulary
 podgen vocab edit fiabe accorgersi --lang English --translation "to notice" [--definition "..."]  # fix a cached gloss for future episodes
+podgen vocab clear fiabe                   # dated copy of the gloss cache, then drop machine-written entries (hand-edited kept)
 ```
 
 Known words are stored as lemmas (dictionary forms) in `podcasts/<name>/known_vocabulary.yml`. All derivatives (conjugations, cases) of a known lemma are automatically excluded — matching is on the lemma returned by Claude, not the surface form in the text.
@@ -1635,7 +1640,9 @@ podgen publish lahko_noc --youtube
 | `--dry-run` | Show what would be published without uploading                |
 | `--max-delete N` | Let the R2 sync delete up to N files (default 25, `-1` = no bound), for a deliberate bulk removal |
 
-Syncs only public-facing files: MP3 episodes, HTML transcripts, feed XML, site pages, and cover image. Internal files (history, research cache, markdown sources) are excluded.
+Syncs only public-facing files: MP3 episodes, HTML transcripts, `.srt` captions, feed XML, site pages, and cover image. Internal files (history, research cache, markdown sources) are excluded.
+
+Before the feed is rebuilt, an episode with a `_timestamps.json` but no `.srt` gets its `.srt` written from the timing file. A feed item carries a second `<podcast:transcript type="application/x-subrip">` (after the HTML one) when the episode's `.srt` exists, so podcast apps can show the text moving with the audio.
 
 A sync deleting more than 25 files stops and fails ("rclone failed"). The R2 publish refuses before rebuilding the feed when `episodes/` holds mp3s for fewer dates than `history.yml` lists, or when `history.yml` exists but is empty: restore the files first.
 
@@ -1872,6 +1879,7 @@ podgen/
 │   ├── video_generator.rb    # ffmpeg video rendering
 │   ├── rss_generator.rb      # RSS 2.0 + iTunes + Podcasting 2.0 feed, per language
 │   ├── site_generator.rb     # Static HTML website (ERB templates), per language
+│   ├── segment_timing.rb     # Sentence start times for the site's follow-along transcript
 │   ├── transcript_renderer.rb # Shared transcript HTML rendering (RSS + site)
 │   ├── transcript_parser.rb  # Transcript markdown structure (segments, vocabulary)
 │   ├── transcript_discovery.rb # Existing transcripts (feed tags, episode pages, YouTube captions) before STT

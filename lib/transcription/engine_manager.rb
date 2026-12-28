@@ -40,6 +40,7 @@ module Transcription
     # and, as KeyTerms, for every engine built here (P35-3)
     def transcribe(audio_path, captions: nil, context: nil)
       @key_terms = KeyTerms.from(context)
+      log("Key terms (#{@key_terms.size}): #{@key_terms.join(", ")}")
       if @engine_codes.length == 1
         result = run_engine(@engine_codes.first, audio_path)
         result[:cleaned] = run_cleanup(result[:text], captions: captions, context: context)

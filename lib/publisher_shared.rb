@@ -13,6 +13,8 @@ module PublisherShared
   def regenerate!
     require_relative "cli/rss_command"
     require_relative "site_generator"
+    require_relative "subtitle_generator"
+    SubtitleGenerator.write_missing(@config.episodes_dir) # before the feed, which links existing .srt files
     PodgenCLI::RssCommand.new([@config.name], {verbosity: @options[:verbosity]}).run
     SiteGenerator.new(config: @config, clean: true).generate
   rescue => e # skippable: stale feed/site is acceptable; next publish regenerates

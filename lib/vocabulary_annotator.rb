@@ -37,6 +37,7 @@ class VocabularyAnnotator
     @logger = logger
     @client = Anthropic::Client.new(api_key: api_key, timeout: AnthropicClient::REQUEST_TIMEOUT)
     @model = model || ClaudeModels.for(:vocab)
+    @usage_log_lock = Mutex.new
   end
 
   # Returns [marked_body, vocabulary_md]
@@ -89,6 +90,7 @@ class VocabularyAnnotator
     entries = sanitize_script(entries, language)
     entries = dedup_by_lemma(entries, exempt_words.to_set)
     mark_key_entries!(entries, key_terms)
+    drop_far_below_key_entries!(entries, cutoff, includes)
     # Key entries and include_words bypass the ledger, the cap and the
     # cognate filter; only known words beat key entries.
     pinned = ->(e) { e[:key] || include_words.include?(e[:lemma].to_s.downcase) }
@@ -541,14 +543,31 @@ class VocabularyAnnotator
   # Stage 3 (multi-language): enrich entries for each target language separately.
   # Stores results in entry[:translations] and entry[:definitions] hashes.
   # pending: { lang => entries } — only those entries are enriched for lang.
+  # The per-language calls run in threads and are merged in language order;
+  # a failed call raises after the languages before it were merged.
   def enrich_multi_language!(entries, language:, target_languages:, filters:, pending: nil)
     return entries if entries.empty?
 
-    target_languages.each do |tl|
+    # When every similar language is a target, each target's own call
+    # returns that translation: the prompt does not ask for it again.
+    similar = filters[:similar]&.split(/,\s*/)
+    call_filters = (similar&.all? { target_languages.include?(it) }) ? filters.except(:similar) : filters
+    calls = target_languages.filter_map do |tl|
       subset = pending ? pending[tl] : entries
       next if subset.empty?
 
-      enrichments = call_enrich_api(subset, language: language, target_language: tl, filters: filters)
+      thread = Thread.new do
+        call_enrich_api(subset, language: language, target_language: tl, filters: call_filters)
+      rescue => e # fatal: re-raised below, in language order
+        e
+      end
+      [tl, thread]
+    end
+
+    # Every call is joined before anything is raised: no call outlives this method.
+    calls.map { |tl, thread| [tl, thread.value] }.each do |tl, enrichments|
+      raise enrichments if enrichments.is_a?(StandardError)
+
       by_lemma = enrichments_by_lemma(enrichments)
 
       entries.each do |entry|
@@ -620,6 +639,20 @@ class VocabularyAnnotator
       forms = [e[:lemma], *(e[:words] || [e[:word]])].compact.map { |f| f.to_s.downcase }
       e[:key] = true if forms.any? { |f| keys.include?(f) }
     end
+  end
+
+  # P36-3: a key entry more than KeyTerms::MAX_LEVELS_BELOW levels below the
+  # cutoff (A1 on a B1 show) is not listed; an --include word always is.
+  # Only a key entry can be below the cutoff here (valid_entry?).
+  def drop_far_below_key_entries!(entries, cutoff, includes)
+    floor = CEFR_LEVELS.index(cutoff) - KeyTerms::MAX_LEVELS_BELOW
+    dropped = entries.select do |e|
+      e[:key] && CEFR_LEVELS.index(e[:level]) < floor && !includes.include?(e[:lemma].to_s.downcase)
+    end
+    return if dropped.empty?
+
+    entries.reject! { |e| dropped.any? { |d| d.equal?(e) } }
+    log("Dropped #{dropped.length} key word(s) below #{CEFR_LEVELS[floor]}: #{dropped.map { it[:lemma] }.join(", ")}")
   end
 
   # Fills entries from the cache in place and returns { lang => entries still
@@ -706,7 +739,8 @@ class VocabularyAnnotator
         )
       end
 
-      log_api_usage("Vocabulary enriched", message, elapsed)
+      # Named and kept together: the per-language calls run side by side.
+      @usage_log_lock.synchronize { log_api_usage("Vocabulary enriched (#{target_language})", message, elapsed) }
 
       raw = AnthropicClient.text_of(message).strip
       json_str = if message.stop_reason == "max_tokens"

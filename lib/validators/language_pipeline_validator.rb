@@ -23,10 +23,11 @@ module Validators
         @passes << "Language: engines #{engines.join(', ')}"
       end
 
-      if engines.length >= 2 && engines.include?("groq")
+      # groq or elab word timings drive the outro trim (P35-2)
+      if engines.length >= 2 && engines.intersect?(%w[groq elab])
         tails_dir = File.join(File.dirname(@config.episodes_dir), "tails")
         unless Dir.exist?(tails_dir)
-          @warnings << "Language: tails/ directory missing (expected for multi-engine+groq)"
+          @warnings << "Language: tails/ directory missing (expected for multi-engine with groq or elab)"
         end
       end
 

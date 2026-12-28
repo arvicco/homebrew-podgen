@@ -279,6 +279,70 @@ class TestFrozenContracts < Minitest::Test
       "serialized guid element, byte-for-byte"
   end
 
+  # --- podcast:transcript SRT (P36-6): additive, only when the .srt exists ---
+
+  def test_rss_srt_transcript_follows_html_transcript_when_srt_exists
+    episodes_dir = File.join(@tmpdir, "episodes")
+    make_episode(episodes_dir, "pod-2026-01-15")
+    make_episode(episodes_dir, "pod-2026-01-16")
+    %w[pod-2026-01-15 pod-2026-01-16].each do |b|
+      File.write(File.join(episodes_dir, "#{b}_transcript.html"), "<html></html>")
+    end
+    File.write(File.join(episodes_dir, "pod-2026-01-16.srt"), "1\n00:00:00,000 --> 00:00:01,000\nHi.\n")
+    history_path = File.join(@tmpdir, "history.yml")
+    File.write(history_path, YAML.dump([]))
+
+    feed_path = File.join(@tmpdir, "feed.xml")
+    RssGenerator.new(
+      episodes_dir: episodes_dir, feed_path: feed_path,
+      title: "Pod", description: "D", author: "A", language: "en",
+      base_url: "https://cdn.example/pod", history_path: history_path
+    ).generate
+
+    with_srt, without_srt = REXML::Document.new(File.read(feed_path)).root.get_elements("channel/item") # newest first
+    assert_equal %w[title pubDate itunes:author itunes:duration enclosure guid podcast:transcript podcast:transcript],
+      with_srt.elements.map(&:expanded_name), "the SRT transcript is a second element after the HTML one"
+    transcripts = with_srt.get_elements("podcast:transcript").map { |t| t.attributes.each_attribute.to_h { |a| [a.expanded_name, a.value] } }
+    expected = [
+      {"url" => "https://cdn.example/pod/episodes/pod-2026-01-16_transcript.html", "type" => "text/html"},
+      {"url" => "https://cdn.example/pod/episodes/pod-2026-01-16.srt", "type" => "application/x-subrip"}
+    ]
+    assert_equal expected, transcripts, "SRT transcript carries exactly url + type, on the HTML transcript's base URL rule"
+    assert_equal %w[title pubDate itunes:author itunes:duration enclosure guid podcast:transcript],
+      without_srt.elements.map(&:expanded_name), "no .srt file, no SRT element"
+  end
+
+  def test_rss_item_without_srt_file_is_byte_identical_to_the_pinned_item
+    episodes_dir = File.join(@tmpdir, "episodes")
+    make_episode(episodes_dir, "pod-2026-01-15")
+    File.write(File.join(episodes_dir, "pod-2026-01-15_transcript.html"), "<html></html>")
+    File.write(File.join(episodes_dir, "pod-2026-01-15_timestamps.json"), "{}") # a timing file alone adds nothing
+    history_path = File.join(@tmpdir, "history.yml")
+    File.write(history_path, YAML.dump([
+      {"date" => "2026-01-15", "title" => "Ep", "topics" => [], "basename" => "pod-2026-01-15", "duration" => 83.0}
+    ]))
+
+    feed_path = File.join(@tmpdir, "feed.xml")
+    RssGenerator.new(
+      episodes_dir: episodes_dir, feed_path: feed_path,
+      title: "Pod", description: "D", author: "A", language: "en",
+      base_url: "https://cdn.example/pod", history_path: history_path
+    ).generate
+
+    expected = [
+      "<item>",
+      "      <title>Ep</title>",
+      "      <pubDate>Thu, 15 Jan 2026 06:00:00 +0000</pubDate>",
+      "      <itunes:author>A</itunes:author>",
+      "      <itunes:duration>1:23</itunes:duration>",
+      "      <enclosure url='https://cdn.example/pod/episodes/pod-2026-01-15.mp3' length='1000' type='audio/mpeg'/>",
+      "      <guid isPermaLink='false'>pod-2026-01-15.mp3</guid>",
+      "      <podcast:transcript url='https://cdn.example/pod/episodes/pod-2026-01-15_transcript.html' type='text/html'/>",
+      "    </item>"
+    ].join("\n")
+    assert_equal expected, File.read(feed_path)[%r{<item>.*</item>}m]
+  end
+
   private
 
   def with_podgen_root(root)

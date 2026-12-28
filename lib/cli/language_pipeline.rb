@@ -752,6 +752,7 @@ module PodgenCLI
       # The same key terms EngineManager gives its engines (P35-3): this
       # prepass result is reused as the "elab" transcript.
       key_terms = Transcription::KeyTerms.from({title: @episode&.dig(:title), description: @episode&.dig(:description)})
+      logger.log("Key terms (#{key_terms.size}): #{key_terms.join(", ")}")
       Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger, key_terms: key_terms)
     end
 
@@ -1124,7 +1125,8 @@ module PodgenCLI
           reconciled_text: @reconciled_text,
           groq_words: @groq_words,
           base_name: @base_name,
-          tails_dir: tails_dir
+          tails_dir: tails_dir,
+          source: @outro_words_source
         )
         logger.phase_end("Trim Outro")
       elsif autotrim
@@ -1240,7 +1242,7 @@ module PodgenCLI
       end
 
       unless ENV["ANTHROPIC_API_KEY"] && !ENV["ANTHROPIC_API_KEY"].empty?
-        logger.log("ANTHROPIC_API_KEY not set, skipping vocabulary annotation")
+        warn!("ANTHROPIC_API_KEY not set, skipping vocabulary annotation")
         logger.phase_end("Vocabulary")
         return
       end
@@ -1358,6 +1360,7 @@ module PodgenCLI
       return nil unless code
 
       logger.log("Outro trim word timings from #{code}")
+      @outro_words_source = code
       results[code][:words]
     end
 

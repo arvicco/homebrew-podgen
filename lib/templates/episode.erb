@@ -20,4 +20,44 @@
 <div class="transcript">
   <%= transcript_html %>
 </div>
+<% if timed %>
+<style>
+.transcript [data-t] { cursor: pointer; border-radius: 3px; }
+.transcript [data-t].speaking { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+</style>
+<script>
+(function() {
+  // Follow-along transcript: a click on a timed sentence plays the audio
+  // from its start; the sentence being spoken is highlighted (all of its
+  // parts, when it runs over a paragraph break).
+  var audio = document.querySelector('.episode-header audio');
+  var segs = document.querySelectorAll('.transcript [data-t]');
+  if (!audio || !segs.length) return;
+  var starts = Array.prototype.map.call(segs, function(s) { return parseFloat(s.getAttribute('data-t')); });
+  var current = null;
+  function mark(i) {
+    var start = i >= 0 ? starts[i] : null;
+    if (start === current) return;
+    current = start;
+    Array.prototype.forEach.call(segs, function(seg, j) {
+      seg.classList.toggle('speaking', starts[j] === start);
+    });
+  }
+  Array.prototype.forEach.call(segs, function(seg, i) {
+    seg.addEventListener('click', function(e) {
+      if (e.target.closest('a, .vocab-word')) return; // vocabulary words keep their own tap
+      audio.currentTime = starts[i];
+      mark(i);
+      var played = audio.play();
+      if (played && played.catch) played.catch(function() {});
+    });
+  });
+  audio.addEventListener('timeupdate', function() {
+    var t = audio.currentTime, i = -1;
+    while (i + 1 < starts.length && starts[i + 1] <= t) i++;
+    mark(i);
+  });
+})();
+</script>
+<% end %>
 <% end %>

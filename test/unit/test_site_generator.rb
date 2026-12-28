@@ -933,6 +933,62 @@ class TestSiteGenerator < Minitest::Test
     refute_includes page, 'href="#vocabulary"'
   end
 
+  # --- words explained in an earlier episode (P36-3) ---
+
+  # The earlier page names "mačka" (explained only LATER); the later page
+  # holds no word the earlier one explained: both render as before P36-3.
+  PIN_EARLIER_TRANSCRIPT = <<~HTML.chomp
+    <div class="transcript">
+      <p>On je <a href="#vocab-razglasiti" class="vocab-word">razglasil<span class="vocab-tip"><strong>razglasiti</strong> <span class="pos">(C1 v.)</span> <span class="original">razglasil</span><span class="vocab-tip-def">to announce. To declare publicly.</span></span></a> novico. Mačka je spala.</p>
+    <div class="vocabulary" id="vocabulary">
+    <h2>Vocabulary</h2>
+    <dl>
+    <dt id="vocab-razglasiti"><strong>razglasiti</strong> <span class="pos">(C1 v.)</span> <span class="original">razglasil</span></dt>
+    <dd>to announce. To declare publicly.</dd>
+    </dl>
+    </div>
+    </div>
+  HTML
+  PIN_LATER_TRANSCRIPT = <<~HTML.chomp
+    <div class="transcript">
+      <p>Danes je lep dan. <a href="#vocab-mačka" class="vocab-word">Mačka<span class="vocab-tip"><strong>mačka</strong> <span class="pos">(B1 n.)</span> <span class="original">Mačka</span><span class="vocab-tip-def">cat. A small animal.</span></span></a> spi.</p>
+    <div class="vocabulary" id="vocabulary">
+    <h2>Vocabulary</h2>
+    <dl>
+    <dt id="vocab-mačka"><strong>mačka</strong> <span class="pos">(B1 n.)</span> <span class="original">Mačka</span></dt>
+    <dd>cat. A small animal.</dd>
+    </dl>
+    </div>
+    </div>
+  HTML
+
+  def test_pages_without_earlier_taught_word_are_byte_identical
+    write_taught_fixture(later_body: "Danes je lep dan. **Mačka** spi.")
+    build_generator.generate
+
+    assert_equal PIN_EARLIER_TRANSCRIPT, transcript_block("mypod-2026-01-14")
+    assert_equal PIN_LATER_TRANSCRIPT, transcript_block("mypod-2026-01-15")
+  end
+
+  def test_earlier_taught_word_gets_tooltip_from_ledger
+    write_taught_fixture(later_body: "Razglasil je, spet je treba razglasiti novico. **Mačka** spi. Razglasiti.")
+    build_generator.generate
+
+    later = transcript_block("mypod-2026-01-15")
+    tip = '<span class="vocab-word taught-word">razglasiti<span class="vocab-tip"><strong>razglasiti</strong> ' \
+      '<span class="taught-in">explained in Novica &amp; mesto</span>' \
+      '<span class="vocab-tip-def">to announce. To declare publicly.</span></span></span>'
+    assert_includes later, "<p>Razglasil je, spet je treba #{tip} novico."
+    assert_equal 1, later.scan("taught-word").length, "first occurrence only, and never the recorded form"
+    # The episode's own word keeps its list link; the list itself is untouched.
+    assert_includes later, '<a href="#vocab-mačka" class="vocab-word">Mačka'
+    assert_equal PIN_LATER_TRANSCRIPT[/<div class="vocabulary".*/m], later[/<div class="vocabulary".*/m]
+    # A word explained only later is never marked on the earlier page.
+    assert_equal PIN_EARLIER_TRANSCRIPT, transcript_block("mypod-2026-01-14")
+    # The transcript file is not rewritten.
+    refute_includes File.read(File.join(@episodes_dir, "mypod-2026-01-15_transcript.md")), "taught"
+  end
+
   # --- find_episode_cover ---
 
   def test_find_episode_cover_returns_path_when_exists
@@ -1380,6 +1436,227 @@ class TestSiteGenerator < Minitest::Test
     assert_includes css, ".episode-item + .episode-item { border-top: 1px solid var(--border); }"
   end
 
+  # --- timed transcript (P36-1) ---
+
+  TIMED_TRANSCRIPT = <<~MD
+    # Ep Title
+
+    A short description.
+
+    ## Transcript
+
+    The fox was very **curious** & kind. One day it left home.
+
+    "Where are you going?" asked the bird.
+
+    ## Vocabulary
+
+    - **curious** (B1 adj.) — wanting to know things
+  MD
+
+  # The content of the untimed page as the generator wrote it before P36-1.
+  UNTIMED_CONTENT = <<~HTML
+        <div class="back-row">
+      <a class="back-link" href="../index.html">&larr; All episodes</a>
+    \x20\x20
+    </div>
+    <div class="episode-header">
+      <div class="header-row">
+        <div class="header-text">
+          <h1>Ep Title</h1>
+          <div class="meta">January 15, 2026 &middot; <a class="vocab-link" href="#vocabulary">&#x1F4D6; Vocabulary</a><select class="speed-selector"></select></div>
+          <audio controls preload="metadata" src="../../episodes/mypod-2026-01-15.mp3"></audio>
+        </div>
+      </div>
+    </div>
+    <div class="transcript">
+      <p>The fox was very <a href="#vocab-curious" class="vocab-word">curious<span class="vocab-tip"><strong>curious</strong> <span class="pos">(B1 adj.)</span><span class="vocab-tip-def">wanting to know things</span></span></a> &amp; kind. One day it left home.</p>
+    <p>"Where are you going?" asked the bird.</p>
+    <div class="vocabulary" id="vocabulary">
+    <h2>Vocabulary</h2>
+    <dl>
+    <dt id="vocab-curious"><strong>curious</strong> <span class="pos">(B1 adj.)</span></dt>
+    <dd>wanting to know things</dd>
+    </dl>
+    </div>
+    </div>
+
+  HTML
+
+  def write_timed_episode(segments: nil, reconciled: true)
+    create_mp3("mypod-2026-01-15.mp3")
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_transcript.md"), TIMED_TRANSCRIPT)
+    return unless segments
+
+    data = {"version" => 1, "engine" => "groq", "intro_duration" => 2.5, "segments" => segments}
+    data["reconciled"] = true if reconciled
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_timestamps.json"), JSON.pretty_generate(data))
+  end
+
+  def timed_page
+    build_generator.generate
+    File.read(File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15.html"))
+  end
+
+  def page_content(page)
+    page[/<div class="container">\n(.*?)    <footer/m, 1]
+  end
+
+  def test_episode_page_without_timing_file_is_unchanged
+    write_timed_episode
+
+    page = timed_page
+
+    assert_equal UNTIMED_CONTENT, page_content(page)
+    assert_equal 1, page.scan("<script>").length
+  end
+
+  def test_episode_page_wraps_timed_segments_with_start_times
+    write_timed_episode(segments: [
+      {"start" => 2.5, "end" => 5.0, "text" => "The fox was very curious & kind."},
+      {"start" => 5.25, "end" => 7.0, "text" => "One day it left home."},
+      {"start" => 7.5, "end" => 9.0, "text" => "Something never written down."},
+      {"start" => 9.126, "end" => 11.0, "text" => "\"Where are you going?\" asked the bird."}
+    ])
+
+    page = timed_page
+
+    assert_includes page, '<p><span data-t="2.50">The fox was very <a href="#vocab-curious" class="vocab-word">curious<span class="vocab-tip">'
+    assert_includes page, '</a> &amp; kind.</span> <span data-t="5.25">One day it left home.</span></p>'
+    assert_includes page, '<p><span data-t="9.13">"Where are you going?" asked the bird.</span></p>'
+    refute_includes page, "7.50"
+    assert_includes page, '<dt id="vocab-curious"><strong>curious</strong>'
+    assert_equal 2, page.scan("<script>").length
+    assert_includes page, "audio.currentTime = "
+  end
+
+  def test_episode_page_unmatched_sentence_renders_as_today
+    write_timed_episode(segments: [
+      {"start" => 5.25, "end" => 7.0, "text" => "One day it left home."}
+    ])
+
+    page = timed_page
+
+    assert_includes page, '<p>The fox was very <a href="#vocab-curious" class="vocab-word">curious'
+    assert_includes page, '&amp; kind. <span data-t="5.25">One day it left home.</span></p>'
+    assert_includes page, '<p>"Where are you going?" asked the bird.</p>'
+  end
+
+  def test_episode_page_with_unreconciled_timing_is_unchanged
+    write_timed_episode(reconciled: false, segments: [
+      {"start" => 5.25, "end" => 7.0, "text" => "One day it left home."}
+    ])
+
+    assert_equal UNTIMED_CONTENT, page_content(timed_page)
+  end
+
+  def test_episode_page_with_corrupt_timing_is_unchanged
+    write_timed_episode
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_timestamps.json"), "{\"segm")
+
+    assert_equal UNTIMED_CONTENT, page_content(timed_page)
+  end
+
+  # --- index thumbnails (P36-2) ---
+
+  FakeStatus = Struct.new(:ok) do
+    def success? = ok
+  end
+
+  # Runs the block with Open3.capture3 faked: `magick identify` fails (so no
+  # cover counts as wide), any other magick call writes "thumb" to its last
+  # argument (after the `jpg:` prefix) unless magick is `missing`.
+  def with_fake_magick(missing: false, &block)
+    calls = []
+    fake = lambda do |*args|
+      raise Errno::ENOENT, "magick" if missing
+      next ["", "", FakeStatus.new(false)] if args[1] == "identify"
+
+      calls << args
+      File.write(args.last.delete_prefix("jpg:"), "thumb")
+      ["", "", FakeStatus.new(true)]
+    end
+    Open3.stub(:capture3, fake, &block)
+    calls
+  end
+
+  def write_covered_episode
+    create_mp3("mypod-2026-01-15.mp3")
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_cover.jpg"), "cover")
+  end
+
+  def site_thumb_path
+    File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15_thumb.jpg")
+  end
+
+  def test_index_uses_thumbnail_derivative
+    write_covered_episode
+
+    calls = with_fake_magick { build_generator.generate }
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    assert_includes index, 'src="episodes/mypod-2026-01-15_thumb.jpg"'
+    assert_equal "thumb", File.read(site_thumb_path)
+    assert_equal 1, calls.size
+    assert_equal File.join(@episodes_dir, "mypod-2026-01-15_cover.jpg"), calls.first[1]
+    assert_includes calls.first, "184x184^"
+    page = File.read(File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15.html"))
+    assert_includes page, 'src="mypod-2026-01-15_cover.jpg"'
+    assert File.exist?(File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15_cover.jpg"))
+  end
+
+  def test_thumbnail_not_rewritten_when_fresh
+    write_covered_episode
+    with_fake_magick { build_generator.generate }
+
+    calls = with_fake_magick { build_generator.generate }
+    clean_calls = with_fake_magick { build_generator(clean: true).generate }
+
+    assert_empty calls
+    assert_empty clean_calls
+    assert_equal "thumb", File.read(site_thumb_path)
+  end
+
+  def test_thumbnail_rewritten_when_older_than_cover
+    write_covered_episode
+    with_fake_magick { build_generator.generate }
+    File.utime(Time.now - 60, Time.now - 60, site_thumb_path)
+
+    calls = with_fake_magick { build_generator(clean: true).generate }
+
+    assert_equal 1, calls.size
+  end
+
+  def test_index_falls_back_to_cover_without_magick
+    write_covered_episode
+
+    with_fake_magick(missing: true) { build_generator.generate }
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    assert_includes index, 'src="episodes/mypod-2026-01-15_cover.jpg"'
+    refute File.exist?(site_thumb_path)
+  end
+
+  def timed_html(markdown, segments)
+    path = File.join(@episodes_dir, "test.md")
+    File.write(path, markdown)
+    build_generator.send(:parse_transcript_html, path, segments: segments).first
+  end
+
+  def test_parse_transcript_html_segment_over_paragraph_break_is_wrapped_in_each
+    html = timed_html("# T\n\n## Transcript\n\n\"Come in!\n\nNow,\" she said.\n",
+      [{start: 1.0, text: "Come in! Now, she said."}])
+
+    assert_equal "<p><span data-t=\"1.00\">\"Come in!</span></p>\n<p><span data-t=\"1.00\">Now,\" she said.</span></p>", html
+  end
+
+  def test_parse_transcript_html_segment_ending_inside_bold_word_is_not_wrapped
+    html = timed_html("# T\n\n## Transcript\n\nA **big house** stood.\n",
+      [{start: 1.0, text: "A big"}, {start: 2.0, text: "house stood."}])
+
+    assert_equal "<p>A big house stood.</p>", html
+  end
+
   private
 
   # Episodes 2026-01-01..12 (odd days carry a cover, day 3 has no duration,
@@ -1399,6 +1676,41 @@ class TestSiteGenerator < Minitest::Test
       rows << row
     end
     write_history(rows)
+  end
+
+  # Two Slovenian-like episodes: 01-14 explains razglasiti (form razglasil),
+  # 01-15 explains mačka; later_body is 01-15's transcript paragraph.
+  def write_taught_fixture(later_body:)
+    create_mp3("mypod-2026-01-14.mp3")
+    create_mp3("mypod-2026-01-15.mp3")
+    File.write(File.join(@episodes_dir, "mypod-2026-01-14_transcript.md"), <<~MD)
+      # Novica & mesto
+
+      ## Transcript
+
+      On je **razglasil** novico. Mačka je spala.
+
+      ## Vocabulary
+
+      - **razglasiti** (C1 v.) *razglasil* — to announce. To declare publicly.
+    MD
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_transcript.md"), <<~MD)
+      # Drugi dan
+
+      ## Transcript
+
+      #{later_body}
+
+      ## Vocabulary
+
+      - **mačka** (B1 n.) *Mačka* — cat. A small animal.
+    MD
+    write_history([{"date" => "2026-01-14", "title" => "Novica & mesto"}, {"date" => "2026-01-15", "title" => "Drugi dan"}])
+  end
+
+  def transcript_block(basename)
+    page = File.read(File.join(@podcast_dir, "site", "episodes", "#{basename}.html"))
+    page[%r{<div class="transcript">.*?(?=\s*<footer)}m]
   end
 
   def index_episode_list(path = File.join(@podcast_dir, "site", "index.html"))

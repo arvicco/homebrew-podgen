@@ -87,6 +87,75 @@ class TestVocabCache < Minitest::Test
     assert_equal({}, cache.fetch("asino")["definitions"])
   end
 
+  # --- P36-7: hand-edited marker and clearing ---
+
+  def test_set_with_source_marks_the_entry
+    cache = VocabCache.new(@path)
+    cache.set("lupo", "English", translation: "wolf", source: VocabCache::HAND_EDITED)
+    cache.save
+    assert_equal "owner", VocabCache.new(@path).fetch("lupo")["source"]
+  end
+
+  def test_clear_keeps_owner_marked_entries_and_writes_dated_copy
+    cache = VocabCache.new(@path)
+    cache.store("gatto", translations: {"English" => "cat"}, first_seen: "ep-1")
+    cache.store("cane", translations: {"English" => "dog"}, first_seen: "ep-1")
+    cache.set("lupo", "English", translation: "wolf", source: VocabCache::HAND_EDITED)
+    cache.save
+    before = File.read(@path)
+
+    counts = VocabCache.new(@path).clear_machine_entries!(date: "2026-12-27")
+
+    assert_equal({total: 3, cleared: 2, kept: 1, copy: File.join(@dir, "vocab_cache-2026-12-27.yml"), copy_written: true}, counts)
+    assert_equal before, File.read(counts[:copy])
+    assert_equal ["lupo"], VocabCache.new(@path).lemmas
+
+    # Same day again: the dated copy keeps the file as it was before the first clear.
+    again = VocabCache.new(@path).clear_machine_entries!(date: "2026-12-27")
+    assert_equal({total: 1, cleared: 0, kept: 1, copy: counts[:copy], copy_written: false}, again)
+    assert_equal before, File.read(counts[:copy])
+  end
+
+  def test_clear_interrupted_during_the_copy_leaves_no_dated_copy_and_the_cache_whole
+    cache = VocabCache.new(@path)
+    cache.store("gatto", translations: {"English" => "cat"})
+    cache.save
+    before = File.read(@path)
+    dated = File.join(@dir, "vocab_cache-2026-12-27.yml")
+    partial_copy = lambda do |_src, dest|
+      File.write(dest, "---\ngat")
+      raise IOError, "disk gone"
+    end
+
+    FileUtils.stub(:cp, partial_copy) do
+      assert_raises(IOError) { VocabCache.new(@path).clear_machine_entries!(date: "2026-12-27") }
+    end
+
+    refute File.exist?(dated), "a cut-off file under the dated name would pass for the copy on the next run"
+    assert_equal before, File.read(@path)
+    counts = VocabCache.new(@path).clear_machine_entries!(date: "2026-12-27")
+    assert counts[:copy_written]
+    assert_equal before, File.read(dated)
+  end
+
+  def test_store_leaves_a_hand_edited_entry_and_its_marker
+    cache = VocabCache.new(@path)
+    cache.store("lepo", pos: "adv", translations: {"English" => "nicely"})
+    cache.set("lepo", "English", translation: "beautifully", source: VocabCache::HAND_EDITED)
+
+    # Another part of speech: nothing of it enters the hand-edited entry.
+    cache.store("lepo", pos: "adj", translations: {"English" => "beautiful", "Russian" => "красивый"})
+
+    entry = cache.fetch("lepo", pos: "adv")
+    assert_equal VocabCache::HAND_EDITED, entry["source"]
+    assert_equal({"English" => "beautifully"}, entry["translations"])
+    assert_nil cache.fetch("lepo", pos: "adj")
+
+    # The same part of speech: a language the entry lacks is added, its own gloss stays.
+    cache.store("lepo", pos: "adv", translations: {"English" => "well", "Russian" => "красиво"})
+    assert_equal({"English" => "beautifully", "Russian" => "красиво"}, cache.fetch("lepo", pos: "adv")["translations"])
+  end
+
   def test_for_config_sits_next_to_the_episodes_dir
     config = Struct.new(:episodes_dir).new(File.join(@dir, "episodes"))
     assert_equal File.join(@dir, "vocab_cache.yml"), VocabCache.for_config(config).path

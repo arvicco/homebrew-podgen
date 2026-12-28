@@ -18,9 +18,11 @@ require_relative "episode_naming"
 require_relative "cover_resolver"
 require_relative "transcript_parser"
 require_relative "transcript_renderer"
+require_relative "segment_timing"
 require_relative "history_maps"
 require_relative "podcast_config"
 require_relative "atomic_writer"
+require_relative "taught_words"
 
 class SiteGenerator
   include Loggable
@@ -122,7 +124,7 @@ class SiteGenerator
     # Build episode list data
     episode_list = episodes.map do |ep|
       page_name = "#{ep[:basename]}.html"
-      thumb_url = ep[:cover_file] ? "episodes/#{File.basename(ep[:cover_file])}" : nil
+      thumb_url = ep[:cover_file] ? "episodes/#{index_thumbnail(ep[:cover_file], episodes_html_dir)}" : nil
       {
         title: ep[:title],
         date: ep[:date].strftime("%B %d, %Y"),
@@ -187,7 +189,8 @@ class SiteGenerator
           episode_cover_url: ep_cover_url,
           episode_cover_wide: ep_cover_wide,
           has_vocabulary: ep[:has_vocabulary],
-          vocab_languages: ep[:vocab_languages]
+          vocab_languages: ep[:vocab_languages],
+          timed: ep[:timed]
         )
       )
       AtomicWriter.write(File.join(episodes_html_dir, page_name), ep_html)
@@ -217,7 +220,8 @@ class SiteGenerator
 
     title = extract_title_from_file(transcript_path) || @title_map[filename] || "#{@config.title} — #{date.strftime('%B %d, %Y')}"
 
-    transcript_html, vocab_languages = parse_transcript_html(transcript_path)
+    transcript_html, vocab_languages = parse_transcript_html(transcript_path, segments: segment_timing(basename))
+    transcript_html = taught_words(lang_code).mark(transcript_html, basename)
 
     {
       filename: filename,
@@ -229,8 +233,18 @@ class SiteGenerator
       transcript_html: transcript_html,
       cover_file: find_episode_cover(basename),
       has_vocabulary: transcript_has_vocabulary?(transcript_path),
-      vocab_languages: vocab_languages
+      vocab_languages: vocab_languages,
+      timed: transcript_html.to_s.include?(' data-t="')
     }
+  end
+
+  # Words explained in earlier episodes of this language (P36-3), read once
+  # per language from the transcripts.
+  def taught_words(lang_code)
+    @taught_words ||= {}
+    @taught_words[lang_code] ||= TaughtWords.build(@episodes_dir, lang_code: lang_code,
+      languages: @languages.map { |l| l["code"] },
+      language: @config.respond_to?(:transcription_language) ? @config.transcription_language : nil)
   end
 
   def find_transcript(basename)
@@ -257,6 +271,44 @@ class SiteGenerator
     false
   end
 
+  # Side of the square the index thumbnail covers: 92 CSS px on 2x screens.
+  THUMB_SIZE = 184
+
+  # The file name the index shows for an episode cover (P36-2): the
+  # <base>_thumb.jpg derivative in dir, made only when the live site has
+  # none as new as the cover (a clean build copies the live one), else the
+  # cover itself when no thumbnail can be made.
+  def index_thumbnail(cover, dir)
+    name = File.basename(cover).sub(/_cover\.[^.]+\z/, "") + "_thumb.jpg"
+    dst = File.join(dir, name)
+    live = File.join(File.dirname(@episodes_dir), "site", dst.delete_prefix(@output_dir))
+    if File.exist?(live) && File.mtime(live) >= File.mtime(cover)
+      FileUtils.cp(live, dst, preserve: true) unless live == dst
+      return name
+    end
+    make_thumbnail(cover, dst) ? name : File.basename(cover)
+  end
+
+  def make_thumbnail(cover, dst)
+    return false if @thumbnails_unavailable
+
+    tmp = "#{dst}.tmp"
+    size = "#{THUMB_SIZE}x#{THUMB_SIZE}^"
+    _, _, status = Open3.capture3("magick", cover, "-resize", size, "-strip", "-quality", "85", "jpg:#{tmp}")
+    if status.success? && File.exist?(tmp)
+      File.rename(tmp, dst)
+      return true
+    end
+    log_warning("Thumbnail not made for #{File.basename(cover)}; the index shows the cover")
+    FileUtils.rm_f(tmp)
+    false
+  rescue SystemCallError => e # skippable: the index shows the full cover, as before thumbnails
+    @thumbnails_unavailable = true
+    log_warning("Thumbnails skipped: #{e.class}")
+    FileUtils.rm_f(tmp) if tmp
+    false
+  end
+
   def transcript_has_vocabulary?(path)
     return false unless path && File.exist?(path)
 
@@ -272,7 +324,7 @@ class SiteGenerator
   # --- Transcript parsing ---
 
   # Returns [html, vocab_languages] where vocab_languages is nil or Array.
-  def parse_transcript_html(path)
+  def parse_transcript_html(path, segments: nil)
     return [nil, nil] unless path && File.exist?(path)
 
     text = File.read(path)
@@ -285,12 +337,34 @@ class SiteGenerator
     end
 
     html = render_body_html(body)
+    html = timed_body_html(body, segments, html) || html if segments
 
     # Extract vocab languages for the episode header switcher
     _transcript, vocab_body = split_vocabulary_section(body)
     languages, _ = extract_vocab_languages(vocab_body) if vocab_body
 
     [html, languages]
+  end
+
+  # The episode's reconciled sentence timing (P36-1), or nil.
+  def segment_timing(basename)
+    SegmentTiming.load(File.join(@episodes_dir, "#{basename}_timestamps.json"))
+  rescue TimestampPersister::CorruptSidecarError => e # skippable: the page renders untimed
+    log_warning("Timing skipped for #{basename}: #{e.class}")
+    nil
+  end
+
+  # The transcript HTML with each sentence the timing matches wrapped in
+  # <span data-t="START">, or nil when nothing matched or the wrapping would
+  # change anything in the HTML besides the spans themselves.
+  def timed_body_html(body, segments, untimed_html)
+    marked, starts = SegmentTiming.mark(body, segments)
+    return nil if starts.empty?
+
+    html = render_body_html(marked)
+    return nil unless SegmentTiming.strip(html) == untimed_html
+
+    SegmentTiming.expand(html, starts)
   end
 
   # Override: site links open in new tab

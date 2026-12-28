@@ -267,6 +267,21 @@ class TestEngineManager < Minitest::Test
     end
   end
 
+  # P36-5: the terms derived for the run are logged with their count.
+  def test_transcribe_logs_the_key_terms_it_derived
+    messages = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |m| messages << m }
+    manager = Transcription::EngineManager.new(engine_codes: ["open"], language: "sl", logger: logger)
+    stub_reconciler(manager, MockReconciler.new)
+    engine = MockTranscriptionEngine.new(result: { text: "o", segments: [] })
+    context = { title: "Mačka Tilka", description: "Pravljico je zapisal Branko Vidmar." }
+
+    Transcription::OpenaiEngine.stub(:new, ->(**) { engine }) { manager.transcribe("/fake.mp3", context: context) }
+
+    assert_includes messages, "[EngineManager] Key terms (2): Mačka Tilka, Branko Vidmar"
+  end
+
   def test_transcribe_without_context_builds_engines_with_no_key_terms
     built = []
     manager = build_manager(["open"])

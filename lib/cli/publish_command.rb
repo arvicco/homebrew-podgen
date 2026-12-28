@@ -10,6 +10,7 @@ require_relative File.join(root, "lib", "cli", "episode_selector")
 require_relative File.join(root, "lib", "episode_scanner")
 require_relative File.join(root, "lib", "cli", "rss_command")
 require_relative File.join(root, "lib", "site_generator")
+require_relative File.join(root, "lib", "subtitle_generator")
 require_relative File.join(root, "lib", "regen_cache")
 require_relative File.join(root, "lib", "r2_publisher")
 require_relative File.join(root, "lib", "lingq_publisher")
@@ -106,6 +107,7 @@ module PodgenCLI
     # Unrescued on purpose — fatal: a feed that fails to regenerate aborts
     # the publish rather than shipping a stale feed.
     def regenerate_rss
+      SubtitleGenerator.write_missing(@config.episodes_dir) # before the feed, which links existing .srt files
       rss_opts = { verbosity: @options[:verbosity] }
       rss = RssCommand.new([@podcast_name], rss_opts)
       rss.run

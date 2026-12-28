@@ -172,7 +172,7 @@ module PodgenCLI
 
         result = run_yt_for(pod, max: remaining)
         per_pod[pod][:uploaded] += result.uploaded
-        per_pod[pod][:errors] += result.errors.length
+        per_pod[pod][:errors] += counted_errors(result)
         remaining -= result.uploaded if remaining
 
         if (not_authorized = not_authorized_message(result))
@@ -218,7 +218,7 @@ module PodgenCLI
             result = run_yt_for(pod, max: 1, finish_owed: !owed_tried[pod])
             owed_tried[pod] = true unless result.errors.any? { |e| e[:type] == :publisher_crash } # a crash tried nothing
             per_pod[pod][:uploaded] += result.uploaded
-            per_pod[pod][:errors] += result.errors.length
+            per_pod[pod][:errors] += counted_errors(result)
             remaining -= result.uploaded if remaining
             uploaded_this_round += result.uploaded
 
@@ -266,6 +266,12 @@ module PodgenCLI
 
       @log.call "uploads: YouTube not authorized — skipping the YouTube phase for the remaining pods (#{error[:message]})"
       error[:message]
+    end
+
+    # Errors for the per-pod summary. The quota stop is reported by the
+    # STOPPED line, so the episode it interrupted is not an error.
+    def counted_errors(result)
+      result.errors.count { |e| e[:type] != :rate_limit }
     end
 
     # [error class or type label, message] of a round that uploaded nothing,

@@ -227,6 +227,26 @@ class TestLanguagePipeline < Minitest::Test
       "warning must name the exception class so permanent failures are distinguishable from transient ones"
   end
 
+  # P36-5: a run without the annotation key ships without the vocabulary
+  # section; that is a degradation the outcome line must count.
+  def test_annotate_vocabulary_without_key_is_a_counted_warning
+    File.write(File.join(@tmpdir, "ep_transcript.md"), "# T\n\n## Transcript\n\nIl gatto.\n")
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@staging_dir, @tmpdir)
+    pipeline.instance_variable_set(:@base_name, "ep")
+    original_key = ENV["ANTHROPIC_API_KEY"]
+    ENV.delete("ANTHROPIC_API_KEY")
+
+    VocabularyAnnotator.stub(:new, ->(*) { flunk "no annotator without a key" }) do
+      pipeline.send(:annotate_vocabulary)
+    end
+
+    assert_equal 1, pipeline.warnings.grep(/ANTHROPIC_API_KEY not set.*vocabulary/).size
+    assert @logger.messages.any? { |m| m.start_with?("Warning: ANTHROPIC_API_KEY not set") }
+  ensure
+    ENV["ANTHROPIC_API_KEY"] = original_key
+  end
+
   # P9-8a: the pipeline passes the show's ledger (all published episodes; the
   # staged transcript is not in episodes_dir yet), the cache and the basename.
   def test_annotate_vocabulary_passes_ledger_cache_and_episode
@@ -1239,13 +1259,18 @@ class TestLanguagePipeline < Minitest::Test
     fake_manager.define_singleton_method(:transcribe) do |*, **|
       {all: all, errors: {}, reconciled: "Konec zgodbe.", primary: all.values.first}
     end
-    received = nil
+    received = source_seen = nil
     trimmer = Object.new
-    trimmer.define_singleton_method(:trim_outro) { |path, groq_words:, **| received = groq_words; path }
+    trimmer.define_singleton_method(:trim_outro) do |path, groq_words:, source:, **|
+      source_seen = source
+      received = groq_words
+      path
+    end
     pipeline.instance_variable_set(:@trimmer, trimmer)
 
     Transcription::EngineManager.stub(:new, fake_manager) { pipeline.send(:transcribe_audio, "/fake/audio.mp3") }
     pipeline.send(:trim_outro)
+    @outro_source = source_seen
     received
   end
 
@@ -1254,6 +1279,7 @@ class TestLanguagePipeline < Minitest::Test
       {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "gemi" => {text: "g"}})
 
     assert_equal SCRIBE_WORDS, received
+    assert_equal "elab", @outro_source
     assert(@logger.messages.any? { it.include?("Outro trim word timings from elab") }, @logger.messages.inspect)
   end
 
@@ -1262,6 +1288,7 @@ class TestLanguagePipeline < Minitest::Test
       {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "groq" => {text: "g", words: GROQ_WORDS}})
 
     assert_equal GROQ_WORDS, received
+    assert_equal "groq", @outro_source
     assert(@logger.messages.any? { it.include?("Outro trim word timings from groq") }, @logger.messages.inspect)
   end
 
@@ -2108,6 +2135,7 @@ class TestLanguagePipeline < Minitest::Test
 
     assert_instance_of Transcription::ElevenlabsEngine, engine
     assert_equal ["Mačka Tilka", "Branko Vidmar"], engine.instance_variable_get(:@key_terms)
+    assert_includes @logger.messages, "Key terms (2): Mačka Tilka, Branko Vidmar" # P36-5
   ensure
     saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
   end

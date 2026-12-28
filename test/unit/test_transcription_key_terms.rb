@@ -63,7 +63,18 @@ class TestTranscriptionKeyTerms < Minitest::Test
     broken = Object.new
     def broken.to_s = raise("no text")
     _out, err = capture_io { assert_equal [], Transcription::KeyTerms.from({title: broken}) }
-    assert_match(/no key terms \(RuntimeError\)/, err)
+    assert_match(/no key terms \(RuntimeError: no text\)/, err)
+  end
+
+  # P36-5: the warning names the message too, its first line, bounded.
+  def test_from_a_failure_warning_carries_the_bounded_first_message_line
+    broken = Object.new
+    def broken.to_s = raise(ArgumentError, "bad title #{"x" * 300}\nsecond line")
+    _out, err = capture_io { Transcription::KeyTerms.from({title: broken}) }
+    line = err.lines.first.chomp
+    assert_match(/\AKeyTerms: no key terms \(ArgumentError: bad title x+\)\z/, line)
+    assert_operator line.length, :<=, 250
+    refute_includes err, "second line"
   end
 
   def test_from_a_line_break_opens_a_sentence_and_parts_a_run

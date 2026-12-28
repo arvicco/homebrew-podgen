@@ -51,6 +51,21 @@ class TestR2Publisher < Minitest::Test
     assert_equal "25", args[args.index("--max-delete") + 1]
   end
 
+  def test_sync_args_include_site_thumbnails
+    seed_ep("ep-2026-01-15")
+    calls = []
+    publisher = build_publisher(config: stub_config, runner: ->(env:, args:) {
+      calls << args
+      true
+    })
+
+    capture_io { publisher.run }
+
+    args = calls.first
+    assert(args.each_cons(2).include?(["--include", "site/**/*_thumb.*"]), args.inspect)
+    assert(args.each_cons(2).include?(["--include", "site/**/*_cover.*"]), args.inspect)
+  end
+
   def test_sync_args_max_delete_option_overrides_the_bound
     seed_ep("ep-2026-01-15")
     calls = []
@@ -373,6 +388,39 @@ class TestR2Publisher < Minitest::Test
 
     assert_match(/site\/feed regen failed/, err)
     assert_match(/RuntimeError/, err)
+  end
+
+  # P36-6: SRT captions referenced by the feed ship with the bucket.
+  def test_sync_includes_srt_captions
+    assert_includes R2Publisher::INCLUDE_GLOBS, "episodes/*.srt"
+  end
+
+  # P36-6: the regen before a sync writes missing SRTs from the timing
+  # files BEFORE the feed is built, so the feed can reference them.
+  def test_regenerate_writes_missing_srts_before_the_feed
+    require "cli/rss_command"
+    require "site_generator"
+    seed_ep("ep-2026-01-15")
+    File.write(File.join(@episodes_dir, "ep-2026-01-15_timestamps.json"),
+      JSON.generate({ "version" => 1, "reconciled" => true, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
+    srt = File.join(@episodes_dir, "ep-2026-01-15.srt")
+    seen_at_feed = nil
+    fake_rss = Object.new
+    fake_rss.define_singleton_method(:run) do
+      seen_at_feed = File.exist?(srt)
+      0
+    end
+    fake_site = Object.new
+    fake_site.define_singleton_method(:generate) { nil }
+
+    publisher = build_publisher(config: stub_config, runner: ->(*) { true }, options: {verbosity: :quiet})
+    PodgenCLI::RssCommand.stub(:new, ->(*) { fake_rss }) do
+      SiteGenerator.stub(:new, ->(**) { fake_site }) do
+        capture_io { publisher.send(:regenerate!) }
+      end
+    end
+
+    assert_equal true, seen_at_feed, "the srt exists when the feed is generated"
   end
 
   private

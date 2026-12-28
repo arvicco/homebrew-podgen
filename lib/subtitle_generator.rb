@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require_relative "timestamp_persister"
 
@@ -28,6 +29,41 @@ module SubtitleGenerator
 
     File.write(output_path, srt.empty? ? "" : "#{srt}\n")
     output_path
+  end
+
+  # Writes <base>.srt for every episode in episodes_dir that has an mp3 and
+  # a timing file but no .srt yet; an existing .srt is left as it is.
+  # Only a reconciled timing file with segments is used: raw engine text or
+  # an empty caption file would ship and never be rewritten.
+  # A timing file that fails to load is skipped with a warning, so one bad
+  # file never stops the feed rebuild. Returns the number written.
+  def self.write_missing(episodes_dir)
+    Dir.glob(File.join(episodes_dir, "*_timestamps.json")).sort.count do |ts_path|
+      base = File.basename(ts_path, "_timestamps.json")
+      srt_path = File.join(episodes_dir, "#{base}.srt")
+      next false if File.exist?(srt_path) || !File.exist?(File.join(episodes_dir, "#{base}.mp3"))
+
+      next false unless publishable?(ts_path)
+
+      # Temp name, then rename: a cut-off file never sits under the .srt name.
+      tmp = "#{srt_path}.tmp.#{Process.pid}"
+      begin
+        generate_srt(ts_path, tmp)
+        File.rename(tmp, srt_path)
+      ensure
+        FileUtils.rm_f(tmp)
+      end
+      true
+    rescue => e # skippable: the episode keeps its HTML transcript only
+      $stderr.puts "Warning: srt not written for #{base}: #{e.class}: #{e.message}"
+      false
+    end
+  end
+
+  def self.publishable?(timestamps_path)
+    data = TimestampPersister.load(timestamps_path)
+    data.is_a?(Hash) && data["reconciled"] == true &&
+      Array(data["segments"]).any? { it.is_a?(Hash) && !it["text"].to_s.strip.empty? }
   end
 
   # Format seconds as SRT timestamp: HH:MM:SS,mmm
