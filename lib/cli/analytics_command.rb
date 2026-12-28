@@ -193,11 +193,13 @@ module PodgenCLI
             }
 
             // Log .mp3 downloads to Analytics Engine: one data point per GET of
-            // an existing object, whole or from byte 0 (players probe with
-            // bytes=0-1 and then fetch later ranges, which are not new downloads)
+            // an existing object, whole or from byte 0. A player's two-byte probe
+            // (bytes=0-1) comes before its real fetch from byte 0 and is not counted;
+            // later ranges are not new downloads
             const range = request.headers.get("range");
             const startsAtZero = !range || /^bytes=\s*0-/.test(range.trim());
-            const counts = path.endsWith(".mp3") && request.method === "GET" && "body" in object && startsAtZero;
+            const isProbe = !!range && /^bytes=\s*0-1$/.test(range.trim());
+            const counts = path.endsWith(".mp3") && request.method === "GET" && "body" in object && startsAtZero && !isProbe;
             if (counts) {
               const parts = path.split("/");
               const podcast = parts[1] || "unknown";

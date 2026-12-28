@@ -74,6 +74,14 @@ class TestAnalyticsCommand < Minitest::Test
     assert_match %r{/\^bytes=\\s\*0-/}, js
   end
 
+  # P37-1: a player's two-byte probe (bytes=0-1) precedes its real fetch from
+  # byte 0; counting both would double one playback.
+  def test_worker_does_not_count_the_two_byte_probe
+    js = worker_js
+    assert_match %r{const isProbe = [^;]*/\^bytes=\\s\*0-1\$/}, js
+    assert_includes js[/const counts = [^;]+;/], "!isProbe"
+  end
+
   # P37-1: site HTML gets the same short cache as feeds.
   def test_worker_html_cache_is_short
     js = worker_js
