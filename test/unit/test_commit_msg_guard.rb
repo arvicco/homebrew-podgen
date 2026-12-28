@@ -173,6 +173,8 @@ class TestCommitMsgGuard < Minitest::Test
   private
 
   # A fresh repository under a tmp dir; env clears any GIT_* the gate runs under.
+  # Auto maintenance is off: `git commit` otherwise detaches a maintenance
+  # child that holds objects/maintenance.lock while mktmpdir removes the tree.
   def in_tmp_repo
     Dir.mktmpdir("hooks_test") do |dir|
       repo = File.join(dir, "repo")
@@ -180,7 +182,10 @@ class TestCommitMsgGuard < Minitest::Test
       env = {"GIT_DIR" => nil, "GIT_WORK_TREE" => nil, "GIT_INDEX_FILE" => nil, "PODGEN_PUBLIC_TERMS" => nil,
              "GIT_AUTHOR_NAME" => "t", "GIT_AUTHOR_EMAIL" => "t@example.com",
              "GIT_COMMITTER_NAME" => "t", "GIT_COMMITTER_EMAIL" => "t@example.com",
-             "GIT_CONFIG_GLOBAL" => File::NULL, "GIT_CONFIG_NOSYSTEM" => "1"}
+             "GIT_CONFIG_GLOBAL" => File::NULL, "GIT_CONFIG_NOSYSTEM" => "1",
+             "GIT_CONFIG_COUNT" => "2",
+             "GIT_CONFIG_KEY_0" => "maintenance.auto", "GIT_CONFIG_VALUE_0" => "false",
+             "GIT_CONFIG_KEY_1" => "gc.auto", "GIT_CONFIG_VALUE_1" => "0"}
       _, err, status = Open3.capture3(env, "git", "init", "-q", "-b", "main", repo)
       assert status.success?, err
       yield repo, env
