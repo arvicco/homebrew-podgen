@@ -446,6 +446,28 @@ class TestR2Publisher < Minitest::Test
     assert_equal true, seen_at_feed, "the srt exists when the feed is generated"
   end
 
+  # P37-9: a dry run writes no caption files.
+  def test_regenerate_on_a_dry_run_writes_no_srt
+    require "cli/rss_command"
+    require "site_generator"
+    seed_ep("ep-2026-01-15")
+    File.write(File.join(@episodes_dir, "ep-2026-01-15_timestamps.json"),
+      JSON.generate({ "version" => 1, "reconciled" => true, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
+    fake_rss = Object.new
+    fake_rss.define_singleton_method(:run) { 0 }
+    fake_site = Object.new
+    fake_site.define_singleton_method(:generate) { nil }
+
+    publisher = build_publisher(config: stub_config, runner: ->(*) { true }, options: {verbosity: :quiet, dry_run: true})
+    PodgenCLI::RssCommand.stub(:new, ->(*) { fake_rss }) do
+      SiteGenerator.stub(:new, ->(**) { fake_site }) do
+        capture_io { publisher.send(:regenerate!) }
+      end
+    end
+
+    assert_empty Dir.glob(File.join(@episodes_dir, "*.srt*"))
+  end
+
   private
 
   StubR2Config = Struct.new(:episodes_dir, :name, :base_url, :image,

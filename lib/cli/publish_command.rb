@@ -107,7 +107,8 @@ module PodgenCLI
     # Unrescued on purpose — fatal: a feed that fails to regenerate aborts
     # the publish rather than shipping a stale feed.
     def regenerate_rss
-      SubtitleGenerator.write_missing(@config.episodes_dir) # before the feed, which links existing .srt files
+      # Before the feed, which links existing .srt files; a dry run writes none.
+      SubtitleGenerator.write_missing(@config.episodes_dir) unless @options[:dry_run]
       rss_opts = { verbosity: @options[:verbosity] }
       rss = RssCommand.new([@podcast_name], rss_opts)
       rss.run
