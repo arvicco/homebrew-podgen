@@ -248,6 +248,34 @@ class TestUploadsCommand < Minitest::Test
     assert_equal 0, @code
   end
 
+  # P36-5: a quota stop is reported by the STOPPED line; the episode it
+  # interrupted is not an error in the per-pod summary. Other errors of
+  # the same result still count.
+  def test_priority_quota_stop_is_not_counted_as_a_yt_error
+    cmd = wire_cmd(["pod_a"], r2: ok_r2_result, lingq: nil,
+      yt: YTResult.new(uploaded: 1, attempted: 3, rate_limited: true,
+        errors: [{ type: :upload, message: "503" }, { type: :rate_limit, message: "quota" }]))
+
+    out, = capture_io { cmd.run }
+
+    assert_includes out, "pod_a: yt-uploaded 1 (1 yt-errors)"
+    assert_includes out, "STOPPED on YouTube rate limit"
+  end
+
+  def test_round_robin_quota_stop_is_not_counted_as_a_yt_error
+    cmd = stub_cmd(["pod_a"])
+    cmd.define_singleton_method(:pending_count_for) { |_| 5 }
+    cmd.define_singleton_method(:run_yt_for) do |_, max:, **|
+      YTResult.new(uploaded: 0, attempted: 1, rate_limited: true, errors: [{ type: :rate_limit, message: "quota" }])
+    end
+
+    tick = nil
+    capture_io { tick = cmd.send(:run_round_robin, %w[pod_a]) }
+
+    assert tick.rate_limited
+    assert_equal 0, tick.per_pod["pod_a"][:errors]
+  end
+
   # ── R2 fails for ALL pods → exit 1 ──
 
   def test_all_r2_fail_returns_one
