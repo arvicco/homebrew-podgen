@@ -134,8 +134,8 @@ module PodgenCLI
           $stderr.puts "Error: target '#{candidate}' already exists. Scrap it first or pick another suffix."
           return nil
         end
-        if File.exist?(engine_record_path(config, candidate))
-          $stderr.puts "Error: target '#{candidate}' already has an engine record (#{engine_record_path(config, candidate)}). " \
+        if (held = derived_files(config, candidate)).any?
+          $stderr.puts "Error: target '#{candidate}' already has #{held.map { derived_label(config, it) }.join(', ')}. " \
             "Remove it first or pick another suffix."
           return nil
         end
@@ -144,7 +144,7 @@ module PodgenCLI
 
       SUFFIXES.each do |s|
         candidate = EpisodeNaming.basename_for(podcast, to_date_str, s)
-        next if File.exist?(engine_record_path(config, candidate))
+        next if derived_files(config, candidate).any?
         return candidate if EpisodeArtifacts.for_basename(config.episodes_dir, candidate).empty?
       end
       $stderr.puts "Error: target date #{to_date_str} has no free suffix slots (a..z all taken)"
@@ -181,10 +181,10 @@ module PodgenCLI
         [from_base, "#{config.name}-#{to_date_str}#{suffix}"]
       end
 
-      # An engine record at a target base belongs to another episode (P35-4).
-      held = pairs.map(&:last).select { File.exist?(engine_record_path(config, it)) }
+      # A derived file at a target base belongs to another episode (P35-4, P36-5).
+      held = pairs.map(&:last).select { derived_files(config, it).any? }
       if held.any?
-        $stderr.puts "Error: target date #{to_date_str} already has engine records: #{held.join(', ')}"
+        $stderr.puts "Error: target date #{to_date_str} already has engine records, tails or archive pairs: #{held.join(', ')}"
         $stderr.puts "Remove them first or pick a different target date."
         return 1
       end
@@ -211,10 +211,10 @@ module PodgenCLI
       completed_pairs = []
       pairs.each do |from_base, to_base|
         renamed_in_pair = []
-        # The engine record sits outside episodes/ and moves with it (P35-4).
-        engine_record = [Transcription::EngineTranscripts.path(config.episodes_dir, from_base)].select { File.exist?(it) }
+        # The engine record, outro tail and archive pair sit outside
+        # episodes/ and move with it (P35-4, P36-5).
         begin
-          (artifacts_per_base[from_base] + engine_record).each do |old_path|
+          (artifacts_per_base[from_base] + derived_files(config, from_base)).each do |old_path|
             new_filename = File.basename(old_path).sub(/\A#{Regexp.escape(from_base)}/, to_base)
             new_path = File.join(File.dirname(old_path), new_filename)
             File.rename(old_path, new_path)
@@ -278,8 +278,17 @@ module PodgenCLI
         .sort
     end
 
-    def engine_record_path(config, base)
-      Transcription::EngineTranscripts.path(config.episodes_dir, base)
+    # The files outside episodes/ named after +base+ that exist: its engine
+    # record, outro tail and listening archive pair.
+    def derived_files(config, base)
+      root = File.dirname(config.episodes_dir)
+      [Transcription::EngineTranscripts.path(config.episodes_dir, base)].select { File.exist?(it) } +
+        Dir.glob(File.join(root, "tails", "#{base}_tail.*")) +
+        Dir.glob(File.join(root, "archive", "#{base}.{source.*,trim.yml}")).sort
+    end
+
+    def derived_label(config, path)
+      path.delete_prefix("#{File.dirname(config.episodes_dir)}/")
     end
 
     def base_for(config, date, suffix)

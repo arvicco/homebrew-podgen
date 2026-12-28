@@ -43,6 +43,62 @@ class TestMoveCommand < Minitest::Test
     assert_equal "{\"engines\":{}}", File.read(File.join(dir, "mypod-2026-05-20.json"))
   end
 
+  # P36-5: the outro tail and the listening archive pair are renamed with
+  # their episode, like the engine record; another base's files stay.
+  def test_single_renames_the_outro_tail_and_archive_pair_with_the_episode
+    write_episode("mypod-2026-05-16")
+    write_episode("mypod-2026-05-16a")
+    tail = write_derived("tails", "mypod-2026-05-16_tail.mp3", "tail")
+    write_derived("archive", "mypod-2026-05-16.source.mp3", "src")
+    write_derived("archive", "mypod-2026-05-16.trim.yml", "cut: 1\n")
+    write_derived("archive", "mypod-2026-05-16a.trim.yml", "other\n")
+
+    stub_rss { @code = run_move("mypod", "2026-05-16", "2026-05-20") }
+
+    assert_equal 0, @code
+    assert_equal %w[mypod-2026-05-20_tail.mp3], Dir.children(File.dirname(tail))
+    archive = File.join(File.dirname(@config.episodes_dir), "archive")
+    assert_equal %w[mypod-2026-05-16a.trim.yml mypod-2026-05-20.source.mp3 mypod-2026-05-20.trim.yml],
+      Dir.children(archive).sort
+    assert_equal "cut: 1\n", File.read(File.join(archive, "mypod-2026-05-20.trim.yml"))
+  end
+
+  def test_single_with_explicit_target_suffix_errors_when_a_tail_holds_it
+    write_episode("mypod-2026-05-16")
+    stray = write_derived("tails", "mypod-2026-05-20c_tail.mp3", "stray")
+
+    _, err = capture_io { @code = run_move("mypod", "2026-05-16", "2026-05-20c") }
+
+    assert_equal 1, @code
+    assert_match(/target 'mypod-2026-05-20c' already has .*tails\/mypod-2026-05-20c_tail\.mp3/, err)
+    assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16.mp3")), "source must remain untouched"
+    assert_equal "stray", File.read(stray)
+  end
+
+  def test_single_auto_suffix_skips_a_slot_held_by_an_archive_pair
+    write_episode("mypod-2026-05-16")
+    stray = write_derived("archive", "mypod-2026-05-20.trim.yml", "stray\n")
+
+    stub_rss { @code = run_move("mypod", "2026-05-16", "2026-05-20") }
+
+    assert_equal 0, @code
+    assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-20a.mp3"))
+    assert_equal "stray\n", File.read(stray)
+  end
+
+  def test_wildcard_errors_when_a_tail_holds_a_target_base
+    write_episode("mypod-2026-05-16")
+    write_episode("mypod-2026-05-16a")
+    stray = write_derived("tails", "mypod-2026-05-20a_tail.mp3", "stray")
+
+    _, err = capture_io { @code = run_move("mypod", "2026-05-16+", "2026-05-20") }
+
+    assert_equal 1, @code
+    assert_match(/target date 2026-05-20 already has .*mypod-2026-05-20a/, err)
+    assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16a.mp3"))
+    assert_equal "stray", File.read(stray)
+  end
+
   # P35-4: an engine record already at the target base belongs to another
   # episode; the move must not overwrite it nor hand it to the moved one.
   def test_single_with_explicit_target_suffix_errors_when_an_engine_record_holds_it
@@ -52,7 +108,7 @@ class TestMoveCommand < Minitest::Test
     _, err = capture_io { @code = run_move("mypod", "2026-05-16", "2026-05-20c") }
 
     assert_equal 1, @code
-    assert_match(/target 'mypod-2026-05-20c' already has an engine record/, err)
+    assert_match(%r{target 'mypod-2026-05-20c' already has engine_transcripts/mypod-2026-05-20c\.json}, err)
     assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16.mp3")), "source must remain untouched"
     assert_equal "{\"stray\":1}", File.read(stray)
   end
@@ -307,7 +363,7 @@ class TestMoveCommand < Minitest::Test
     _, err = capture_io { @code = run_move("mypod", "2026-05-16+", "2026-05-20") }
 
     assert_equal 1, @code
-    assert_match(/target date 2026-05-20 already has engine records: mypod-2026-05-20a/, err)
+    assert_match(/target date 2026-05-20 already has engine records, tails or archive pairs: mypod-2026-05-20a/, err)
     assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16.mp3"))
     assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16a.mp3"))
     assert_equal "{\"stray\":1}", File.read(stray)
@@ -440,6 +496,12 @@ class TestMoveCommand < Minitest::Test
     dir = File.join(File.dirname(@config.episodes_dir), "engine_transcripts")
     FileUtils.mkdir_p(dir)
     File.join(dir, "#{base}.json").tap { File.write(it, json) }
+  end
+
+  def write_derived(subdir, name, content)
+    dir = File.join(File.dirname(@config.episodes_dir), subdir)
+    FileUtils.mkdir_p(dir)
+    File.join(dir, name).tap { File.write(it, content) }
   end
 
   def write_history(entries)
