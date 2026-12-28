@@ -1641,7 +1641,7 @@ podgen publish lahko_noc --youtube
 | `--dry-run` | Show what would be published without uploading                |
 | `--max-delete N` | Let the R2 sync delete up to N files (default 25, `-1` = no bound), for a deliberate bulk removal |
 
-Syncs only public-facing files: MP3 episodes, HTML transcripts, `.srt` captions, feed XML, site pages, and cover image. Internal files (history, research cache, markdown sources) are excluded. Files are compared by size and checksum (`rclone --checksum`), so a rebuilt page whose bytes did not change is not re-sent or re-stamped. On a terminal the sync shows rclone's progress; otherwise it logs one stats line per interval.
+Syncs only public-facing files: MP3 episodes, HTML transcripts, `.srt` captions, feed XML, site pages, and cover image. Internal files (history, research cache, markdown sources) are excluded. Files written while a run works on them are excluded too: an mp3 being assembled (`<base>_concat.mp3`) and the temp names written next to a target (`<name>.tmp`, `<name>.tmp.<pid>`, `<name>.tmp.<pid>.<8 hex digits>`). An excluded file is neither sent nor removed by the sync, so one already in the bucket stays there until removed by hand. Files are compared by size and checksum (`rclone --checksum`), so a rebuilt page whose bytes did not change is not re-sent or re-stamped. On a terminal the sync shows rclone's progress; otherwise it logs one stats line per interval.
 
 Before the feed is rebuilt, an episode with a `_timestamps.json` but no `.srt` gets its `.srt` written from the timing file. A feed item carries a second `<podcast:transcript type="application/x-subrip">` (after the HTML one) when the episode's `.srt` exists, so podcast apps can show the text moving with the audio.
 

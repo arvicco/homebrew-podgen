@@ -43,8 +43,12 @@ class R2Publisher
     "site/custom.css",
     "site/favicon.*"
   ].freeze
-  # Files written in place while a generate or regen runs (P37-5).
-  EXCLUDE_GLOBS = ["*_concat.mp3", "*.tmp.*"].freeze
+  # Files written in place while a generate or regen runs (P37-5): the
+  # temp names AtomicWriter (`.tmp.<pid>.<8 hex>`), SubtitleGenerator
+  # (`.tmp.<pid>`) and the site thumbnail (`.tmp`) write next to their
+  # target, as an rclone regex (a glob cannot say "digits only").
+  TEMP_NAME_REGEX = '[^/]*\.tmp(\.[0-9]+(\.[0-9a-f]{8})?)?'
+  EXCLUDE_GLOBS = ["*_concat.mp3", "{{#{TEMP_NAME_REGEX}}}"].freeze
 
   Result = Struct.new(:synced, :tweets_posted, :errors, keyword_init: true) do
     def success? = errors.empty?
@@ -150,9 +154,10 @@ class R2Publisher
 
     args = ["rclone", "sync", source_dir, dest]
     # P37-5: rclone applies every --include before any --exclude, so the
-    # in-progress `<base>_concat.mp3` and AtomicWriter's `*.tmp.*` names are
+    # in-progress `<base>_concat.mp3` and the writers' temp names are
     # kept out by ordered --filter rules: these excludes, the includes, then
-    # everything else.
+    # everything else. rclone neither sends nor deletes an excluded name, so
+    # one already in the bucket stays until removed by hand.
     EXCLUDE_GLOBS.each { |f| args.push("--filter", "- #{f}") }
     includes.each { |f| args.push("--filter", "+ #{f}") }
     args.push("--filter", "- **")

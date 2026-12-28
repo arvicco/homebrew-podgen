@@ -123,9 +123,31 @@ class TestR2Publisher < Minitest::Test
     args = calls.first
     refute_includes args, "--include", "no --include: it would win over the excludes"
     rules = args.each_cons(2).filter_map { |flag, value| value if flag == "--filter" }
-    assert_equal ["- *_concat.mp3", "- *.tmp.*"], rules.first(2), rules.inspect
+    assert_equal ["- *_concat.mp3", "- {{#{R2Publisher::TEMP_NAME_REGEX}}}"], rules.first(2), rules.inspect
     assert_equal R2Publisher::INCLUDE_GLOBS.map { |g| "+ #{g}" }, rules[2, R2Publisher::INCLUDE_GLOBS.size]
     assert_equal "- **", rules.last
+  end
+
+  # The temp-name rule matches the shapes the writers into the synced
+  # directories really produce, and no other name containing `.tmp.`.
+  # rclone anchors an unrooted rule at a path-segment start and the end.
+  def test_temp_name_rule_matches_writer_temp_shapes_only
+    rule = Regexp.new("(\\A|/)#{R2Publisher::TEMP_NAME_REGEX}\\z")
+    temp = [
+      "feed.xml.tmp.4242.0a1b2c3d",                       # AtomicWriter
+      "site/en/episodes/show-2026-01-15.html.tmp.77.deadbeef",
+      "episodes/show-2026-01-15.srt.tmp.4242",            # SubtitleGenerator
+      "site/en/episodes/show-2026-01-15_thumb.jpg.tmp"    # SiteGenerator thumbnail
+    ]
+    kept = [
+      "site/en/episodes/my.tmp.notes-2026-01-15.html",
+      "site/en/episodes/show.tmp.1_cover.jpg",
+      "site/en/episodes/show.tmp.2026_thumb.jpg",
+      "feed.xml.tmp.4242.0a1b2c3d.html",
+      "episodes/show-2026-01-15.mp3"
+    ]
+    temp.each { |path| assert_match rule, path }
+    kept.each { |path| refute_match rule, path }
   end
 
   def test_sync_args_max_delete_option_overrides_the_bound
