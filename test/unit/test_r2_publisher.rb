@@ -72,6 +72,16 @@ class TestR2Publisher < Minitest::Test
     refute_includes args, "--stats-one-line"
   end
 
+  # P37-3: size + md5 from the bucket listing decide what ships; comparing
+  # modification times read one object's metadata per file and re-stamped
+  # every rebuilt page.
+  def test_sync_compares_by_checksum
+    seed_ep("ep-2026-01-15")
+    args = sync_args { publisher_for_args.run }
+
+    assert_equal 1, args.count("--checksum")
+  end
+
   def test_quiet_sync_has_neither_progress_nor_stats_flags
     seed_ep("ep-2026-01-15")
     args = sync_args { publisher_for_args(options: {verbosity: :quiet}).run }

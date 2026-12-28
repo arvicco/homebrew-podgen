@@ -157,6 +157,10 @@ class R2Publisher
     includes.each { |f| args.push("--filter", "+ #{f}") }
     args.push("--filter", "- **")
     args.push("--max-delete", (@options[:max_delete] || MAX_DELETE).to_s)
+    # P37-3: size + md5 (the listing's ETag) decide what ships. A modtime
+    # compare read every object's metadata with its own request, and the
+    # site, rebuilt before each sync, re-stamped every unchanged page.
+    args.push("--checksum")
     args.push("--dry-run") if @options[:dry_run]
     args.push("-v") if @options[:verbosity] == :verbose
     # P37-3: progress frames only on a terminal; into a log file they were
