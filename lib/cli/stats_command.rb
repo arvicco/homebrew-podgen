@@ -193,7 +193,7 @@ module PodgenCLI
         printf fmt, truncate(r.step, 20), truncate(r.model || "-", 20), r.calls, *tokens, dollars,
           r.tts? ? r.chars : "-"
       end
-      printf fmt, report.unpriced.zero? ? "Total" : "Total (priced only)", "", "", "", "", "", "", format("$%.4f", report.total_dollars), report.total_chars
+      printf fmt, (report.unpriced.zero? && report.unparsed.zero?) ? "Total" : "Total (priced only)", "", "", "", "", "", "", format("$%.4f", report.total_dollars), report.total_chars
       puts
       puts "  Unparsed usage lines: #{report.unparsed}"
       puts "  Usage lines without a priced Claude model: #{report.unpriced}"

@@ -450,6 +450,25 @@ class TestStatsCommand < Minitest::Test
     assert_match(/^\s+Total \(priced only\)\s/, out)
   end
 
+  # A usage line that does not parse is left out of the sum as well.
+  def test_spend_total_is_labelled_partial_when_a_usage_line_does_not_parse
+    root = spend_root
+    logs = File.join(root, "logs", "demo")
+    FileUtils.rm_f(Dir.glob(File.join(logs, "*.log")))
+    File.write(File.join(logs, "demo-2026-01-03.log"), <<~LOG)
+      [2026-01-03 10:00:00] Podcast Agent started for 'demo'
+      [2026-01-03 10:00:01] [ScriptAgent] Generating script with claude-opus-5-5
+      [2026-01-03 10:00:02] [ScriptAgent]   Input: 1000 tokens | Output: 500 tokens
+      [2026-01-03 10:00:03] [ScriptAgent]   Input: 1,000,000 tokens | Output: 500 tokens
+    LOG
+
+    out, = run_stats(root, ["demo", "--spend"])
+
+    assert_includes out, "Unparsed usage lines: 1"
+    assert_includes out, "Usage lines without a priced Claude model: 0"
+    assert_match(/^\s+Total \(priced only\)\s/, out)
+  end
+
   def test_spend_last_n_takes_the_latest_runs
     root = spend_root
 

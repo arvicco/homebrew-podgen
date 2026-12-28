@@ -1678,7 +1678,7 @@ podgen stats newsshow --spend                # every run in the logs
 podgen stats newsshow --spend --last 5       # the latest 5 runs
 ```
 
-One row per step (the agent that logged the call) and model: calls, input/output/cache-write/cache-read tokens, Claude dollars at the list prices in `lib/claude_models.rb` (`PRICES`, cache writes at the 5-minute rate), and TTS characters (from the per-segment `(N chars)` lines). A run starts at a generate's start line. The model is the one the step last named in the run (`... with <model>`); tokens of other vendors' models are listed without a price, and a call whose model the log does not name, or names without a price, shows `?` and is counted in `Usage lines without a priced Claude model`; the total line then reads `Total (priced only)`. A usage-shaped line that does not parse is counted in `Unparsed usage lines`, never estimated.
+One row per step (the agent that logged the call) and model: calls, input/output/cache-write/cache-read tokens, Claude dollars at the list prices in `lib/claude_models.rb` (`PRICES`, cache writes at the 5-minute rate), and TTS characters (from the per-segment `(N chars)` lines). A run starts at a generate's start line. The model is the one the step last named in the run (`... with <model>`); tokens of other vendors' models are listed without a price, and a call whose model the log does not name, or names without a price, shows `?` and is counted in `Usage lines without a priced Claude model`. A usage-shaped line that does not parse is counted in `Unparsed usage lines`, never estimated. When either count is above zero the total line reads `Total (priced only)`.
 
 ### Vocabulary frequency
 
