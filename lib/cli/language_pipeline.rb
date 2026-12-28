@@ -167,7 +167,7 @@ module PodgenCLI
       @temp_files.concat(@trimmer.temp_files) if @trimmer
       @youtube_captions = @trim_method = @listening_prompt = @trim_reject_reason = nil
       @story = nil
-      @prepass_transcript = nil
+      @prepass_transcript = @key_terms_logged = nil
       @transcription_result = @reconciled_text = @comparison_results = @comparison_errors = @groq_words = nil
       @engine_record = nil
     end
@@ -753,6 +753,7 @@ module PodgenCLI
       # prepass result is reused as the "elab" transcript.
       key_terms = Transcription::KeyTerms.from({title: @episode&.dig(:title), description: @episode&.dig(:description)})
       logger.log("Key terms (#{key_terms.size}): #{key_terms.join(", ")}")
+      @key_terms_logged = true
       Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger, key_terms: key_terms)
     end
 
@@ -1327,6 +1328,7 @@ module PodgenCLI
 
       engine_codes = @config.transcription_engines
       held = @prepass_transcript ? {precomputed: {"elab" => @prepass_transcript}} : {}
+      held[:log_key_terms] = false if @key_terms_logged # the prepass logged the same terms (P37-9)
       manager = Transcription::EngineManager.new(
         engine_codes: engine_codes,
         language: language,

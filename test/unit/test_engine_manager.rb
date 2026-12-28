@@ -300,6 +300,22 @@ class TestEngineManager < Minitest::Test
     assert_includes messages, "[EngineManager] Key terms (2): Mačka Tilka, Branko Vidmar"
   end
 
+  # P37-9: a caller that already logged the run's terms (the story prepass)
+  # asks for no second line.
+  def test_transcribe_without_key_terms_log_line_when_asked
+    messages = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |m| messages << m }
+    manager = Transcription::EngineManager.new(engine_codes: ["open"], language: "sl", logger: logger, log_key_terms: false)
+    stub_reconciler(manager, MockReconciler.new)
+    engine = MockTranscriptionEngine.new(result: { text: "o", segments: [] })
+    context = { title: "Mačka Tilka", description: "Pravljico je zapisal Branko Vidmar." }
+
+    Transcription::OpenaiEngine.stub(:new, ->(**) { engine }) { manager.transcribe("/fake.mp3", context: context) }
+
+    assert_empty messages.grep(/Key terms/)
+  end
+
   def test_transcribe_without_context_builds_engines_with_no_key_terms
     built = []
     manager = build_manager(["open"])
