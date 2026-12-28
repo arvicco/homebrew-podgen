@@ -115,6 +115,9 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 .vocab-tip-def { display: block; margin-top: 0.25rem; color: var(--fg-muted); }
 .vocab-word:hover .vocab-tip { display: block; }
 .vocab-word.show-tip .vocab-tip { display: block; }
+/* Word explained in an earlier episode: a lighter, solid underline */
+.vocab-word.taught-word { text-decoration-style: solid; text-decoration-color: var(--fg-muted); text-decoration-thickness: 1px; }
+.vocab-tip .taught-in { display: block; color: var(--fg-muted); font-weight: normal; font-size: 0.8rem; }
 
 .vocabulary { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
 .vocabulary h2 { font-size: 1.25rem; margin-bottom: 1rem; }

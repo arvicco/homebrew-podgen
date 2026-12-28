@@ -34,6 +34,8 @@ Vocabulary filtering for cognates (words similar enough to the target-language e
 
 **Implication.** Anything that changes the vocabulary entry line format breaks the ledger (and WordStats, the renderer, the census) together — the line format is the contract; sub-headings (`### Key words` / `### Also new`) are additive and every parser ignores them. Multi-language gloss lines are positional (one per heading language, in heading order), so a language without a gloss is written as the placeholder line `  - —`, which the parser counts and drops; the IPA is always `/…/` and a single-language gloss always follows `—`, the two shapes the entry regex needs. Do not add a persisted ledger; deleting `vocab_cache.yml` must always be safe.
 
+**Site pages (P36-3).** `TaughtWords` (`lib/taught_words.rb`) reads the same vocabulary sections the same way and, on the site page only, marks the first occurrence of each single-word lemma or recorded form that an earlier episode of the same language explained (and the page does not) with a `vocab-word taught-word` span whose tooltip names the latest such episode and repeats its gloss. Transcript files, the list and the feed HTML are untouched; a page with no such word renders exactly as before. A key entry more than `KeyTerms::MAX_LEVELS_BELOW` (1) CEFR level below the show's level is not listed (an `--include` word always is).
+
 ---
 
 ## Twitter publish is non-fatal by design

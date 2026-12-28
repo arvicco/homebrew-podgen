@@ -21,6 +21,7 @@ require_relative "transcript_renderer"
 require_relative "history_maps"
 require_relative "podcast_config"
 require_relative "atomic_writer"
+require_relative "taught_words"
 
 class SiteGenerator
   include Loggable
@@ -218,6 +219,7 @@ class SiteGenerator
     title = extract_title_from_file(transcript_path) || @title_map[filename] || "#{@config.title} — #{date.strftime('%B %d, %Y')}"
 
     transcript_html, vocab_languages = parse_transcript_html(transcript_path)
+    transcript_html = taught_words(lang_code).mark(transcript_html, basename)
 
     {
       filename: filename,
@@ -231,6 +233,15 @@ class SiteGenerator
       has_vocabulary: transcript_has_vocabulary?(transcript_path),
       vocab_languages: vocab_languages
     }
+  end
+
+  # Words explained in earlier episodes of this language (P36-3), read once
+  # per language from the transcripts.
+  def taught_words(lang_code)
+    @taught_words ||= {}
+    @taught_words[lang_code] ||= TaughtWords.build(@episodes_dir, lang_code: lang_code,
+      languages: @languages.map { |l| l["code"] },
+      language: @config.respond_to?(:transcription_language) ? @config.transcription_language : nil)
   end
 
   def find_transcript(basename)

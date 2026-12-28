@@ -933,6 +933,62 @@ class TestSiteGenerator < Minitest::Test
     refute_includes page, 'href="#vocabulary"'
   end
 
+  # --- words explained in an earlier episode (P36-3) ---
+
+  # The earlier page names "mačka" (explained only LATER); the later page
+  # holds no word the earlier one explained: both render as before P36-3.
+  PIN_EARLIER_TRANSCRIPT = <<~HTML.chomp
+    <div class="transcript">
+      <p>On je <a href="#vocab-razglasiti" class="vocab-word">razglasil<span class="vocab-tip"><strong>razglasiti</strong> <span class="pos">(C1 v.)</span> <span class="original">razglasil</span><span class="vocab-tip-def">to announce. To declare publicly.</span></span></a> novico. Mačka je spala.</p>
+    <div class="vocabulary" id="vocabulary">
+    <h2>Vocabulary</h2>
+    <dl>
+    <dt id="vocab-razglasiti"><strong>razglasiti</strong> <span class="pos">(C1 v.)</span> <span class="original">razglasil</span></dt>
+    <dd>to announce. To declare publicly.</dd>
+    </dl>
+    </div>
+    </div>
+  HTML
+  PIN_LATER_TRANSCRIPT = <<~HTML.chomp
+    <div class="transcript">
+      <p>Danes je lep dan. <a href="#vocab-mačka" class="vocab-word">Mačka<span class="vocab-tip"><strong>mačka</strong> <span class="pos">(B1 n.)</span> <span class="original">Mačka</span><span class="vocab-tip-def">cat. A small animal.</span></span></a> spi.</p>
+    <div class="vocabulary" id="vocabulary">
+    <h2>Vocabulary</h2>
+    <dl>
+    <dt id="vocab-mačka"><strong>mačka</strong> <span class="pos">(B1 n.)</span> <span class="original">Mačka</span></dt>
+    <dd>cat. A small animal.</dd>
+    </dl>
+    </div>
+    </div>
+  HTML
+
+  def test_pages_without_earlier_taught_word_are_byte_identical
+    write_taught_fixture(later_body: "Danes je lep dan. **Mačka** spi.")
+    build_generator.generate
+
+    assert_equal PIN_EARLIER_TRANSCRIPT, transcript_block("mypod-2026-01-14")
+    assert_equal PIN_LATER_TRANSCRIPT, transcript_block("mypod-2026-01-15")
+  end
+
+  def test_earlier_taught_word_gets_tooltip_from_ledger
+    write_taught_fixture(later_body: "Spet je razglasil novico. **Mačka** spi. Razglasil je.")
+    build_generator.generate
+
+    later = transcript_block("mypod-2026-01-15")
+    tip = '<span class="vocab-word taught-word">razglasil<span class="vocab-tip"><strong>razglasiti</strong> ' \
+      '<span class="taught-in">explained in Novica &amp; mesto</span>' \
+      '<span class="vocab-tip-def">to announce. To declare publicly.</span></span></span>'
+    assert_includes later, "<p>Spet je #{tip} novico."
+    assert_equal 1, later.scan("taught-word").length, "first occurrence only"
+    # The episode's own word keeps its list link; the list itself is untouched.
+    assert_includes later, '<a href="#vocab-mačka" class="vocab-word">Mačka'
+    assert_equal PIN_LATER_TRANSCRIPT[/<div class="vocabulary".*/m], later[/<div class="vocabulary".*/m]
+    # A word explained only later is never marked on the earlier page.
+    assert_equal PIN_EARLIER_TRANSCRIPT, transcript_block("mypod-2026-01-14")
+    # The transcript file is not rewritten.
+    refute_includes File.read(File.join(@episodes_dir, "mypod-2026-01-15_transcript.md")), "taught"
+  end
+
   # --- find_episode_cover ---
 
   def test_find_episode_cover_returns_path_when_exists
@@ -1399,6 +1455,41 @@ class TestSiteGenerator < Minitest::Test
       rows << row
     end
     write_history(rows)
+  end
+
+  # Two Slovenian-like episodes: 01-14 explains razglasiti (form razglasil),
+  # 01-15 explains mačka; later_body is 01-15's transcript paragraph.
+  def write_taught_fixture(later_body:)
+    create_mp3("mypod-2026-01-14.mp3")
+    create_mp3("mypod-2026-01-15.mp3")
+    File.write(File.join(@episodes_dir, "mypod-2026-01-14_transcript.md"), <<~MD)
+      # Novica & mesto
+
+      ## Transcript
+
+      On je **razglasil** novico. Mačka je spala.
+
+      ## Vocabulary
+
+      - **razglasiti** (C1 v.) *razglasil* — to announce. To declare publicly.
+    MD
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_transcript.md"), <<~MD)
+      # Drugi dan
+
+      ## Transcript
+
+      #{later_body}
+
+      ## Vocabulary
+
+      - **mačka** (B1 n.) *Mačka* — cat. A small animal.
+    MD
+    write_history([{"date" => "2026-01-14", "title" => "Novica & mesto"}, {"date" => "2026-01-15", "title" => "Drugi dan"}])
+  end
+
+  def transcript_block(basename)
+    page = File.read(File.join(@podcast_dir, "site", "episodes", "#{basename}.html"))
+    page[%r{<div class="transcript">.*?(?=\s*<footer)}m]
   end
 
   def index_episode_list(path = File.join(@podcast_dir, "site", "index.html"))

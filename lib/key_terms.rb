@@ -13,6 +13,9 @@ module KeyTerms
   KEY_TERMS = 8
   MIN_TF = 3
   MAX_DF_SHARE = 0.15
+  # A key entry classified more than this many CEFR levels below the show's
+  # level is not listed (P36-3): A2 on a B1 show is, A1 is not.
+  MAX_LEVELS_BELOW = 1
   SENTENCE_END = /[.!?…:\n]/
   # Skipped when looking back for a sentence boundary: spaces, quotes,
   # brackets, dashes and markdown emphasis.

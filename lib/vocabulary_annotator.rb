@@ -89,6 +89,7 @@ class VocabularyAnnotator
     entries = sanitize_script(entries, language)
     entries = dedup_by_lemma(entries, exempt_words.to_set)
     mark_key_entries!(entries, key_terms)
+    drop_far_below_key_entries!(entries, cutoff, includes)
     # Key entries and include_words bypass the ledger, the cap and the
     # cognate filter; only known words beat key entries.
     pinned = ->(e) { e[:key] || include_words.include?(e[:lemma].to_s.downcase) }
@@ -620,6 +621,20 @@ class VocabularyAnnotator
       forms = [e[:lemma], *(e[:words] || [e[:word]])].compact.map { |f| f.to_s.downcase }
       e[:key] = true if forms.any? { |f| keys.include?(f) }
     end
+  end
+
+  # P36-3: a key entry more than KeyTerms::MAX_LEVELS_BELOW levels below the
+  # cutoff (A1 on a B1 show) is not listed; an --include word always is.
+  # Only a key entry can be below the cutoff here (valid_entry?).
+  def drop_far_below_key_entries!(entries, cutoff, includes)
+    floor = CEFR_LEVELS.index(cutoff) - KeyTerms::MAX_LEVELS_BELOW
+    dropped = entries.select do |e|
+      e[:key] && CEFR_LEVELS.index(e[:level]) < floor && !includes.include?(e[:lemma].to_s.downcase)
+    end
+    return if dropped.empty?
+
+    entries.reject! { |e| dropped.any? { |d| d.equal?(e) } }
+    log("Dropped #{dropped.length} key word(s) below #{CEFR_LEVELS[floor]}: #{dropped.map { it[:lemma] }.join(", ")}")
   end
 
   # Fills entries from the cache in place and returns { lang => entries still
