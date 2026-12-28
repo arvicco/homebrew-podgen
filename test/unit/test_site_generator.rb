@@ -1563,20 +1563,27 @@ class TestSiteGenerator < Minitest::Test
     def success? = ok
   end
 
-  # Runs the block with Open3.capture3 faked: `magick identify` fails (so no
-  # cover counts as wide), any other magick call writes "thumb" to its last
-  # argument (after the `jpg:` prefix) unless magick is `missing`.
-  def with_fake_magick(missing: false, &block)
+  # Runs the block with magick faked: `magick identify` (Open3.capture3)
+  # fails, so no cover counts as wide; the thumbnail call (DeadlineCommand,
+  # P37-9) writes "thumb" to its last argument (after the `jpg:` prefix)
+  # unless magick is `missing`, or times out (nil) when `stuck`.
+  def with_fake_magick(missing: false, stuck: false, &block)
     calls = []
-    fake = lambda do |*args|
+    identify = lambda do |*_args|
       raise Errno::ENOENT, "magick" if missing
-      next ["", "", FakeStatus.new(false)] if args[1] == "identify"
 
-      calls << args
+      ["", "", FakeStatus.new(false)]
+    end
+    thumbnail = lambda do |*args, timeout:|
+      raise Errno::ENOENT, "magick" if missing
+
+      calls << args + [{timeout: timeout}]
+      next nil if stuck
+
       File.write(args.last.delete_prefix("jpg:"), "thumb")
       ["", "", FakeStatus.new(true)]
     end
-    Open3.stub(:capture3, fake, &block)
+    Open3.stub(:capture3, identify) { DeadlineCommand.stub(:capture3, thumbnail, &block) }
     calls
   end
 
@@ -1625,6 +1632,25 @@ class TestSiteGenerator < Minitest::Test
     calls = with_fake_magick { build_generator(clean: true).generate }
 
     assert_equal 1, calls.size
+  end
+
+  def test_thumbnail_call_runs_with_a_deadline
+    write_covered_episode
+
+    calls = with_fake_magick { build_generator.generate }
+
+    assert_equal({timeout: SiteGenerator::THUMB_TIMEOUT}, calls.first.last)
+  end
+
+  def test_index_falls_back_to_cover_when_magick_times_out
+    write_covered_episode
+
+    with_fake_magick(stuck: true) { build_generator.generate }
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    assert_includes index, 'src="episodes/mypod-2026-01-15_cover.jpg"'
+    refute File.exist?(site_thumb_path)
+    assert_empty Dir.glob(File.join(@podcast_dir, "site", "episodes", "*_thumb.jpg*"))
   end
 
   def test_index_falls_back_to_cover_without_magick
