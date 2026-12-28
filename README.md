@@ -1648,7 +1648,7 @@ A sync deleting more than 25 files stops and fails ("rclone failed"). The R2 pub
 
 ### Download analytics
 
-The analytics Worker logs every MP3 download to Cloudflare Analytics Engine. Query via:
+The analytics Worker logs every MP3 download to Cloudflare Analytics Engine. A download is one GET of an existing MP3, whole or from byte 0; HEAD requests, missing files and later byte ranges are not counted. Query via:
 
 ```bash
 # All podcasts — totals, avg/day, top countries, top apps
