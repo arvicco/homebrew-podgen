@@ -133,6 +133,8 @@ module Transcription
         end
 
         log_api_usage("Completed", message, elapsed)
+        # A cut answer is not the transcript; the caller keeps the raw text (P37-6).
+        raise TruncatedOutputError, "reconciler answer stopped at max_tokens" if message.stop_reason.to_s == "max_tokens"
 
         text = message.content
           .select { |block| block.type.to_s == "text" }
