@@ -70,9 +70,11 @@ class TestBaseEngine < Minitest::Test
     assert_equal 401, err.status
   end
 
-  def test_retryable_errors_are_retriable_api_error_and_timeouts
-    assert_equal [Transcription::RetriableApiError, Net::OpenTimeout, Net::ReadTimeout, Errno::ETIMEDOUT,
-      OpenSSL::SSL::SSLError, EOFError, Net::WriteTimeout, Errno::EHOSTUNREACH, Errno::ENETUNREACH],
+  def test_retryable_errors_are_retriable_api_error_and_connection_errors
+    assert_equal [Transcription::RetriableApiError, Net::OpenTimeout, Net::ReadTimeout,
+      Errno::ECONNRESET, Errno::EPIPE, Errno::ECONNREFUSED, SocketError,
+      OpenSSL::SSL::SSLError, EOFError, Net::WriteTimeout, Errno::ETIMEDOUT,
+      Errno::EHOSTUNREACH, Errno::ENETUNREACH],
       Transcription::BaseEngine::RETRYABLE_ERRORS
   end
 
@@ -1146,6 +1148,52 @@ class TestEngineFileHandleClosing < Minitest::Test
 
   def test_elevenlabs_closes_audio_file_across_retries
     assert_no_leaked_handles(Transcription::ElevenlabsEngine.new(language: "en"), { "text" => "hi", "words" => [] }.to_json)
+  end
+end
+
+# ── Connection-level retries (P37-6) ────────────────────────────────────────
+
+class TestEngineConnectionRetries < Minitest::Test
+  ENGINES = {
+    Transcription::OpenaiEngine => {"text" => "hi"},
+    Transcription::GroqEngine => {"text" => "hi"},
+    Transcription::ElevenlabsEngine => {"text" => "hi", "words" => []},
+    Transcription::GeminiEngine => {"output_text" => "hi"}
+  }.freeze
+
+  def setup
+    @saved_gemini_key = ENV["GEMINI_API_KEY"]
+    ENV["GEMINI_API_KEY"] = "test-key"
+    @audio = Tempfile.new(["conn", ".mp3"])
+    @audio.write("fake audio data")
+    @audio.flush
+  end
+
+  def teardown
+    @audio.close!
+    @saved_gemini_key ? ENV["GEMINI_API_KEY"] = @saved_gemini_key : ENV.delete("GEMINI_API_KEY")
+  end
+
+  def test_engine_retries_connection_reset_once_then_succeeds
+    ENGINES.each do |klass, body|
+      engine = klass.new(language: "en")
+      engine.define_singleton_method(:sleep) { |_s| nil }
+      calls = 0
+      post = lambda do |*_args, **_kw|
+        calls += 1
+        raise Errno::ECONNRESET if calls == 1
+
+        MockHTTPResponse.new(code: 200, body: body.to_json, "success?": true)
+      end
+      result = HTTParty.stub(:post, post) { engine.transcribe(@audio.path) }
+      assert_equal "hi", result[:text], klass.name
+      assert_equal 2, calls, klass.name
+    end
+  end
+
+  def test_retryable_errors_cover_every_http_exception
+    missing = HttpRetryable::HTTP_EXCEPTIONS - [HttpRetryable::RetriableError] - Transcription::BaseEngine::RETRYABLE_ERRORS
+    assert_empty missing
   end
 end
 
