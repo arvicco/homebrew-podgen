@@ -74,8 +74,8 @@ module SubtitleReconciler
         next
       end
 
-      result = parse_response(AnthropicClient.text_of(response))
-      if result.is_a?(Array) && result.length != segments.length && mismatch.nil?
+      result = segment_array(parse_response(AnthropicClient.text_of(response)))
+      if result.length != segments.length && mismatch.nil?
         mismatch = "Segment count mismatch: expected #{segments.length}, got #{result.length}"
         log("Retrying: #{mismatch}; retrying once with the mismatch named")
         next
@@ -85,6 +85,17 @@ module SubtitleReconciler
       return segments.each_with_index.map { |orig, i| orig.merge("text" => result[i]["text"]) }
     end
   end
+
+  # The segments array of a parsed answer (P37-6): an array wrapped in a
+  # one-key object ({"segments": [...]}) is unwrapped; any other non-array
+  # answer is a ReconciliationError.
+  def self.segment_array(parsed)
+    parsed = parsed.values.first if parsed.is_a?(Hash) && parsed.size == 1 && parsed.values.first.is_a?(Array)
+    return parsed if parsed.is_a?(Array)
+
+    raise ReconciliationError, "Reconciled answer is not a JSON array of segments (got #{parsed.class})"
+  end
+  private_class_method :segment_array
 
   # Output token cap sized from the content (see MIN_TOKENS).
   def self.token_cap(segments, reconciled_text)

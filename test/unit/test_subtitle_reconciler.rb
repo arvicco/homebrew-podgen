@@ -448,6 +448,29 @@ class TestSubtitleReconciler < Minitest::Test
     assert_equal "Clean 0.", result.first["text"]
   end
 
+  # P37-6: an array wrapped in a one-key object is the answer, unwrapped.
+  def test_object_wrapped_array_is_unwrapped_or_retried
+    segs = i12_segments
+    wrapped = JSON.generate("segments" => JSON.parse(reply_for(segs)))
+    client = ScriptedClient.new([wrapped, "end_turn"])
+
+    result, = run_scripted(segs, "t", client)
+
+    assert_equal 1, client.calls.length
+    assert_equal 65, result.length
+    assert_equal "Clean 64.", result.last["text"]
+  end
+
+  def test_non_array_answer_is_a_reconciliation_error
+    segs = i12_segments
+    ["42", '"text"', "null", JSON.generate("a" => [], "b" => []), JSON.generate("segments" => "x")].each do |answer|
+      client = ScriptedClient.new([answer, "end_turn"])
+
+      err = assert_raises(SubtitleReconciler::ReconciliationError, answer) { run_scripted(segs, "t", client) }
+      assert_match(/not a JSON array/, err.message, answer)
+    end
+  end
+
   def test_build_prompt_requests_compact_one_line_json
     prompt = SubtitleReconciler.build_prompt([{"start" => 0.0, "end" => 1.0, "text" => "x"}], "x")
     assert_match(/compact.*one line/i, prompt)
