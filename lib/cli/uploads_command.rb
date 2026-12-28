@@ -177,6 +177,7 @@ module PodgenCLI
       pods.each do |pod|
         break if remaining == 0
         next if pending_count_for(pod) == 0
+        next if skip_running_pod?(pod) # a run started during an earlier pod's uploads (P37-5)
 
         result = run_yt_for(pod, max: remaining)
         per_pod[pod][:uploaded] += result.uploaded
@@ -218,6 +219,13 @@ module PodgenCLI
             throw :stop if remaining == 0
             next if drained[pod]
             if pending_count_for(pod) == 0
+              drained[pod] = true
+              next
+            end
+            # P37-5: a run started since the last check uploads its own new
+            # episode; the batch would upload the same mp3 again. The show is
+            # dropped from the remaining rounds, its skip line printed once.
+            if skip_running_pod?(pod)
               drained[pod] = true
               next
             end

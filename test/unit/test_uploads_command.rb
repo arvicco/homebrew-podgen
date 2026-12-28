@@ -917,6 +917,59 @@ class TestUploadsCommand < Minitest::Test
     end
   end
 
+  def test_round_robin_skips_pod_whose_run_starts_after_round_one
+    calls = []
+    holder = nil
+    start = method(:start_pod_lock_holder)
+    cmd = stub_cmd(["--mode", "round-robin", "pod_a,pod_b"])
+    cmd.define_singleton_method(:run_r2_for) { |_pod, **| R2Result.new(synced: true, tweets_posted: 0, errors: []) }
+    cmd.define_singleton_method(:run_lingq_for) { |_| LQResult.new(uploaded: 0, attempted: 0, errors: []) }
+    pending = { "pod_a" => 3, "pod_b" => 3 }
+    cmd.define_singleton_method(:pending_count_for) { |pod| pending[pod] }
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      calls << pod
+      pending[pod] -= 1
+      # pod_a's generate starts while pod_b's first upload runs.
+      holder ||= start.call("pod_a", "run.lock") if pod == "pod_b"
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_equal %w[pod_a pod_b pod_b pod_b], calls, "pod_a gets no upload once its run holds the lock"
+    assert_equal 1, out.scan("uploads: pod_a skipped: production run active").size, "reported once, not per round"
+    assert_equal 0, @code
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
+  def test_priority_skips_pod_whose_run_starts_during_an_earlier_pods_uploads
+    calls = []
+    holder = nil
+    start = method(:start_pod_lock_holder)
+    cmd = recording_cmd(["pod_a,pod_b"], calls)
+    cmd.singleton_class.send(:remove_method, :run_yt_for)
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      calls << [:yt, pod]
+      holder ||= start.call("pod_b", ProductionRun::JOB_LOCK) if pod == "pod_a"
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes calls, [:yt, "pod_a"]
+    refute_includes calls, [:yt, "pod_b"]
+    assert_includes out, "uploads: pod_b skipped: production run active"
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
   # ── P37-5: an untracked upload stops the show and fails the batch ──
 
   def untracked_result(id)
