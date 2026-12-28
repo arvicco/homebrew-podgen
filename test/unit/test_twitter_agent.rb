@@ -88,16 +88,22 @@ class TestTwitterAgent < Minitest::Test
     assert_includes err.message, "top up in the developer console"
   end
 
-  def test_post_episode_other_http_errors_still_retried
-    agent = build_agent
-    client = RaisingClient.new { X::ServiceUnavailable.new(response: FakeResponse.new("503", "Service Unavailable", "{}")) }
-    agent.instance_variable_set(:@client, client)
-    def agent.sleep(_) = nil
+  # A 5xx can arrive after X already created the post: one call, outcome unknown.
+  def test_post_episode_server_errors_are_not_retried_and_report_outcome_unknown
+    [
+      [X::InternalServerError, "500"], [X::BadGateway, "502"], [X::ServiceUnavailable, "503"],
+      [X::GatewayTimeout, "504"], [X::HTTPError, "501"]
+    ].each do |klass, code|
+      agent = build_agent
+      client = RaisingClient.new { klass.new(response: FakeResponse.new(code, "Server Error", "{}")) }
+      agent.instance_variable_set(:@client, client)
+      def agent.sleep(_) = raise("a post after a 5xx must not be repeated")
 
-    err = assert_raises(RuntimeError) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
+      err = assert_raises(TwitterAgent::OutcomeUnknown, code) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
 
-    assert_equal TwitterAgent::MAX_RETRIES + 1, client.calls
-    assert_match(/Twitter post failed after 3 attempts/, err.message)
+      assert_equal 1, client.calls, code
+      assert_includes err.message, "outcome unknown"
+    end
   end
 
   # --- P37-5: a post the server may have accepted is never repeated ---

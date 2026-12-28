@@ -17,11 +17,12 @@ class TwitterAgent
   CREDITS_DEPLETED = "X API credits depleted — top up in the developer console"
 
   # P37-5: the post may have reached X (a read timeout, a dropped
-  # connection, an unreadable answer). Repeating it could post twice, so it
-  # is raised after one call. Only failures where X surely did not take the
-  # post are retried: a 5xx, a 429, and a connection never opened.
+  # connection, an unreadable answer, any 5xx: X can answer 502/503/504
+  # after its backend created the post). Repeating it could post twice, so
+  # it is raised after one call. Only failures where X surely did not take
+  # the post are retried: a 429, a refused connection, an open timeout.
   class OutcomeUnknown < StandardError; end
-  RETRIED = [X::ServerError, X::TooManyRequests, X::NetworkError].freeze
+  RETRIED = [X::TooManyRequests, X::NetworkError].freeze
   NOT_SENT = [Errno::ECONNREFUSED, Net::OpenTimeout].freeze
 
   def initialize(logger: nil, skip_auth: false)
@@ -44,7 +45,10 @@ class TwitterAgent
     response = with_retries(max: MAX_RETRIES, label: "Twitter post", on: RETRIED) do
       @client.post("tweets", "{\"text\":#{text.to_json}}", headers: { "Content-Type" => "application/json" })
     rescue X::HTTPError => e
-      raise unless e.code.to_s == "402" # a 5xx/429 is retried; another answer is a refusal, raised as is
+      if e.code.to_s.start_with?("5")
+        raise OutcomeUnknown, "Twitter post outcome unknown (HTTP #{e.code}: #{e.message}); it may be live, not retried"
+      end
+      raise unless e.code.to_s == "402" # a 429 is retried; another answer is a refusal, raised as is
       payment_required = e # leave the retry loop after one call
       nil
     rescue X::NetworkError => e
