@@ -1668,6 +1668,17 @@ podgen stats --downloads ruby_world --days 90
 
 Requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in `.env`. See [docs/cloudflare.md](docs/cloudflare.md) for token setup.
 
+### Spend per step
+
+`--spend` sums the spend drivers the run logs (`logs/<podcast>/*.log`) already carry, read only:
+
+```bash
+podgen stats newsshow --spend                # every run in the logs
+podgen stats newsshow --spend --last 5       # the latest 5 runs
+```
+
+One row per step (the agent that logged the call) and model: calls, input/output/cache-write/cache-read tokens, Claude dollars at the list prices in `lib/claude_models.rb` (`PRICES`, cache writes at the 5-minute rate), and TTS characters (from the per-segment `(N chars)` lines). A run starts at a generate's start line. The model is the one the step last named in the run (`... with <model>`); tokens of other vendors' models are listed without a price, and a call whose model the log does not name, or names without a price, shows `?` and is counted in `Usage lines without a priced Claude model`. A usage-shaped line that does not parse is counted in `Unparsed usage lines`, never estimated.
+
 ### Vocabulary frequency
 
 For language podcasts, find which vocabulary words come up most often:
@@ -1890,6 +1901,7 @@ podgen/
 │   ├── known_vocabulary.rb   # Per-language known word lists
 │   ├── word_stats.rb         # Vocabulary frequency (hunspell forms, language detection)
 │   ├── vocab_health.rb       # Vocabulary census for stats --vocab-health
+│   ├── spend_report.rb       # Per-step tokens, Claude dollars, TTS chars for stats --spend
 │   ├── language_names.rb     # ISO 639-1 → language name
 │   ├── cover_resolver.rb     # Shared cover lookup/generation (publish, pipeline, site, cover command)
 │   ├── episode_cover_resolver.rb # Cover priority chain for a language-pipeline episode

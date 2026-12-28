@@ -140,6 +140,22 @@ class TestClaudeModels < Minitest::Test
     end
   end
 
+  # P37-4: every current line has list prices, and a call is priced per token kind.
+  def test_every_line_has_a_price_and_cost_sums_token_kinds
+    ClaudeModels::LINES.each_value do |id|
+      price = ClaudeModels::PRICES.fetch(id)
+      assert_equal %i[cache_read cache_write input output], price.keys.sort, id
+    end
+
+    id = ClaudeModels::LINES[:opus]
+    p = ClaudeModels::PRICES[id]
+    expected = (1_000_000 * p[:input] + 2_000_000 * p[:output] + 3_000_000 * p[:cache_write] +
+      4_000_000 * p[:cache_read]) / 1_000_000.0
+    assert_in_delta expected,
+      ClaudeModels.cost(id, input: 1_000_000, output: 2_000_000, cache_write: 3_000_000, cache_read: 4_000_000)
+    assert_nil ClaudeModels.cost("unpriced-model", input: 1, output: 1)
+  end
+
   def test_no_model_id_literals_outside_the_registry
     lib = File.expand_path("../../lib", __dir__)
     offenders = Dir[File.join(lib, "**", "*.rb")]
