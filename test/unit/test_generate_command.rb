@@ -723,6 +723,75 @@ class TestGenerateCommand < Minitest::Test
     assert_equal ["en"], cmd.instance_variable_get(:@lost_languages)
   end
 
+  # --- P37-2: the renderings into the other languages run together ---
+
+  def test_translations_start_concurrently_and_join_before_each_tts
+    cmd, = build_four_language_command
+    in_flight = {}
+    voiced = []
+    voicing = 0
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) do |segments:, lang_code:, **|
+      voicing += 1
+      raise "two voicings at once" if voicing > 1
+      voiced << [lang_code, segments.first[:text]]
+      voicing -= 1
+    end
+
+    paths = nil
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, latch_translator_new(3, in_flight, failing: "it")) do
+        capture_io { paths = cmd.send(:produce_episodes, english_script, []) }
+      end
+    end
+
+    assert_equal({"es" => true, "it" => true, "fr" => true}, in_flight, "all three in flight before any returns")
+    assert_equal [["en", "Hello."], ["es", "x es"], ["fr", "x fr"]], voiced, "serial TTS, config order, rendered text"
+    assert_equal ["mypod-2026-01-15.mp3", "mypod-2026-01-15-es.mp3", "mypod-2026-01-15-fr.mp3"],
+      paths.map { |p| File.basename(p) }
+    assert_equal ["Language it failed: boom it"], cmd.instance_variable_get(:@warnings)
+    assert_equal ["it"], cmd.instance_variable_get(:@lost_languages)
+  end
+
+  def test_produce_episodes_keeps_each_language_log_block_contiguous
+    cmd, = build_four_language_command
+    log_path = File.join(@tmpdir, "run.log")
+    cmd.instance_variable_set(:@logger, PodcastAgent::Logger.new(log_path: log_path, verbosity: :quiet))
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| nil }
+    in_flight = {}
+
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, latch_translator_new(3, in_flight)) do
+        capture_io { cmd.send(:produce_episodes, english_script, []) }
+      end
+    end
+
+    fake_lines = File.readlines(log_path, chomp: true).grep(/\[Fake\]/).map { |l| l.sub(/\A\[[^\]]+\] /, "") }
+    assert_equal({"es" => true, "it" => true, "fr" => true}, in_flight)
+    assert_equal ["[Fake] start es", "[Fake] done es", "[Fake] start it", "[Fake] done it",
+      "[Fake] start fr", "[Fake] done fr"], fake_lines
+    log = File.read(log_path)
+    assert_operator log.index("[Fake] done es"), :<, log.index("Episode ready (es)"), "es block before es is voiced"
+    assert_operator log.index("Episode ready (es)"), :<, log.index("[Fake] start it"), "it block after es is voiced"
+  end
+
+  def test_produce_episodes_leaves_no_rendering_running_when_a_kill_escapes
+    cmd, = build_four_language_command
+    fake_voicer = Object.new
+    fake_voicer.define_singleton_method(:voice) { |**| raise Interrupt }
+    hung = ->(**) { Object.new.tap { |t| t.define_singleton_method(:translate) { |_| sleep } } }
+    before = Thread.list
+
+    Voicer.stub(:new, ->(**) { fake_voicer }) do
+      TranslationAgent.stub(:new, hung) do
+        assert_raises(Interrupt) { capture_io { cmd.send(:produce_episodes, english_script, []) } }
+      end
+    end
+
+    assert_empty (Thread.list - before).select(&:alive?), "no rendering thread outlives the run"
+  end
+
   def test_run_news_clean_ends_log_with_ok_outcome
     cmd = runnable_command("news")
     capture_io { cmd.run }
@@ -1385,6 +1454,55 @@ class TestGenerateCommand < Minitest::Test
 
   def sl_script
     { title: "Naslov", segments: [{ name: "Uvod", text: "Dober dan." }], sources: [] }
+  end
+
+  def english_script
+    { title: "Title", segments: [{ name: "Intro", text: "Hello." }], sources: [] }
+  end
+
+  def build_four_language_command
+    require "podcast_config"
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"),
+      "## Podcast\n- name: mypod\n- language:\n  - en\n  - es\n  - it\n  - fr\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+    config = PodcastConfig.new("mypod")
+    FileUtils.mkdir_p(config.episodes_dir)
+    cmd = build_command
+    cmd.instance_variable_set(:@config, config)
+    cmd.instance_variable_set(:@logger, StubGenLogger.new)
+    cmd.instance_variable_set(:@options, {verbosity: :quiet})
+    cmd.instance_variable_set(:@today, Date.new(2026, 1, 15))
+    cmd.instance_variable_set(:@warnings, [])
+    [cmd, config]
+  end
+
+  # A fake TranslationAgent.new whose translate waits (up to a second) until
+  # `expected` renderings have started; in_flight[code] records whether they
+  # all had. Each logs one line before and one after the wait.
+  def latch_translator_new(expected, in_flight, failing: nil)
+    mutex = Mutex.new
+    arrived = ConditionVariable.new
+    started = []
+    lambda do |target_language:, logger:, **|
+      Object.new.tap do |agent|
+        agent.define_singleton_method(:translate) do |_script|
+          logger.log("[Fake] start #{target_language}")
+          all = mutex.synchronize do
+            started << target_language
+            arrived.broadcast
+            deadline = Time.now + 1
+            arrived.wait(mutex, deadline - Time.now) while started.size < expected && Time.now < deadline
+            started.size >= expected
+          end
+          in_flight[target_language] = all
+          logger.log("[Fake] done #{target_language}")
+          raise "boom #{target_language}" if target_language == failing
+
+          {title: "T #{target_language}", segments: [{name: "S", text: "x #{target_language}"}], sources: []}
+        end
+      end
+    end
   end
 
   def build_sl_en_command
