@@ -47,11 +47,16 @@ class VocabCache
 
   # Merges the given languages into the lemma's entry; first_seen and the
   # language-independent fields are kept once set. A different part of
-  # speech replaces the entry, except a hand-edited one: that entry and its
-  # marker stay, and only languages it lacks are added.
+  # speech replaces the entry, except a hand-edited one: that entry stays
+  # untouched then, and for its own part of speech only languages it lacks
+  # are added.
   def store(lemma, pos: nil, translations: {}, definitions: {}, pronunciation: nil, similar_translations: nil, first_seen: nil)
     hand_edited = hand_edited?(@data[key(lemma)])
-    @data.delete(key(lemma)) if !hand_edited && pos_conflict?(@data[key(lemma)], pos)
+    if pos_conflict?(@data[key(lemma)], pos)
+      return @data[key(lemma)] if hand_edited
+
+      @data.delete(key(lemma))
+    end
     entry = slot(lemma)
     entry["pos"] ||= normalize_pos(pos)
     keep = ->(_lang, old, new) { hand_edited ? old : new }

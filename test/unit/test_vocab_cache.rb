@@ -143,12 +143,17 @@ class TestVocabCache < Minitest::Test
     cache.store("lepo", pos: "adv", translations: {"English" => "nicely"})
     cache.set("lepo", "English", translation: "beautifully", source: VocabCache::HAND_EDITED)
 
+    # Another part of speech: nothing of it enters the hand-edited entry.
     cache.store("lepo", pos: "adj", translations: {"English" => "beautiful", "Russian" => "красивый"})
 
-    entry = cache.fetch("lepo")
+    entry = cache.fetch("lepo", pos: "adv")
     assert_equal VocabCache::HAND_EDITED, entry["source"]
-    assert_equal "beautifully", entry["translations"]["English"]
-    assert_equal "красивый", entry["translations"]["Russian"]
+    assert_equal({"English" => "beautifully"}, entry["translations"])
+    assert_nil cache.fetch("lepo", pos: "adj")
+
+    # The same part of speech: a language the entry lacks is added, its own gloss stays.
+    cache.store("lepo", pos: "adv", translations: {"English" => "well", "Russian" => "красиво"})
+    assert_equal({"English" => "beautifully", "Russian" => "красиво"}, cache.fetch("lepo", pos: "adv")["translations"])
   end
 
   def test_for_config_sits_next_to_the_episodes_dir
