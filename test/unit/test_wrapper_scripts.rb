@@ -344,7 +344,7 @@ class TestWrapperScripts < Minitest::Test
     out_log = write_launchd_log("uploads_stdout.log", "x" * (LOG_ROLL_BYTES + 1))
     err_log = write_launchd_log("uploads_stderr.log", "y" * (LOG_ROLL_BYTES + 1))
 
-    status = run_script_into_logs("run_uploads.sh", "bajke", out: out_log, err: err_log)
+    status = run_script_into_logs("run_uploads.sh", "myshow", out: out_log, err: err_log)
 
     assert status.success?
     assert_equal LOG_ROLL_BYTES + 1, File.size("#{out_log}.1")
