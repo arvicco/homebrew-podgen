@@ -83,7 +83,7 @@ class EpisodeHistory
   # Remove a specific entry by basename. Returns the removed entry, or nil if not found.
   def remove_by_basename!(basename)
     entries = YamlLoader.load(@path, default: [], raise_on_error: true, empty: :raise)
-    idx = entries.index { |e| e["basename"] == basename }
+    idx = entry_index(entries, basename)
     return nil unless idx
 
     removed = entries.delete_at(idx)
@@ -99,9 +99,8 @@ class EpisodeHistory
   # (P19-3, Q-124).
   def rename!(old_basename, new_basename:, new_date:)
     entries = YamlLoader.load(@path, default: [], raise_on_error: true, empty: :raise)
-    idx = entries.index { |e| e["basename"] == old_basename }
+    idx = entry_index(entries, old_basename)
     parsed = EpisodeNaming.parse(old_basename)
-    idx ||= parsed && EpisodeNaming.history_entry_index(entries, parsed[:date], parsed[:letter])
     return nil unless idx
 
     pin_positional_basenames!(entries, parsed[:podcast], [parsed[:date], new_date.to_s]) if parsed
@@ -182,17 +181,17 @@ class EpisodeHistory
 
   # Index of the entry `basename` maps to under the HistoryMaps mapping
   # (EpisodeNaming.each_history_basename: an explicit basename, else the
-  # same-day position), or nil. An explicit basename wins, as in rename! and
-  # remove_by_basename!, so the writers address one entry (P35-4).
+  # same-day position), or nil. When several entries map to the name, the
+  # LAST wins, as in the feed (HistoryMaps), so the three writers address
+  # the entry the feed shows (P35-4, P37-9). An undated entry, which the
+  # mapping skips, is found by its explicit basename (the last again).
   def entry_index(entries, basename)
-    idx = entries.index { |e| e["basename"] == basename }
-    return idx if idx
-
     parsed = EpisodeNaming.parse(basename)
-    return nil unless parsed
-
-    found, = EpisodeNaming.each_history_basename(entries, parsed[:podcast]).find { |_, mapped| mapped == basename }
-    found && entries.index { |e| e.equal?(found) }
+    if parsed
+      found, = EpisodeNaming.each_history_basename(entries, parsed[:podcast]).to_a.reverse.find { |_, mapped| mapped == basename }
+      return entries.index { |e| e.equal?(found) } if found
+    end
+    entries.rindex { |e| e["basename"] == basename }
   end
 
   # Gives each entry dated in `dates` that lacks an explicit basename the one
