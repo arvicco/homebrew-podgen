@@ -579,6 +579,32 @@ class TestGroqEngine < Minitest::Test
     end
   end
 
+  # P35-4: the request asks for word timestamps only, so the API sends no
+  # segments; the log says so instead of counting "0 segments".
+  def test_transcribe_word_only_response_logs_no_segment_count
+    lines = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |m| lines << m }
+    engine = Transcription::GroqEngine.new(language: "sl", logger: logger)
+    body = nil
+    response_body = { "text" => "Dober dan.", "duration" => 3.5,
+                      "words" => [{ "word" => "Dober", "start" => 0.2, "end" => 0.8 }] }.to_json
+    post = lambda do |_url, **opts|
+      body = opts[:body]
+      MockHTTPResponse.new(code: 200, body: response_body, "success?": true)
+    end
+
+    HTTParty.stub(:post, post) do
+      result = engine.transcribe(@audio.path)
+      assert_empty result[:segments]
+    end
+
+    assert_equal "word", body["timestamp_granularities[]"]
+    complete = lines.find { |l| l.include?("Transcription complete") }
+    refute_match(/\b0 segments/, complete)
+    assert_match(/1 words, no segments \(word timestamps only\)/, complete)
+  end
+
   def test_transcribe_empty_text
     response_body = {
       "text" => nil,

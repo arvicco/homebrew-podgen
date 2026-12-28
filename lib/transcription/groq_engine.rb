@@ -77,7 +77,9 @@ module Transcription
 
         speech_start, speech_end = speech_boundaries(parsed_segments, duration: duration)
 
-        log("Transcription complete in #{elapsed}s (audio duration: #{duration}s, #{transcript.length} chars, #{parsed_segments.length} segments, #{words.length} words)")
+        # Only word granularity is requested, so the API normally sends no segments.
+        segment_note = parsed_segments.empty? ? "no segments (word timestamps only)" : "#{parsed_segments.length} segments"
+        log("Transcription complete in #{elapsed}s (audio duration: #{duration}s, #{transcript.length} chars, #{words.length} words, #{segment_note})")
         log("Speech boundaries: #{speech_start.round(1)}s → #{speech_end.round(1)}s")
 
         { text: transcript, speech_start: speech_start, speech_end: speech_end, segments: parsed_segments, words: words }
