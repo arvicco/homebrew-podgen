@@ -336,9 +336,13 @@ class TestSubtitleReconciler < Minitest::Test
 
     def messages = self
 
+    # A reply that is an exception is raised in place of an answer.
     def create(**kw)
       @calls << kw
-      text, stop = @replies.fetch(@calls.length - 1)
+      reply = @replies.fetch(@calls.length - 1)
+      raise reply if reply.is_a?(Exception)
+
+      text, stop = reply
       FakeMsg.new([Struct.new(:text).new(text)], stop)
     end
   end
@@ -429,6 +433,19 @@ class TestSubtitleReconciler < Minitest::Test
     err = assert_raises(SubtitleReconciler::ReconciliationError) { run_scripted(segs, "t", client) }
     assert_equal 2, client.calls.length
     assert_match(/count mismatch/, err.message)
+  end
+
+  # P37-6: overloaded/429/5xx answers are retried like the other Claude sites.
+  def test_reconcile_retries_overloaded_error_then_succeeds
+    segs = i12_segments
+    overloaded = Anthropic::Errors::InternalServerError.new(url: URI("https://api.anthropic.com"), status: 529,
+      headers: {}, body: nil, request: nil, response: nil, message: "overloaded")
+    client = ScriptedClient.new(overloaded, overloaded, overloaded, [reply_for(segs), "end_turn"])
+
+    result, = SubtitleReconciler.stub(:sleep, nil) { run_scripted(segs, "t", client) }
+
+    assert_equal 4, client.calls.length
+    assert_equal "Clean 0.", result.first["text"]
   end
 
   def test_build_prompt_requests_compact_one_line_json

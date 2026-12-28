@@ -4,6 +4,7 @@ require "anthropic"
 require_relative "anthropic_client"
 require_relative "claude_models"
 require_relative "loggable"
+require_relative "retryable"
 require_relative "usage_logger"
 require "json"
 
@@ -32,6 +33,7 @@ module SubtitleReconciler
   # the module's public surface is unchanged.
   class << self
     include Loggable
+    include Retryable
     include UsageLogger
 
     private
@@ -90,14 +92,19 @@ module SubtitleReconciler
     (segments.length * 40 + chars * 0.8).ceil.clamp(MIN_TOKENS, MAX_TOKENS_CEILING)
   end
 
+  # Transient API errors (429, 5xx, overloaded, connection) are retried like
+  # the other Claude call sites (P37-6).
   def self.request(client, model, prompt, tokens)
-    response, elapsed = measure_time do
-      client.messages.create(
-        model: model,
-        max_tokens: tokens,
-        messages: [{ role: "user", content: prompt }],
-        **AnthropicClient.effort_params(:subtitle_reconciler)
-      )
+    retriable = AnthropicClient::ANTHROPIC_RETRIABLE
+    response, elapsed = with_retries(max: 3, on: retriable, label: "SubtitleReconciler", reraise: true) do
+      measure_time do
+        client.messages.create(
+          model: model,
+          max_tokens: tokens,
+          messages: [{ role: "user", content: prompt }],
+          **AnthropicClient.effort_params(:subtitle_reconciler)
+        )
+      end
     end
     log_api_usage("Subtitles reconciled", response, elapsed)
     response

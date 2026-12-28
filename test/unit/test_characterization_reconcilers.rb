@@ -111,15 +111,18 @@ class TestCharacterizationReconcilers < Minitest::Test
     assert_equal %w[start end text], result.first.keys
   end
 
-  def test_reconcile_subtitle_api_error_is_not_retried
+  # P37-6 flipped this pin: a transient API error was not retried.
+  def test_reconcile_subtitle_api_error_is_retried_three_times_then_raised
     fake = FakeSubtitleClient.new(nil, raise_error: true)
 
     assert_raises(Anthropic::Errors::APIConnectionError) do
-      Anthropic::Client.stub(:new, fake) do
-        SubtitleReconciler.reconcile(SEGMENTS, TRANSCRIPT, api_key: "k", model: "m")
+      SubtitleReconciler.stub(:sleep, nil) do
+        Anthropic::Client.stub(:new, fake) do
+          SubtitleReconciler.reconcile(SEGMENTS, TRANSCRIPT, api_key: "k", model: "m")
+        end
       end
     end
-    assert_equal 1, fake.calls.length
+    assert_equal 4, fake.calls.length
   end
 
   def test_validate_empty_segments_both_empty_passes
