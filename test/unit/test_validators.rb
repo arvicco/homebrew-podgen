@@ -221,6 +221,21 @@ class TestValidators < Minitest::Test
     assert result[:warnings].any? { |w| w.include?("tails/ directory missing") }
   end
 
+  # P36-5: Scribe words drive the outro trim too (P35-2).
+  def test_language_pipeline_multi_engine_elab_missing_tails
+    result = validate(Validators::LanguagePipelineValidator,
+      transcription_engines: ["openai", "elab"], lingq_config: nil)
+
+    assert result[:warnings].any? { |w| w.include?("tails/ directory missing") }
+  end
+
+  def test_language_pipeline_multi_engine_without_word_timings_expects_no_tails
+    result = validate(Validators::LanguagePipelineValidator,
+      transcription_engines: ["openai", "gemi"], lingq_config: nil)
+
+    refute result[:warnings].any? { |w| w.include?("tails/") }
+  end
+
   def test_language_pipeline_multi_engine_groq_tails_present
     tails_dir = File.join(@podcast_dir, "tails")
     FileUtils.mkdir_p(tails_dir)
