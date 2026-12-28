@@ -309,6 +309,7 @@ News pipeline only:
 
 ```bash
 # Just retry the failed Japanese voicing — script + translation already on disk
+# (no date: every episode of today that has a script)
 podgen voice fulgur_news --lang jp
 
 # Re-voice everything for a specific date (e.g. after switching voice_id)
@@ -318,7 +319,7 @@ podgen voice fulgur_news 2026-04-26 --force
 podgen render fulgur_news 0426
 ```
 
-`podgen voice` and `podgen translate` read `history.yml` strictly before any paid call: an empty or unreadable file stops them with exit 1 and nothing voiced. A voiced language whose history entry cannot be written (no entry for the episode, a write error) is logged as an `ERROR History not updated (...)` line and fails the run with exit 1, as a failed language does (`translate` now exits 1 when any language failed, like `voice`). `podgen reformat` ends with a tally, `reformatted N, skipped N, failed N (<episodes>)`, and exits 1 when any transcript failed.
+`podgen voice` and `podgen translate` read `history.yml` strictly before any paid call: an empty or unreadable file stops them with exit 1 and nothing voiced. A voiced language whose history entry cannot be written (no entry for the episode, a write error) is logged as an `ERROR History not updated (...)` line and fails the run with exit 1, as a failed language does (`translate` now exits 1 when any language failed, like `voice`). `podgen reformat` ends with a tally, `reformatted N, skipped N, failed N (<episodes>)`, and exits 1 when any transcript failed. `voice`, `translate` and `render` log to `logs/<podcast>/<podcast>-<date>-<command>.log`, apart from the generate run logs.
 
 `--from-script` still works for backwards compatibility (it now reads the canonical JSON when present), but emits a deprecation notice pointing at `podgen voice`. It belongs to the news pipeline: on a language podcast it is refused.
 
@@ -1306,7 +1307,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   Set `cadence_days` to make such a show go OLD instead, or `freshness: off` if it has
   concluded. Its YouTube/LingQ upload findings (including the shared batch-log
   conditions), and its run-log findings while
-  every log in `logs/<podcast>/` is more than 60 days old, follow the newest line
+  every generate run log in `logs/<podcast>/` is more than 60 days old, follow the newest line
   as notes instead of turning the row WARN - `...dormant — no cadence); lingq
   uploads never made (newest episode 2026-03-21)`. Any other WARN finding (a
   failed run in the last 60 days, a served feed that 404s after a publish) still

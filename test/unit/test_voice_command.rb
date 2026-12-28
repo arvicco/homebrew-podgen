@@ -90,6 +90,36 @@ class TestVoiceCommand < Minitest::Test
     assert_equal ["mypod-2026-04-29"], bases
   end
 
+  # P37-7: with no date, today's existing episode is found; the next free
+  # slot (what a new episode would be named) has no script.
+  def test_resolve_basenames_no_date_finds_today_after_primary_voiced
+    config = setup_fake_podcast("mypod", languages: %w[en jp])
+    today = Date.today.strftime("%Y-%m-%d")
+    %W[mypod-#{today} mypod-#{today}a].each do |b|
+      File.write(File.join(config.episodes_dir, "#{b}_script.md"), "# T\n\nC.")
+      File.write(File.join(config.episodes_dir, "#{b}.mp3"), "audio")
+    end
+    File.write(File.join(config.episodes_dir, "mypod-#{today}-jp_script.md"), "# T\n\nC.")
+    File.write(File.join(config.episodes_dir, "mypod-2026-01-02_script.md"), "# T\n\nC.")
+
+    cmd = PodgenCLI::VoiceCommand.new(["--lang", "jp", "mypod"], {verbosity: :normal})
+    bases = cmd.send(:resolve_basenames, config)
+
+    assert_equal %W[mypod-#{today} mypod-#{today}a], bases.sort
+  end
+
+  # P37-7: voice logs under its own name, never under a new episode slot.
+  def test_run_no_date_logs_to_the_voice_log_not_the_next_free_slot
+    config, = voiced_episode_podcast
+    today = Date.today.strftime("%Y-%m-%d")
+    File.write(File.join(config.episodes_dir, "mypod-#{today}_script.md"), "# T\n\nx.")
+    File.write(File.join(config.episodes_dir, "mypod-#{today}.mp3"), "audio")
+
+    capture_io { PodgenCLI::VoiceCommand.new(["--lang", "en", "mypod"], {verbosity: :quiet}).run }
+
+    assert_equal ["mypod-#{today}-voice.log"], Dir.children(config.log_dir)
+  end
+
   def test_resolve_basenames_finds_multiple_episodes_on_same_date
     config = setup_fake_podcast("mypod")
     %w[mypod-2026-04-29 mypod-2026-04-29a mypod-2026-04-29b].each do |b|
@@ -260,7 +290,7 @@ class TestVoiceCommand < Minitest::Test
         capture_io { code = PodgenCLI::VoiceCommand.new(["--date", "2026-04-29", "--lang", "en", "--force", "mypod"], {verbosity: :quiet}).run }
       end
     end
-    [code, File.read(config.log_path(Date.new(2026, 4, 29)))]
+    [code, File.read(File.join(config.log_dir, "mypod-2026-04-29-voice.log"))]
   end
 
   def setup_fake_podcast(name, languages: nil)

@@ -455,9 +455,10 @@ module PodgenCLI
 
     # --- run-log findings ---
 
-    # The newest log in logs/<pod>/ is older than the dormancy threshold.
+    # The newest generate log in logs/<pod>/ is older than the dormancy
+    # threshold; a render/voice/translate log is no run (P37-7).
     def logs_stale?(config)
-      newest = Dir.glob(File.join(config.log_dir, "*.log")).map { |f| File.mtime(f).to_date }.max
+      newest = generate_logs(config).map { |f, _| File.mtime(f).to_date }.max
       newest.nil? || (@today - newest).to_i > Validators::FreshnessValidator::DORMANT_STALE_DAYS
     end
 
@@ -465,9 +466,7 @@ module PodgenCLI
     # but carry neither the start line nor a RUN-OUTCOME line, so they never
     # hide a failed generate nor fill the --runs window.
     def log_findings(config, inform)
-      logs = Dir.glob(File.join(config.log_dir, "*.log")).sort_by { |f| [File.mtime(f), f] }
-        .map { |f| [f, File.read(f).scrub.lines.map(&:chomp)] }
-        .select { |_, lines| lines.any? { |l| l.match?(GENERATE_START_RE) || RunOutcome.parse(l) } }
+      logs = generate_logs(config)
       return [] if logs.empty?
 
       recent = logs.last(@runs).map(&:last)
@@ -477,6 +476,14 @@ module PodgenCLI
       findings = latest_run_finding(recent.last, File.basename(logs.last.first), repeated, outcome_era, in_progress, inform)
       repeated.each_value { |raw| findings << "repeated in last #{@runs} runs: #{clip(raw)}" }
       findings
+    end
+
+    # [path, lines] of each log carrying a generate start or RUN-OUTCOME line,
+    # oldest first.
+    def generate_logs(config)
+      Dir.glob(File.join(config.log_dir, "*.log")).sort_by { |f| [File.mtime(f), f] }
+        .map { |f| [f, File.read(f).scrub.lines.map(&:chomp)] }
+        .select { |_, lines| lines.any? { |l| l.match?(GENERATE_START_RE) || RunOutcome.parse(l) } }
     end
 
     # A run is judged from its log's last start line on (a later command may

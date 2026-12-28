@@ -188,6 +188,24 @@ class TestRenderCommand < Minitest::Test
     assert_includes md, "[S1](https://example.com/1)"
   end
 
+  # P37-7: render logs under its own name, never under a new episode slot.
+  def test_run_logs_to_the_render_log_not_the_next_free_slot
+    require "podcast_config"
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"), "## Podcast\n- name: mypod\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+    config = PodcastConfig.new("mypod")
+    FileUtils.mkdir_p(config.episodes_dir)
+    today = Date.today.strftime("%Y-%m-%d")
+    File.write(File.join(config.episodes_dir, "mypod-#{today}.mp3"), "x")
+
+    capture_io { PodgenCLI::RenderCommand.new(["mypod"], {verbosity: :quiet}).run }
+
+    assert_equal ["mypod-#{today}-render.log"], Dir.children(config.log_dir)
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   private
 
   def build_command

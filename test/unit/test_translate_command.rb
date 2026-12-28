@@ -513,7 +513,7 @@ class TestTranslateCommand < Minitest::Test
 
     assert_equal 1, code
     assert_match(/ERROR History not updated \(#{base}\/it\): RuntimeError: No history entry/,
-      File.read(config.log_path(Date.today)))
+      File.read(config.command_log_path("translate")))
   ensure
     ENV.delete("PODGEN_ROOT")
   end
@@ -547,6 +547,19 @@ class TestTranslateCommand < Minitest::Test
     assert_equal 1, code
     refute built, "no translation or TTS is paid for while history.yml is unreadable"
     assert_includes err, "exists but is empty"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  # P37-7: translate logs under its own name, never under a new episode slot.
+  def test_run_logs_to_the_translate_log_not_the_next_free_slot
+    config = setup_podcast("mypod", %w[en it])
+    today = Date.today.strftime("%Y-%m-%d")
+    File.write(File.join(config.episodes_dir, "mypod-#{today}.mp3"), "x")
+
+    capture_io { PodgenCLI::TranslateCommand.new(["mypod"], {verbosity: :quiet}).run }
+
+    assert_equal ["mypod-#{today}-translate.log"], Dir.children(config.log_dir)
   ensure
     ENV.delete("PODGEN_ROOT")
   end

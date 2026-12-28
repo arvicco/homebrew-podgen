@@ -42,7 +42,7 @@ module PodgenCLI
       return code if code
 
       config = load_config!
-      logger = PodcastAgent::Logger.new(log_path: config.log_path(episode_date || Date.today), verbosity: @options[:verbosity])
+      logger = PodcastAgent::Logger.new(log_path: config.command_log_path("render", episode_date || Date.today), verbosity: @options[:verbosity])
       PodcastAgent.logger = logger
 
       md_paths = discover_markdown_paths(config.episodes_dir)
