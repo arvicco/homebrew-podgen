@@ -442,6 +442,14 @@ class TestStatsCommand < Minitest::Test
     assert_includes out, "Usage lines without a priced Claude model: 1"
   end
 
+  # A call without a priced model is left out of the dollar sum, so the
+  # total line says it covers the priced calls only.
+  def test_spend_total_is_labelled_partial_when_a_call_has_no_price
+    out, = run_stats(spend_root, ["demo", "--spend"])
+
+    assert_match(/^\s+Total \(priced only\)\s/, out)
+  end
+
   def test_spend_last_n_takes_the_latest_runs
     root = spend_root
 
