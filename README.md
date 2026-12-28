@@ -1018,6 +1018,8 @@ For full CSS control, drop a `site.css` file in your podcast directory (`podcast
 
 **Front page paging:** The index renders the newest `index_episodes` episodes with their player and cover; every older episode is listed in the same page (title, date, duration, link) but hidden, with no player or image until a **Show more episodes (N remaining)** button reveals the next batch. Revealed players use `preload="none"` and covers load lazily, so opening the front page fetches at most `index_episodes` audio headers however long the archive is. Without JavaScript the older episodes stay hidden and a note points to the RSS feed.
 
+**Index thumbnails:** The front page shows each cover through a `<base>_thumb.jpg` next to it in `site/.../episodes/` (184 px on the short side, `magick -resize`), written only when missing or older than the cover; a `clean` regeneration copies the live site's thumbnail instead of re-making it. Episode pages keep the full cover. Without `magick` (or when it fails on a cover) the front page shows the full cover, as it did before thumbnails.
+
 **Follow-along transcript:** When an episode has a reconciled `<base>_timestamps.json`, each transcript sentence the timing matches is wrapped with its start time (`<span data-t="12.34">`); a click or tap on it plays the episode from there, and the sentence being spoken is highlighted while the audio plays (a small inline script, no library). A sentence the timing does not match, and every page without a reconciled timing file, renders exactly as before.
 
 **RSS icon:** When `base_url` is configured, a small feed icon appears next to the podcast title linking to the RSS feed.

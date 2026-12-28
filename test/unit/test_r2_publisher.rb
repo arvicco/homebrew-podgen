@@ -51,6 +51,21 @@ class TestR2Publisher < Minitest::Test
     assert_equal "25", args[args.index("--max-delete") + 1]
   end
 
+  def test_sync_args_include_site_thumbnails
+    seed_ep("ep-2026-01-15")
+    calls = []
+    publisher = build_publisher(config: stub_config, runner: ->(env:, args:) {
+      calls << args
+      true
+    })
+
+    capture_io { publisher.run }
+
+    args = calls.first
+    assert(args.each_cons(2).include?(["--include", "site/**/*_thumb.*"]), args.inspect)
+    assert(args.each_cons(2).include?(["--include", "site/**/*_cover.*"]), args.inspect)
+  end
+
   def test_sync_args_max_delete_option_overrides_the_bound
     seed_ep("ep-2026-01-15")
     calls = []

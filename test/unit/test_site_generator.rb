@@ -1557,6 +1557,86 @@ class TestSiteGenerator < Minitest::Test
     assert_equal UNTIMED_CONTENT, page_content(timed_page)
   end
 
+  # --- index thumbnails (P36-2) ---
+
+  FakeStatus = Struct.new(:ok) do
+    def success? = ok
+  end
+
+  # Runs the block with Open3.capture3 faked: `magick identify` fails (so no
+  # cover counts as wide), any other magick call writes "thumb" to its last
+  # argument (after the `jpg:` prefix) unless magick is `missing`.
+  def with_fake_magick(missing: false, &block)
+    calls = []
+    fake = lambda do |*args|
+      raise Errno::ENOENT, "magick" if missing
+      next ["", "", FakeStatus.new(false)] if args[1] == "identify"
+
+      calls << args
+      File.write(args.last.delete_prefix("jpg:"), "thumb")
+      ["", "", FakeStatus.new(true)]
+    end
+    Open3.stub(:capture3, fake, &block)
+    calls
+  end
+
+  def write_covered_episode
+    create_mp3("mypod-2026-01-15.mp3")
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_cover.jpg"), "cover")
+  end
+
+  def site_thumb_path
+    File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15_thumb.jpg")
+  end
+
+  def test_index_uses_thumbnail_derivative
+    write_covered_episode
+
+    calls = with_fake_magick { build_generator.generate }
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    assert_includes index, 'src="episodes/mypod-2026-01-15_thumb.jpg"'
+    assert_equal "thumb", File.read(site_thumb_path)
+    assert_equal 1, calls.size
+    assert_equal File.join(@episodes_dir, "mypod-2026-01-15_cover.jpg"), calls.first[1]
+    assert_includes calls.first, "184x184^"
+    page = File.read(File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15.html"))
+    assert_includes page, 'src="mypod-2026-01-15_cover.jpg"'
+    assert File.exist?(File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15_cover.jpg"))
+  end
+
+  def test_thumbnail_not_rewritten_when_fresh
+    write_covered_episode
+    with_fake_magick { build_generator.generate }
+
+    calls = with_fake_magick { build_generator.generate }
+    clean_calls = with_fake_magick { build_generator(clean: true).generate }
+
+    assert_empty calls
+    assert_empty clean_calls
+    assert_equal "thumb", File.read(site_thumb_path)
+  end
+
+  def test_thumbnail_rewritten_when_older_than_cover
+    write_covered_episode
+    with_fake_magick { build_generator.generate }
+    File.utime(Time.now - 60, Time.now - 60, site_thumb_path)
+
+    calls = with_fake_magick { build_generator(clean: true).generate }
+
+    assert_equal 1, calls.size
+  end
+
+  def test_index_falls_back_to_cover_without_magick
+    write_covered_episode
+
+    with_fake_magick(missing: true) { build_generator.generate }
+
+    index = File.read(File.join(@podcast_dir, "site", "index.html"))
+    assert_includes index, 'src="episodes/mypod-2026-01-15_cover.jpg"'
+    refute File.exist?(site_thumb_path)
+  end
+
   def timed_html(markdown, segments)
     path = File.join(@episodes_dir, "test.md")
     File.write(path, markdown)

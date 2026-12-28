@@ -124,7 +124,7 @@ class SiteGenerator
     # Build episode list data
     episode_list = episodes.map do |ep|
       page_name = "#{ep[:basename]}.html"
-      thumb_url = ep[:cover_file] ? "episodes/#{File.basename(ep[:cover_file])}" : nil
+      thumb_url = ep[:cover_file] ? "episodes/#{index_thumbnail(ep[:cover_file], episodes_html_dir)}" : nil
       {
         title: ep[:title],
         date: ep[:date].strftime("%B %d, %Y"),
@@ -268,6 +268,44 @@ class SiteGenerator
 
     w / h > 1.15
   rescue StandardError # skippable: layout hint only; unknown means not wide
+    false
+  end
+
+  # Side of the square the index thumbnail covers: 92 CSS px on 2x screens.
+  THUMB_SIZE = 184
+
+  # The file name the index shows for an episode cover (P36-2): the
+  # <base>_thumb.jpg derivative in dir, made only when the live site has
+  # none as new as the cover (a clean build copies the live one), else the
+  # cover itself when no thumbnail can be made.
+  def index_thumbnail(cover, dir)
+    name = File.basename(cover).sub(/_cover\.[^.]+\z/, "") + "_thumb.jpg"
+    dst = File.join(dir, name)
+    live = File.join(File.dirname(@episodes_dir), "site", dst.delete_prefix(@output_dir))
+    if File.exist?(live) && File.mtime(live) >= File.mtime(cover)
+      FileUtils.cp(live, dst, preserve: true) unless live == dst
+      return name
+    end
+    make_thumbnail(cover, dst) ? name : File.basename(cover)
+  end
+
+  def make_thumbnail(cover, dst)
+    return false if @thumbnails_unavailable
+
+    tmp = "#{dst}.tmp"
+    size = "#{THUMB_SIZE}x#{THUMB_SIZE}^"
+    _, _, status = Open3.capture3("magick", cover, "-resize", size, "-strip", "-quality", "85", "jpg:#{tmp}")
+    if status.success? && File.exist?(tmp)
+      File.rename(tmp, dst)
+      return true
+    end
+    log_warning("Thumbnail not made for #{File.basename(cover)}; the index shows the cover")
+    FileUtils.rm_f(tmp)
+    false
+  rescue SystemCallError => e # skippable: the index shows the full cover, as before thumbnails
+    @thumbnails_unavailable = true
+    log_warning("Thumbnails skipped: #{e.class}")
+    FileUtils.rm_f(tmp) if tmp
     false
   end
 

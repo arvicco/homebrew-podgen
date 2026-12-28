@@ -38,6 +38,7 @@ class R2Publisher
     "site/*.html",
     "site/**/*.html",
     "site/**/*_cover.*",
+    "site/**/*_thumb.*",
     "site/style.css",
     "site/custom.css",
     "site/favicon.*"
