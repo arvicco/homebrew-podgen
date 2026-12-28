@@ -1124,7 +1124,8 @@ module PodgenCLI
           reconciled_text: @reconciled_text,
           groq_words: @groq_words,
           base_name: @base_name,
-          tails_dir: tails_dir
+          tails_dir: tails_dir,
+          source: @outro_words_source
         )
         logger.phase_end("Trim Outro")
       elsif autotrim
@@ -1358,6 +1359,7 @@ module PodgenCLI
       return nil unless code
 
       logger.log("Outro trim word timings from #{code}")
+      @outro_words_source = code
       results[code][:words]
     end
 

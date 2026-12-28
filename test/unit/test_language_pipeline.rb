@@ -1259,13 +1259,18 @@ class TestLanguagePipeline < Minitest::Test
     fake_manager.define_singleton_method(:transcribe) do |*, **|
       {all: all, errors: {}, reconciled: "Konec zgodbe.", primary: all.values.first}
     end
-    received = nil
+    received = source_seen = nil
     trimmer = Object.new
-    trimmer.define_singleton_method(:trim_outro) { |path, groq_words:, **| received = groq_words; path }
+    trimmer.define_singleton_method(:trim_outro) do |path, groq_words:, source:, **|
+      source_seen = source
+      received = groq_words
+      path
+    end
     pipeline.instance_variable_set(:@trimmer, trimmer)
 
     Transcription::EngineManager.stub(:new, fake_manager) { pipeline.send(:transcribe_audio, "/fake/audio.mp3") }
     pipeline.send(:trim_outro)
+    @outro_source = source_seen
     received
   end
 
@@ -1274,6 +1279,7 @@ class TestLanguagePipeline < Minitest::Test
       {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "gemi" => {text: "g"}})
 
     assert_equal SCRIBE_WORDS, received
+    assert_equal "elab", @outro_source
     assert(@logger.messages.any? { it.include?("Outro trim word timings from elab") }, @logger.messages.inspect)
   end
 
@@ -1282,6 +1288,7 @@ class TestLanguagePipeline < Minitest::Test
       {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "groq" => {text: "g", words: GROQ_WORDS}})
 
     assert_equal GROQ_WORDS, received
+    assert_equal "groq", @outro_source
     assert(@logger.messages.any? { it.include?("Outro trim word timings from groq") }, @logger.messages.inspect)
   end
 

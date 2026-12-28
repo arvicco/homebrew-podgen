@@ -304,6 +304,23 @@ class TestAudioTrimmer < Minitest::Test
     assert_equal "/input.mp3", path
   end
 
+  # P36-5: the log names the engine whose word timings drive the trim.
+  def test_trim_outro_log_names_the_words_source
+    messages = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |m| messages << m }
+    words = [{ word: "hello", start: 0.0, end: 0.5 }, { word: "world", start: 0.6, end: 1.0 }]
+
+    %w[hello\ world other\ text].each do |text|
+      AudioTrimmer.new(assembler: @mock_assembler, logger: logger)
+        .trim_outro("/input.mp3", reconciled_text: text, groq_words: words, base_name: "ep", tails_dir: @tmpdir, source: "elab")
+    end
+
+    assert messages.any? { it.include?("Matched last 2 words at elab timestamp") }, messages.inspect
+    assert messages.any? { it.include?("reconciled text and elab timestamps") }, messages.inspect
+    refute messages.any? { it.match?(/groq/i) }, messages.inspect
+  end
+
   def test_trim_outro_tracks_temp_files
     # Mock probe_duration returns 100.0s; savings must exceed MIN_OUTRO_SAVINGS (5s).
     groq_words = [

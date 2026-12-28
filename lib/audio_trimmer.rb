@@ -87,13 +87,14 @@ class AudioTrimmer
     cut.respond_to?(:absolute?) && cut.absolute? ? cut.to_f : total - cut.to_f
   end
 
-  # Trims outro by mapping reconciled text to Groq word timestamps.
+  # Trims outro by mapping reconciled text to word timestamps (source:
+  # the engine code the words came from, named in the log).
   # Returns the (possibly new) audio path.
-  def trim_outro(audio_path, reconciled_text:, groq_words:, base_name:, tails_dir:)
-    speech_end = find_speech_end_timestamp(reconciled_text, groq_words)
+  def trim_outro(audio_path, reconciled_text:, groq_words:, base_name:, tails_dir:, source: "groq")
+    speech_end = find_speech_end_timestamp(reconciled_text, groq_words, source)
 
     unless speech_end
-      log("Could not match reconciled text ending to Groq timestamps — skipping trim")
+      log("Could not match reconciled text ending to #{source} timestamps — skipping trim")
       return audio_path
     end
 
@@ -127,7 +128,7 @@ class AudioTrimmer
   # If the matched anchor is more than MAX_TAIL_GAP_SECONDS before groq's last
   # word, refuses the match (engines disagree on ending, autotrim unreliable).
   # Returns the end timestamp of the matched word, or nil if no safe match.
-  def find_speech_end_timestamp(reconciled_text, groq_words)
+  def find_speech_end_timestamp(reconciled_text, groq_words, source = "groq")
     reconciled_words = reconciled_text.split(/\s+/).reject(&:empty?)
     return nil if reconciled_words.empty?
     return nil if groq_words.nil? || groq_words.empty?
@@ -150,16 +151,16 @@ class AudioTrimmer
         gap = groq_end - matched_end
         if gap > MAX_TAIL_GAP_SECONDS
           log("Match for last #{n} words at #{matched_end.round(1)}s is #{gap.round(1)}s before " \
-              "groq's last word (#{groq_end.round(1)}s) — anchor unreliable, skipping autotrim")
+              "#{source}'s last word (#{groq_end.round(1)}s) — anchor unreliable, skipping autotrim")
           return nil
         end
 
-        log("Matched last #{n} words at Groq timestamp #{matched_end.round(1)}s: #{candidate.join(' ')} ~ #{target.join(' ')}")
+        log("Matched last #{n} words at #{source} timestamp #{matched_end.round(1)}s: #{candidate.join(' ')} ~ #{target.join(' ')}")
         return matched_end
       end
     end
 
-    log("No word sequence match found between reconciled text and Groq timestamps")
+    log("No word sequence match found between reconciled text and #{source} timestamps")
     nil
   end
 
