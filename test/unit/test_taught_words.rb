@@ -16,7 +16,21 @@ class TestTaughtWords < Minitest::Test
 
     html = taught.mark("<p>Pred hišo se je prestrašila. Prestrašiti.</p>", "ep-2")
 
-    assert_equal %w[prestrašila], html.scan(/taught-word">(\p{L}+)/).flatten
+    assert_equal %w[Prestrašiti], html.scan(/taught-word">(\p{L}+)/).flatten
+  end
+
+  # The recorded forms of stored entries are not reliable (a preposition
+  # filed under a verb): only the lemma itself is matched.
+  def test_mark_matches_the_lemma_only_never_a_recorded_form
+    taught = TaughtWords.new(language: "sl")
+    taught.add("ep-1", title: "One", entries: parse_vocab_entries(<<~MD))
+      - **poditi** (B1 verb) *podijo, pod* — to chase. To run after.
+      - **hiša** (A2 noun) *hišo* — house. A building.
+    MD
+
+    html = taught.mark("<p>Pod mizo jih podijo v hišo, kjer je hiša.</p>", "ep-2")
+
+    assert_equal %w[hiša], html.scan(/taught-word">(\p{L}+)/).flatten
   end
 
   def test_mark_returns_html_unchanged_without_earlier_word

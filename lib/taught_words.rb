@@ -12,9 +12,9 @@ require_relative "vocab_ledger"
 # `vocab-word taught-word` span whose tooltip names the latest earlier
 # episode that explained it and repeats that episode's gloss. Words the page
 # explains itself, links, headings and the vocabulary list are left alone,
-# and a page with no such word is returned unchanged. Only single-word
-# lemmas and recorded forms are matched (the ledger key: reflexive particle
-# dropped for the reflexive languages).
+# and a page with no such word is returned unchanged. Only a single-word
+# lemma is matched (the ledger key: reflexive particle dropped for the
+# reflexive languages), never a recorded form.
 class TaughtWords
   include TranscriptRenderer
 
@@ -83,16 +83,15 @@ class TaughtWords
 
   private
 
-  # The lemma (or, for a reflexive verb, its ledger key) and the recorded
-  # single-word forms. A multi-word lemma's own words ("se", "sobie") are
-  # never forms, and only a verb's key stands for a multi-word lemma.
+  # The lemma (or, for a reflexive verb, its ledger key) when it is one
+  # word. The recorded forms are not matched: stored entries file unrelated
+  # words under a lemma (a preposition as a verb's form), and a wrong gloss
+  # would then sit on every later page that has the word.
   def matched_forms(entry, key)
-    lemma = entry[:lemma].to_s.downcase.strip
-    own_words = lemma.split
-    forms = entry[:original].to_s.split(/,\s*/).map { it.strip.downcase }
-    forms -= own_words if own_words.length > 1
-    forms.unshift(key) if own_words.length == 1 || entry[:pos].to_s.include?("verb")
-    forms.uniq.grep(SINGLE_WORD)
+    own_words = entry[:lemma].to_s.downcase.strip.split
+    return [] unless own_words.length == 1 || entry[:pos].to_s.include?("verb")
+
+    [key].grep(SINGLE_WORD)
   end
 
   def mark_text(text, basename, own, seen)
