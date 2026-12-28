@@ -26,6 +26,7 @@ module Transcription
     MAX_TERMS = 30
     MAX_TERM_CHARS = 50
     MAX_TERM_WORDS = 5
+    MAX_ERROR_CHARS = 200 # of the rescued error's first message line
 
     WORD = /\p{L}[\p{L}\p{M}]*(?:-\p{L}[\p{L}\p{M}]*)*/
 
@@ -39,7 +40,7 @@ module Transcription
       candidates = texts.flat_map { runs(it) }.filter_map { it[:words] if !it[:initial] || it[:words].size > 1 }
       candidates.filter_map { fit(it) }.uniq(&:downcase).first(MAX_TERMS)
     rescue => e # skippable: the terms only bias the engines; none are sent
-      warn "KeyTerms: no key terms (#{e.class})"
+      warn "KeyTerms: no key terms (#{e.class}: #{e.message.to_s.lines.first.to_s.chomp[0, MAX_ERROR_CHARS]})"
       []
     end
 

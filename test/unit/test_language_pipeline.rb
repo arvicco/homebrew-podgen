@@ -2135,6 +2135,7 @@ class TestLanguagePipeline < Minitest::Test
 
     assert_instance_of Transcription::ElevenlabsEngine, engine
     assert_equal ["Mačka Tilka", "Branko Vidmar"], engine.instance_variable_get(:@key_terms)
+    assert_includes @logger.messages, "Key terms (2): Mačka Tilka, Branko Vidmar" # P36-5
   ensure
     saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
   end

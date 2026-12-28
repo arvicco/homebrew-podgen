@@ -752,6 +752,7 @@ module PodgenCLI
       # The same key terms EngineManager gives its engines (P35-3): this
       # prepass result is reused as the "elab" transcript.
       key_terms = Transcription::KeyTerms.from({title: @episode&.dig(:title), description: @episode&.dig(:description)})
+      logger.log("Key terms (#{key_terms.size}): #{key_terms.join(", ")}")
       Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger, key_terms: key_terms)
     end
 
