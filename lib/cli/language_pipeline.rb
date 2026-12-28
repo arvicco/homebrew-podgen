@@ -1240,7 +1240,7 @@ module PodgenCLI
       end
 
       unless ENV["ANTHROPIC_API_KEY"] && !ENV["ANTHROPIC_API_KEY"].empty?
-        logger.log("ANTHROPIC_API_KEY not set, skipping vocabulary annotation")
+        warn!("ANTHROPIC_API_KEY not set, skipping vocabulary annotation")
         logger.phase_end("Vocabulary")
         return
       end

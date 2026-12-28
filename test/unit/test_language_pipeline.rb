@@ -227,6 +227,26 @@ class TestLanguagePipeline < Minitest::Test
       "warning must name the exception class so permanent failures are distinguishable from transient ones"
   end
 
+  # P36-5: a run without the annotation key ships without the vocabulary
+  # section; that is a degradation the outcome line must count.
+  def test_annotate_vocabulary_without_key_is_a_counted_warning
+    File.write(File.join(@tmpdir, "ep_transcript.md"), "# T\n\n## Transcript\n\nIl gatto.\n")
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@staging_dir, @tmpdir)
+    pipeline.instance_variable_set(:@base_name, "ep")
+    original_key = ENV["ANTHROPIC_API_KEY"]
+    ENV.delete("ANTHROPIC_API_KEY")
+
+    VocabularyAnnotator.stub(:new, ->(*) { flunk "no annotator without a key" }) do
+      pipeline.send(:annotate_vocabulary)
+    end
+
+    assert_equal 1, pipeline.warnings.grep(/ANTHROPIC_API_KEY not set.*vocabulary/).size
+    assert @logger.messages.any? { |m| m.start_with?("Warning: ANTHROPIC_API_KEY not set") }
+  ensure
+    ENV["ANTHROPIC_API_KEY"] = original_key
+  end
+
   # P9-8a: the pipeline passes the show's ledger (all published episodes; the
   # staged transcript is not in episodes_dir yet), the cache and the basename.
   def test_annotate_vocabulary_passes_ledger_cache_and_episode
