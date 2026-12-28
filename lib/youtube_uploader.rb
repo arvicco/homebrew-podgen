@@ -15,6 +15,10 @@ class YouTubeUploader
   SCOPE = Google::Apis::YoutubeV3::AUTH_YOUTUBE_FORCE_SSL
   TOKEN_DIR = File.join(Dir.home, ".config", "podgen")
   TOKEN_FILE = File.join(TOKEN_DIR, "youtube_token.json")
+  # YouTube's snippet limits (P37-5): a longer title or one holding < or >,
+  # or a longer description, is rejected and would fail every batch.
+  TITLE_MAX_CHARS = 100
+  DESCRIPTION_MAX_BYTES = 5000
 
   # A fresh authorization needs a human at a terminal. Under launchd or
   # cron there is none, so the consent flow refuses before it opens a
@@ -206,6 +210,8 @@ class YouTubeUploader
   def upload_video(video_path, title:, description: "", language: "en",
                    privacy: "unlisted", category: "27", tags: [])
     ensure_authorized!
+    title = title.to_s.delete("<>")[0, TITLE_MAX_CHARS]
+    description = clip_bytes(description.to_s, DESCRIPTION_MAX_BYTES)
 
     metadata = Google::Apis::YoutubeV3::Video.new(
       snippet: Google::Apis::YoutubeV3::VideoSnippet.new(
@@ -373,6 +379,11 @@ class YouTubeUploader
 
   def ensure_authorized!
     authorize! unless @service
+  end
+
+  # At most +max+ bytes, cut on a character boundary.
+  def clip_bytes(text, max)
+    (text.bytesize <= max) ? text : text.byteslice(0, max).scrub("")
   end
 
   def find_playlist_item_id(video_id, playlist_id)

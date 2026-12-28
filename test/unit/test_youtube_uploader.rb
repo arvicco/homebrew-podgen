@@ -572,6 +572,43 @@ class TestYouTubeUploader < Minitest::Test
     ENV["YOUTUBE_CLIENT_SECRET"] = original_secret if original_secret
   end
 
+  # --- upload_video metadata limits (P37-5) ---
+
+  # Captures the snippet insert_video is called with.
+  def snippet_sent(title:, description:)
+    sent = nil
+    service = Object.new
+    service.define_singleton_method(:insert_video) do |_part, metadata, **|
+      sent = metadata.snippet
+      Struct.new(:id).new("vid_1")
+    end
+    @uploader.instance_variable_set(:@service, service)
+    capture_io { @uploader.upload_video("/tmp/x.mp4", title: title, description: description) }
+    sent
+  end
+
+  def test_upload_video_clips_title_to_100_chars_without_angle_brackets
+    snippet = snippet_sent(title: "<Breaking> " + ("č" * 120), description: "")
+
+    assert_equal "Breaking " + ("č" * 91), snippet.title
+    assert_equal 100, snippet.title.length
+  end
+
+  def test_upload_video_clips_description_to_5000_bytes_on_a_char_boundary
+    snippet = snippet_sent(title: "T", description: "a" + ("č" * 3000))
+
+    assert_operator snippet.description.bytesize, :<=, 5000
+    assert snippet.description.valid_encoding?
+    assert_equal "a" + ("č" * 2499), snippet.description
+  end
+
+  def test_upload_video_leaves_metadata_within_limits_unchanged
+    snippet = snippet_sent(title: "A title — with dash", description: "Line one.\n\nLine two.")
+
+    assert_equal "A title — with dash", snippet.title
+    assert_equal "Line one.\n\nLine two.", snippet.description
+  end
+
   # --- delete_video ---
 
   def test_delete_video_handles_404_gracefully
