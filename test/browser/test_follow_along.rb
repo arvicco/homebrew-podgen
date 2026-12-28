@@ -28,6 +28,17 @@ class FollowAlongTest < BrowserTest
 
       - **curious** (B1 adj.) — wanting to know things
     MD
+    File.write(File.join(EPISODES_DIR, "pod-2026-01-10_transcript.md"), <<~MD)
+      # Earlier
+
+      ## Transcript
+
+      A **kind** word.
+
+      ## Vocabulary
+
+      - **kind** (B1 adj.) — friendly
+    MD
     File.write(File.join(EPISODES_DIR, "pod-2026-01-15_timestamps.json"), JSON.generate(
       "version" => 1, "engine" => "groq", "intro_duration" => 0.0, "reconciled" => true,
       "segments" => [
@@ -61,7 +72,16 @@ class FollowAlongTest < BrowserTest
   def test_click_on_vocabulary_word_in_timed_sentence_does_not_seek
     visit PAGE
 
-    find('[data-t="0.50"] .vocab-word').click
+    find('[data-t="0.50"] .vocab-word:not(.taught-word)').click
+
+    assert_equal 0, current_time
+    assert_no_selector ".speaking"
+  end
+
+  def test_click_on_earlier_explained_word_in_timed_sentence_does_not_seek
+    visit PAGE
+
+    find('[data-t="0.50"] .taught-word').click
 
     assert_equal 0, current_time
     assert_no_selector ".speaking"

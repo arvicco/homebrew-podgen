@@ -45,7 +45,7 @@
   }
   Array.prototype.forEach.call(segs, function(seg, i) {
     seg.addEventListener('click', function(e) {
-      if (e.target.closest('a')) return; // vocabulary words keep their own tap
+      if (e.target.closest('a, .vocab-word')) return; // vocabulary words keep their own tap
       audio.currentTime = starts[i];
       mark(i);
       var played = audio.play();
