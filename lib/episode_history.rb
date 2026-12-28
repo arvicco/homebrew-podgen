@@ -182,12 +182,17 @@ class EpisodeHistory
 
   # Index of the entry `basename` maps to under the HistoryMaps mapping
   # (EpisodeNaming.each_history_basename: an explicit basename, else the
-  # same-day position), or nil. Several entries mapping to the name: the
-  # last, the one HistoryMaps (and so the feed) shows (P35-4).
+  # same-day position), or nil. An explicit basename wins, as in rename! and
+  # remove_by_basename!, so the writers address one entry (P35-4).
   def entry_index(entries, basename)
+    idx = entries.index { |e| e["basename"] == basename }
+    return idx if idx
+
     parsed = EpisodeNaming.parse(basename)
-    found, = parsed && EpisodeNaming.each_history_basename(entries, parsed[:podcast]).to_a.reverse.find { |_, mapped| mapped == basename }
-    found ? entries.index { |e| e.equal?(found) } : entries.index { |e| e["basename"] == basename }
+    return nil unless parsed
+
+    found, = EpisodeNaming.each_history_basename(entries, parsed[:podcast]).find { |_, mapped| mapped == basename }
+    found && entries.index { |e| e.equal?(found) }
   end
 
   # Gives each entry dated in `dates` that lacks an explicit basename the one

@@ -410,9 +410,11 @@ class TestEpisodeHistory < Minitest::Test
   end
 
   # P35-4: when two entries map to one name (an explicit basename and a later
-  # same-day position), the language lands on the one the feed shows — the
-  # last, as in HistoryMaps and EpisodeNaming.history_entry_index.
-  def test_record_language_two_entries_mapping_to_one_name_records_on_the_last
+  # same-day position), the three writers address the same entry — the one
+  # carrying the explicit basename — so what record_language! writes stays
+  # with the entry rename! moves and remove_by_basename! removes. The feed
+  # (HistoryMaps) shows the last of the two; that difference remains.
+  def test_writers_two_entries_mapping_to_one_name_address_the_explicit_one
     entries = [
       {"date" => "2026-03-02", "title" => "Named", "topics" => [], "urls" => [], "basename" => "pod-2026-03-02a"},
       {"date" => "2026-03-02", "title" => "Second", "topics" => [], "urls" => []}
@@ -422,9 +424,17 @@ class TestEpisodeHistory < Minitest::Test
     assert_equal "Second", title_map["pod-2026-03-02a.mp3"], "precondition: the feed shows the second entry"
 
     @history.record_language!(basename: "pod-2026-03-02a", language_code: "en", duration: 10.0)
+    languages = YAML.load_file(@history_path).to_h { [it["title"], it["languages"]] }
 
-    saved = YAML.load_file(@history_path)
-    assert_equal [nil, {"en" => {"duration" => 10.0}}], saved.map { |e| e["languages"] }
+    File.write(@history_path, entries.to_yaml)
+    renamed = @history.rename!("pod-2026-03-02a", new_basename: "pod-2026-03-05", new_date: Date.new(2026, 3, 5))
+
+    File.write(@history_path, entries.to_yaml)
+    removed = @history.remove_by_basename!("pod-2026-03-02a")
+
+    assert_equal({"Named" => {"en" => {"duration" => 10.0}}, "Second" => nil}, languages)
+    assert_equal "Named", renamed["title"]
+    assert_equal "Named", removed["title"]
   end
 
   def test_record_language_positional_slot_past_the_day_raises
