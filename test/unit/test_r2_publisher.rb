@@ -51,6 +51,35 @@ class TestR2Publisher < Minitest::Test
     assert_equal "25", args[args.index("--max-delete") + 1]
   end
 
+  # P37-3: a log file gets one stats line per interval, not progress frames.
+  def test_no_progress_flag_when_stdout_not_a_tty
+    seed_ep("ep-2026-01-15")
+    args = sync_args { publisher_for_args.run }
+
+    refute_includes args, "--progress"
+    assert_includes args, "--stats-one-line"
+    assert_equal "NOTICE", args[args.index("--stats-log-level") + 1]
+  end
+
+  def test_progress_flag_when_stdout_is_a_tty
+    seed_ep("ep-2026-01-15")
+    args = sync_args do
+      $stdout.define_singleton_method(:tty?) { true }
+      publisher_for_args.run
+    end
+
+    assert_includes args, "--progress"
+    refute_includes args, "--stats-one-line"
+  end
+
+  def test_quiet_sync_has_neither_progress_nor_stats_flags
+    seed_ep("ep-2026-01-15")
+    args = sync_args { publisher_for_args(options: {verbosity: :quiet}).run }
+
+    refute_includes args, "--progress"
+    refute_includes args, "--stats-one-line"
+  end
+
   def test_sync_args_include_site_thumbnails
     seed_ep("ep-2026-01-15")
     calls = []
@@ -520,6 +549,21 @@ class TestR2Publisher < Minitest::Test
       rclone_available: rclone_available,
       episode_id: episode_id
     )
+  end
+
+  # The rclone argv of the run made inside the block (stdout captured, so
+  # not a terminal unless the block says otherwise).
+  def sync_args
+    @sync_calls = []
+    capture_io { yield }
+    @sync_calls.first
+  end
+
+  def publisher_for_args(options: {})
+    build_publisher(config: stub_config, options: options, runner: ->(env:, args:) {
+      @sync_calls << args
+      true
+    })
   end
 
   def stub_twitter_agent(tweets)

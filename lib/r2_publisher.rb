@@ -159,7 +159,11 @@ class R2Publisher
     args.push("--max-delete", (@options[:max_delete] || MAX_DELETE).to_s)
     args.push("--dry-run") if @options[:dry_run]
     args.push("-v") if @options[:verbosity] == :verbose
-    args.push("--progress") unless @options[:verbosity] == :quiet
+    # P37-3: progress frames only on a terminal; into a log file they were
+    # nearly all of its bytes. Elsewhere one stats line per interval.
+    unless @options[:verbosity] == :quiet
+      args.push(*($stdout.tty? ? ["--progress"] : ["--stats-one-line", "--stats-log-level", "NOTICE"]))
+    end
 
     env = {
       "RCLONE_CONFIG_R2_TYPE" => "s3",
