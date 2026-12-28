@@ -37,6 +37,7 @@ class VocabularyAnnotator
     @logger = logger
     @client = Anthropic::Client.new(api_key: api_key, timeout: AnthropicClient::REQUEST_TIMEOUT)
     @model = model || ClaudeModels.for(:vocab)
+    @usage_log_lock = Mutex.new
   end
 
   # Returns [marked_body, vocabulary_md]
@@ -542,14 +543,31 @@ class VocabularyAnnotator
   # Stage 3 (multi-language): enrich entries for each target language separately.
   # Stores results in entry[:translations] and entry[:definitions] hashes.
   # pending: { lang => entries } — only those entries are enriched for lang.
+  # The per-language calls run in threads and are merged in language order;
+  # a failed call raises after the languages before it were merged.
   def enrich_multi_language!(entries, language:, target_languages:, filters:, pending: nil)
     return entries if entries.empty?
 
-    target_languages.each do |tl|
+    # When every similar language is a target, each target's own call
+    # returns that translation: the prompt does not ask for it again.
+    similar = filters[:similar]&.split(/,\s*/)
+    call_filters = (similar&.all? { target_languages.include?(it) }) ? filters.except(:similar) : filters
+    calls = target_languages.filter_map do |tl|
       subset = pending ? pending[tl] : entries
       next if subset.empty?
 
-      enrichments = call_enrich_api(subset, language: language, target_language: tl, filters: filters)
+      thread = Thread.new do
+        call_enrich_api(subset, language: language, target_language: tl, filters: call_filters)
+      rescue => e # fatal: re-raised below, in language order
+        e
+      end
+      [tl, thread]
+    end
+
+    calls.each do |tl, thread|
+      enrichments = thread.value
+      raise enrichments if enrichments.is_a?(StandardError)
+
       by_lemma = enrichments_by_lemma(enrichments)
 
       entries.each do |entry|
@@ -721,7 +739,8 @@ class VocabularyAnnotator
         )
       end
 
-      log_api_usage("Vocabulary enriched", message, elapsed)
+      # Named and kept together: the per-language calls run side by side.
+      @usage_log_lock.synchronize { log_api_usage("Vocabulary enriched (#{target_language})", message, elapsed) }
 
       raw = AnthropicClient.text_of(message).strip
       json_str = if message.stop_reason == "max_tokens"

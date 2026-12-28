@@ -761,6 +761,154 @@ class TestVocabularyAnnotator < Minitest::Test
     assert_match(/\[VocabularyAnnotator\] Warning: Response truncated at max_tokens and salvage failed/, warnings[3])
   end
 
+  # --- P36-4: per-language enrichment calls run in parallel ---
+
+  # A client whose reply is chosen by the target language named in the
+  # system prompt; replies: { "English" => [hash, ...] | Exception }.
+  # before_reply: called with the language before the reply is built.
+  def enrich_annotator(replies, logs, before_reply: nil)
+    usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(10, 20, 0, 0)
+    calls = Queue.new
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) do |system:, **_|
+      lang = system[/- translation: (\w+) translation/, 1]
+      calls << lang
+      before_reply&.call(lang)
+      reply = replies.fetch(lang)
+      raise reply if reply.is_a?(Exception)
+
+      text = Struct.new(:type, :text).new("text", JSON.generate(reply))
+      Struct.new(:content, :stop_reason, :model, :usage).new([text], "end_turn", "m", usage)
+    end
+    logger = Object.new
+    logger.define_singleton_method(:log) { |m| logs << m }
+    annotator = VocabularyAnnotator.new("test-key", model: "m", logger: logger)
+    annotator.instance_variable_get(:@client).define_singleton_method(:messages) { fake_messages }
+    [annotator, calls]
+  end
+
+  def enrich_replies
+    {
+      "English" => [{ lemma: "hiša", translation: "house", definition: "a building", pronunciation: "/en/",
+                      similar_translations: { "Russian" => "дом" } }],
+      "Russian" => [
+        { lemma: "hiša", translation: "дом", definition: "здание", pronunciation: "/ru/" },
+        { lemma: "gozd", translation: "лес", definition: "много деревьев" }
+      ]
+    }
+  end
+
+  def test_enrich_multi_language_calls_overlap_and_merge_in_order
+    sequential = [{ lemma: "hiša" }, { lemma: "gozd" }]
+    annotator, = enrich_annotator(enrich_replies, [])
+    annotator.send(:enrich_multi_language!, sequential, language: "sl", target_languages: %w[English Russian], filters: {})
+
+    # Both calls must be in flight before either returns; English (the
+    # first language) answers last, so merge order is not arrival order.
+    lock = Mutex.new
+    arrived = ConditionVariable.new
+    in_flight = 0
+    saw_other = []
+    latch = lambda do |lang|
+      lock.synchronize do
+        in_flight += 1
+        arrived.broadcast
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 1
+        while in_flight < 2 && (left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)) > 0
+          arrived.wait(lock, left)
+        end
+        saw_other << (in_flight >= 2)
+      end
+      sleep 0.05 if lang == "English"
+    end
+    entries = [{ lemma: "hiša" }, { lemma: "gozd" }]
+    annotator, calls = enrich_annotator(enrich_replies, [], before_reply: latch)
+    annotator.send(:enrich_multi_language!, entries, language: "sl", target_languages: %w[English Russian], filters: {})
+
+    assert_equal [true, true], saw_other, "both enrichment calls should be in flight before either returns"
+    assert_equal 2, calls.size
+    assert_equal sequential, entries
+    assert_equal "/en/", entries.first[:pronunciation], "first language's fields win, as in sequence"
+    assert_equal({ "English" => "house", "Russian" => "дом" }, entries.first[:translations])
+  end
+
+  # Characterises the failure path: the second language's error propagates
+  # unchanged, after the first language's enrichments were merged.
+  def test_enrich_multi_language_second_language_error_propagates_after_first_merged
+    replies = enrich_replies.merge("Russian" => RuntimeError.new("boom"))
+    annotator, calls = enrich_annotator(replies, [])
+    entries = [{ lemma: "hiša" }, { lemma: "gozd" }]
+
+    error = nil
+    assert_output("", "") do
+      error = assert_raises(RuntimeError) do
+        annotator.send(:enrich_multi_language!, entries, language: "sl", target_languages: %w[English Russian], filters: {})
+      end
+    end
+
+    assert_equal "boom", error.message
+    assert_equal 2, calls.size
+    assert_equal({ "English" => "house" }, entries.first[:translations])
+  end
+
+  def test_enrich_multi_language_logs_name_the_language_and_stay_contiguous
+    logs = []
+    annotator, = enrich_annotator(enrich_replies, logs)
+    annotator.send(:enrich_multi_language!, [{ lemma: "hiša" }], language: "sl", target_languages: %w[English Russian], filters: {})
+
+    %w[English Russian].each do |lang|
+      i = logs.index { it.include?("Vocabulary enriched (#{lang}) in ") }
+      refute_nil i, logs.inspect
+      assert_match(/Input: 10 tokens/, logs[i + 1])
+    end
+  end
+
+  def test_enrich_multi_language_drops_similar_translations_when_every_similar_language_is_a_target
+    prompts = enrich_prompts(%w[Russian English], { similar: "Russian, English" })
+
+    assert_equal 2, prompts.size
+    prompts.each_value { refute_includes it, "similar_translations" }
+  end
+
+  def test_enrich_multi_language_keeps_similar_translations_for_a_similar_language_not_a_target
+    prompts = enrich_prompts(%w[Russian English], { similar: "Russian, Polish" })
+
+    assert_match(/similar_translations: .*Include: Polish$/, prompts.fetch("Russian"))
+    assert_match(/similar_translations: .*Include: Russian, Polish$/, prompts.fetch("English"))
+  end
+
+  # System prompt per target language of one enrich_multi_language! run.
+  def enrich_prompts(targets, filters)
+    prompts = {}
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) do |system:, **_|
+      prompts[system[/- translation: (\w+) translation/, 1]] = system
+      usage = Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens).new(1, 1, 0, 0)
+      Struct.new(:content, :stop_reason, :model, :usage).new([Struct.new(:type, :text).new("text", "[]")], "end_turn", "m", usage)
+    end
+    @annotator.instance_variable_get(:@client).define_singleton_method(:messages) { fake_messages }
+    @annotator.send(:enrich_multi_language!, [{ lemma: "hiša" }], language: "sl", target_languages: targets, filters: filters)
+    prompts
+  end
+
+  # The cognate verdicts read each target's own translation first, so the
+  # trimmed prompt (no similar_translations) yields the same drops.
+  def test_cognate_verdicts_unchanged_without_similar_translations
+    with_similar = [
+      { lemma: "telefon", translations: { "Russian" => "телефон", "English" => "phone" }, similar_translations: { "English" => "phone" } },
+      { lemma: "hiša", translations: { "Russian" => "дом", "English" => "house" }, similar_translations: { "English" => "house" } },
+      { lemma: "minuta", translations: { "Russian" => "минута", "English" => "minute" }, similar_translations: { "English" => "minute" } }
+    ]
+    without = with_similar.map { it.except(:similar_translations) }
+    similar = %w[Russian English]
+
+    kept_with = @annotator.send(:filter_cognates, with_similar, similar, "Russian").map { it[:lemma] }
+    kept_without = @annotator.send(:filter_cognates, without, similar, "Russian").map { it[:lemma] }
+
+    assert_equal ["hiša"], kept_with
+    assert_equal kept_with, kept_without
+  end
+
   # --- refused classification (P26-5) ---
 
   def test_classify_words_chunk_refused_twice_keeps_other_chunk_with_one_warning
