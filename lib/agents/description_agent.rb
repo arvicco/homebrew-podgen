@@ -2,11 +2,13 @@
 
 require_relative "../anthropic_client"
 require_relative "../loggable"
+require_relative "../retryable"
 require_relative "../usage_logger"
 
 class DescriptionAgent
   include AnthropicClient
   include Loggable
+  include Retryable
   include UsageLogger
   MAX_RETRIES = 3
   TRANSCRIPT_LIMIT = 2000
@@ -29,20 +31,17 @@ class DescriptionAgent
     title = normalize_screaming_title(title)
     log("Cleaning title: \"#{title}\"")
 
-    message, elapsed = measure_time do
-      @client.messages.create(
-        model: @model,
-        max_tokens: 256,
-        system: clean_title_system_prompt,
-        messages: [
-          { role: "user", content: title }
-        ],
-        **@effort_params
-      )
-    end
+    message = request("Description clean_title",
+      model: @model,
+      max_tokens: 256,
+      system: clean_title_system_prompt,
+      messages: [
+        { role: "user", content: title }
+      ],
+      **@effort_params
+    )
 
     result = AnthropicClient.text_of(message).strip
-    log_api_usage("Description clean_title", message, elapsed)
 
     if result.empty?
       log("Cleaned title was empty, keeping original")
@@ -79,23 +78,20 @@ class DescriptionAgent
 
     log("Cleaning description for \"#{title}\" (#{description.length} chars)")
 
-    message, elapsed = measure_time do
-      @client.messages.create(
-        model: @model,
-        max_tokens: 1024,
-        system: clean_system_prompt,
-        messages: [
-          {
-            role: "user",
-            content: "Title: #{title}\n\nDescription:\n#{description}"
-          }
-        ],
-        **@effort_params
-      )
-    end
+    message = request("Description clean",
+      model: @model,
+      max_tokens: 1024,
+      system: clean_system_prompt,
+      messages: [
+        {
+          role: "user",
+          content: "Title: #{title}\n\nDescription:\n#{description}"
+        }
+      ],
+      **@effort_params
+    )
 
     result = AnthropicClient.text_of(message).strip
-    log_api_usage("Description clean", message, elapsed)
 
     if result.empty?
       log("Cleaned description was empty, keeping original")
@@ -117,20 +113,17 @@ class DescriptionAgent
     truncated = transcript[0, TRANSCRIPT_LIMIT]
     log("Generating title from transcript (#{language}, #{truncated.length} chars)")
 
-    message, elapsed = measure_time do
-      @client.messages.create(
-        model: @model,
-        max_tokens: 256,
-        system: generate_title_system_prompt(language),
-        messages: [
-          { role: "user", content: truncated }
-        ],
-        **@effort_params
-      )
-    end
+    message = request("Description generate_title",
+      model: @model,
+      max_tokens: 256,
+      system: generate_title_system_prompt(language),
+      messages: [
+        { role: "user", content: truncated }
+      ],
+      **@effort_params
+    )
 
     result = AnthropicClient.text_of(message).strip
-    log_api_usage("Description generate_title", message, elapsed)
 
     if result.empty?
       log("Generated title was empty")
@@ -154,23 +147,20 @@ class DescriptionAgent
     truncated = transcript[0, TRANSCRIPT_LIMIT]
     log("Generating description for \"#{title}\" from transcript (#{truncated.length} chars)")
 
-    message, elapsed = measure_time do
-      @client.messages.create(
-        model: @model,
-        max_tokens: 512,
-        system: generate_system_prompt,
-        messages: [
-          {
-            role: "user",
-            content: "Title: #{title}\n\nTranscript:\n#{truncated}"
-          }
-        ],
-        **@effort_params
-      )
-    end
+    message = request("Description generate",
+      model: @model,
+      max_tokens: 512,
+      system: generate_system_prompt,
+      messages: [
+        {
+          role: "user",
+          content: "Title: #{title}\n\nTranscript:\n#{truncated}"
+        }
+      ],
+      **@effort_params
+    )
 
     result = AnthropicClient.text_of(message).strip
-    log_api_usage("Description generate", message, elapsed)
 
     log("Description generated: #{result.length} chars")
     result
@@ -181,6 +171,19 @@ class DescriptionAgent
   end
 
   private
+
+  # One Messages API call, its usage logged under label. Transient errors are
+  # retried like the other Claude call sites; an answer cut at max_tokens is
+  # a failure, never a title or description (P37-6).
+  def request(label, **params)
+    with_retries(max: MAX_RETRIES, on: ANTHROPIC_RETRIABLE, reraise: true) do
+      message, elapsed = measure_time { @client.messages.create(**params) }
+      log_api_usage(label, message, elapsed)
+      raise TruncatedOutputError, "answer stopped at max_tokens" if message.stop_reason.to_s == "max_tokens"
+
+      message
+    end
+  end
 
   # YouTube/RSS source titles are often screamed in all caps. Detect and downcase
   # to sentence case so the LLM (which is told to preserve capitalization) can't
