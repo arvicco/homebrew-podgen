@@ -237,9 +237,12 @@ module Transcription
     # line separator collapsed, format characters deleted (a ZWJ inside an
     # emoji sequence kept), no run of "=" (or of double-line box drawing),
     # "-" or "engine:" label left to pose as a block header or separator,
-    # capped by grapheme cluster.
+    # capped by grapheme cluster. Bytes are read as UTF-8, a legacy encoding
+    # is transcoded (P35-4).
     def sanitize_context(value, cap)
-      text = value.to_s.scrub("").unicode_normalize(:nfkc)
+      text = value.to_s
+      text = (text.encoding == Encoding::BINARY) ? text.dup.force_encoding(Encoding::UTF_8) : text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "")
+      text = text.scrub("").unicode_normalize(:nfkc)
         .gsub(/[[:space:]\u0085  ]+/, " ")
         .gsub(/(?!(?<=[\p{Extended_Pictographic}\u{FE0F}\u{1F3FB}-\u{1F3FF}])‍(?=\p{Extended_Pictographic}))\p{Cf}/, "")
         .gsub(/[=═-╬]+/, "=").gsub(/-{3,}/, "-")

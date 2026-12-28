@@ -70,6 +70,11 @@ module PodgenCLI
     end
 
     def run
+      # P34-10, P35-4: an unknown name exits 2 in every mode, no backtrace.
+      if @podcast_name && (code = require_podcast!("stats"))
+        return code
+      end
+
       if @trim_replay
         return run_trim_replay
       elsif @vocab_health
@@ -81,7 +86,7 @@ module PodgenCLI
       elsif @all
         run_all
       elsif @podcast_name
-        require_podcast!("stats") || run_single(@podcast_name) # P34-10: an unknown name exits 2, no backtrace
+        run_single(@podcast_name)
       else
         available = PodcastConfig.available
         $stderr.puts "Usage: podgen stats <podcast_name>"

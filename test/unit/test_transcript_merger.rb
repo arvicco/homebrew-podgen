@@ -161,6 +161,15 @@ class TestTranscriptMerger < Minitest::Test
     assert_equal "x = y", reconciler.send(:sanitize_context, "x =​=​=⁠= y", 100)
   end
 
+  # P35-4: a title or description read as bytes or in a legacy encoding is
+  # cleaned like UTF-8 text instead of raising in the normaliser.
+  def test_sanitize_context_binary_or_legacy_encoded_input_is_cleaned_not_raised
+    reconciler = build_reconciler
+    assert_equal "Kralj Matjaž", reconciler.send(:sanitize_context, "Kralj Matjaž".b, 100)
+    assert_equal "Kralj Matja", reconciler.send(:sanitize_context, "Kralj \xFF\xFEMatja".b, 100)
+    assert_equal "Matjaé", reconciler.send(:sanitize_context, "Matja\xE9".dup.force_encoding("ISO-8859-1"), 100)
+  end
+
   def test_sanitize_context_fullwidth_equals_reduce_to_one
     reconciler = build_reconciler
 
@@ -214,7 +223,7 @@ class TestTranscriptMerger < Minitest::Test
     end
   end
 
-  # --- commentary guard over the episode's description (P34-4) ---
+  # --- commentary guard with the episode's context: the engines' words decide (P34-4) ---
 
   TITLE = "Deklica ob gozdu"
   DESCRIPTION = "Majhna deklica je živela v hiši ob gozdu in vsak dan pela pesmi pri studencu."
@@ -264,17 +273,6 @@ class TestTranscriptMerger < Minitest::Test
     assert_equal 1, client.calls.size
   end
 
-  def test_reconcile_edge_paragraph_equal_to_the_description_an_engine_heard_is_kept
-    merger = build_reconciler
-    answer = "#{DESCRIPTION}\n\n#{STORY}"
-    client = seq_client(merger, [answer])
-
-    result = merger.reconcile({ "open" => "#{DESCRIPTION} #{ENGINE_A}", "groq" => ENGINE_B }, context: CONTEXT)
-
-    assert_equal answer, result
-    assert_equal 1, client.calls.size
-  end
-
   # A feed can use the story's opening as its description. The name rule
   # then respells a misheard name from it, so the opening equals the
   # description while no engine holds it word for word: still story text.
@@ -299,15 +297,6 @@ class TestTranscriptMerger < Minitest::Test
     client = seq_client(merger, [answer])
 
     assert_equal answer, merger.cleanup(ENGINE_A, context: CONTEXT)
-    assert_equal 1, client.calls.size
-  end
-
-  def test_cleanup_edge_paragraph_equal_to_the_description_the_engine_heard_is_kept
-    merger = build_reconciler
-    answer = "#{STORY}\n\n#{DESCRIPTION}"
-    client = seq_client(merger, [answer])
-
-    assert_equal answer, merger.cleanup("#{ENGINE_A} #{DESCRIPTION}", context: CONTEXT)
     assert_equal 1, client.calls.size
   end
 

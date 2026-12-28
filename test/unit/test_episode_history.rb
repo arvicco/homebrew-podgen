@@ -4,6 +4,7 @@ require_relative "../test_helper"
 require "yaml"
 require "json"
 require "episode_history"
+require "history_maps"
 
 class TestEpisodeHistory < Minitest::Test
   def setup
@@ -406,6 +407,24 @@ class TestEpisodeHistory < Minitest::Test
       saved.map { |e| e["languages"] }
     assert(saved.none? { |e| e.key?("basename") }, "no basename is written into an old entry")
     assert_equal %w[date title topics urls languages], saved[1].keys
+  end
+
+  # P35-4: when two entries map to one name (an explicit basename and a later
+  # same-day position), the language lands on the one the feed shows — the
+  # last, as in HistoryMaps and EpisodeNaming.history_entry_index.
+  def test_record_language_two_entries_mapping_to_one_name_records_on_the_last
+    entries = [
+      {"date" => "2026-03-02", "title" => "Named", "topics" => [], "urls" => [], "basename" => "pod-2026-03-02a"},
+      {"date" => "2026-03-02", "title" => "Second", "topics" => [], "urls" => []}
+    ]
+    File.write(@history_path, entries.to_yaml)
+    title_map, = HistoryMaps.build(history_path: @history_path, podcast_name: "pod", episodes_dir: @tmpdir)
+    assert_equal "Second", title_map["pod-2026-03-02a.mp3"], "precondition: the feed shows the second entry"
+
+    @history.record_language!(basename: "pod-2026-03-02a", language_code: "en", duration: 10.0)
+
+    saved = YAML.load_file(@history_path)
+    assert_equal [nil, {"en" => {"duration" => 10.0}}], saved.map { |e| e["languages"] }
   end
 
   def test_record_language_positional_slot_past_the_day_raises

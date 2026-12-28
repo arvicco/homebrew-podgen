@@ -59,13 +59,15 @@ namespace :test do
   task :browser_if_available do
     require "ferrum"
     chrome = ENV["BROWSER_PATH"] || Ferrum::Browser::Options::Chrome.options.detect_path
+    # P35-4: the driver uses BROWSER_PATH as given, so a stale one is named.
+    missing = ENV["BROWSER_PATH"] ? "BROWSER_PATH=#{ENV["BROWSER_PATH"]} is not an executable" : "no Chrome found"
     if chrome && File.executable?(chrome)
       Rake::Task["test:browser"].invoke
     elsif ENV["PODGEN_REQUIRE_BROWSER"]
-      abort "Browser tier required (PODGEN_REQUIRE_BROWSER) but no Chrome was found"
+      abort "Browser tier required (PODGEN_REQUIRE_BROWSER) but #{missing}"
     else
       warn "=" * 72
-      warn "BROWSER TIER SKIPPED: no Chrome found; test/browser/ did not run"
+      warn "BROWSER TIER SKIPPED: #{missing}; test/browser/ did not run"
       warn "=" * 72
     end
   end
