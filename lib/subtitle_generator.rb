@@ -62,7 +62,8 @@ module SubtitleGenerator
 
   def self.publishable?(timestamps_path)
     data = TimestampPersister.load(timestamps_path)
-    data.is_a?(Hash) && data["reconciled"] == true && Array(data["segments"]).any?
+    data.is_a?(Hash) && data["reconciled"] == true &&
+      Array(data["segments"]).any? { it.is_a?(Hash) && !it["text"].to_s.strip.empty? }
   end
 
   # Format seconds as SRT timestamp: HH:MM:SS,mmm

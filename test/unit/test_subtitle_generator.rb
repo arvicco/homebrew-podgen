@@ -204,7 +204,10 @@ class TestSubtitleGenerator < Minitest::Test
       "version" => 1, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Raw." }]
     ))
     File.write(File.join(@tmpdir, "pod-2026-01-16_timestamps.json"), JSON.generate("version" => 1, "reconciled" => true, "segments" => []))
-    %w[pod-2026-01-15 pod-2026-01-16].each { File.write(File.join(@tmpdir, "#{it}.mp3"), "x") }
+    File.write(File.join(@tmpdir, "pod-2026-01-17_timestamps.json"), JSON.generate(
+      "version" => 1, "reconciled" => true, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => " " }]
+    ))
+    %w[pod-2026-01-15 pod-2026-01-16 pod-2026-01-17].each { File.write(File.join(@tmpdir, "#{it}.mp3"), "x") }
 
     assert_equal 0, SubtitleGenerator.write_missing(@tmpdir)
     assert_empty Dir.glob(File.join(@tmpdir, "*.srt"))
