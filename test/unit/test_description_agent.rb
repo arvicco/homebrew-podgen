@@ -373,7 +373,7 @@ class TestDescriptionAgent < Minitest::Test
       -> { it.generate(title: "T", transcript: "Some transcript") } => "answer"
     }.each do |call, expected|
       agent, client = build_flaky_agent("answer", failures: Array.new(3) { overloaded_error })
-      assert_equal expected, call.(agent)
+      assert_equal expected, call.call(agent)
       assert_equal 4, client.calls.size
     end
   end

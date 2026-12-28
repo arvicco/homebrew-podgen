@@ -31,7 +31,8 @@ class DescriptionAgent
     title = normalize_screaming_title(title)
     log("Cleaning title: \"#{title}\"")
 
-    message = request("Description clean_title",
+    message = request(
+      "Description clean_title",
       model: @model,
       max_tokens: 256,
       system: clean_title_system_prompt,
@@ -78,7 +79,8 @@ class DescriptionAgent
 
     log("Cleaning description for \"#{title}\" (#{description.length} chars)")
 
-    message = request("Description clean",
+    message = request(
+      "Description clean",
       model: @model,
       max_tokens: 1024,
       system: clean_system_prompt,
@@ -113,7 +115,8 @@ class DescriptionAgent
     truncated = transcript[0, TRANSCRIPT_LIMIT]
     log("Generating title from transcript (#{language}, #{truncated.length} chars)")
 
-    message = request("Description generate_title",
+    message = request(
+      "Description generate_title",
       model: @model,
       max_tokens: 256,
       system: generate_title_system_prompt(language),
@@ -147,7 +150,8 @@ class DescriptionAgent
     truncated = transcript[0, TRANSCRIPT_LIMIT]
     log("Generating description for \"#{title}\" from transcript (#{truncated.length} chars)")
 
-    message = request("Description generate",
+    message = request(
+      "Description generate",
       model: @model,
       max_tokens: 512,
       system: generate_system_prompt,
