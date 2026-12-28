@@ -16,6 +16,14 @@ class TwitterAgent
   class CreditsDepleted < StandardError; end
   CREDITS_DEPLETED = "X API credits depleted — top up in the developer console"
 
+  # P37-5: the post may have reached X (a read timeout, a dropped
+  # connection, an unreadable answer). Repeating it could post twice, so it
+  # is raised after one call. Only failures where X surely did not take the
+  # post are retried: a 5xx, a 429, and a connection never opened.
+  class OutcomeUnknown < StandardError; end
+  RETRIED = [X::ServerError, X::TooManyRequests, X::NetworkError].freeze
+  NOT_SENT = [Errno::ECONNREFUSED, Net::OpenTimeout].freeze
+
   def initialize(logger: nil, skip_auth: false)
     @logger = logger
     return if skip_auth
@@ -33,12 +41,18 @@ class TwitterAgent
     log("Posting tweet (#{text.length} chars): #{text.lines.first&.strip}")
 
     payment_required = nil
-    response = with_retries(max: MAX_RETRIES, label: "Twitter post") do
+    response = with_retries(max: MAX_RETRIES, label: "Twitter post", on: RETRIED) do
       @client.post("tweets", "{\"text\":#{text.to_json}}", headers: { "Content-Type" => "application/json" })
     rescue X::HTTPError => e
-      raise unless e.code.to_s == "402"
+      raise unless e.code.to_s == "402" # a 5xx/429 is retried; another answer is a refusal, raised as is
       payment_required = e # leave the retry loop after one call
       nil
+    rescue X::NetworkError => e
+      raise if NOT_SENT.any? { |klass| e.cause.is_a?(klass) }
+
+      raise OutcomeUnknown, "Twitter post outcome unknown (#{e.message}); it may be live, not retried"
+    rescue => e # fatal: the post may be live; raised typed, never repeated
+      raise OutcomeUnknown, "Twitter post outcome unknown (#{e.class}: #{e.message}); it may be live, not retried"
     end
     raise CreditsDepleted, "#{CREDITS_DEPLETED} (HTTP 402: #{payment_required.message})" if payment_required
 

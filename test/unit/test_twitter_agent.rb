@@ -100,6 +100,72 @@ class TestTwitterAgent < Minitest::Test
     assert_match(/Twitter post failed after 3 attempts/, err.message)
   end
 
+  # --- P37-5: a post the server may have accepted is never repeated ---
+
+  def test_post_episode_read_timeout_is_not_retried_and_reports_outcome_unknown
+    agent = build_agent
+    client = NetworkFailingClient.new(Net::ReadTimeout)
+    agent.instance_variable_set(:@client, client)
+    def agent.sleep(_) = raise("a post after a read timeout must not be repeated")
+
+    err = assert_raises(TwitterAgent::OutcomeUnknown) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
+
+    assert_equal 1, client.calls
+    assert_includes err.message, "outcome unknown"
+  end
+
+  def test_post_episode_connection_reset_is_not_retried
+    agent = build_agent
+    client = NetworkFailingClient.new(Errno::ECONNRESET)
+    agent.instance_variable_set(:@client, client)
+    def agent.sleep(_) = raise("a post after a reset must not be repeated")
+
+    assert_raises(TwitterAgent::OutcomeUnknown) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
+    assert_equal 1, client.calls
+  end
+
+  def test_post_episode_unreadable_success_response_is_outcome_unknown
+    agent = build_agent
+    client = RaisingClient.new { JSON::ParserError.new("unexpected token") }
+    agent.instance_variable_set(:@client, client)
+    def agent.sleep(_) = raise("must not be repeated")
+
+    assert_raises(TwitterAgent::OutcomeUnknown) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
+    assert_equal 1, client.calls
+  end
+
+  def test_post_episode_connection_refused_is_retried
+    agent = build_agent
+    client = NetworkFailingClient.new(Errno::ECONNREFUSED)
+    agent.instance_variable_set(:@client, client)
+    def agent.sleep(_) = nil
+
+    err = assert_raises(RuntimeError) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
+
+    assert_equal TwitterAgent::MAX_RETRIES + 1, client.calls
+    assert_match(/Twitter post failed after 3 attempts/, err.message)
+  end
+
+  def test_post_episode_rate_limit_is_retried
+    agent = build_agent
+    client = RaisingClient.new { X::TooManyRequests.new(response: FakeResponse.new("429", "Too Many Requests", "{}")) }
+    agent.instance_variable_set(:@client, client)
+    def agent.sleep(_) = nil
+
+    assert_raises(RuntimeError) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
+    assert_equal TwitterAgent::MAX_RETRIES + 1, client.calls
+  end
+
+  def test_post_episode_rejected_post_is_raised_after_one_call
+    agent = build_agent
+    client = RaisingClient.new { X::Forbidden.new(response: FakeResponse.new("403", "Forbidden", '{"title":"Forbidden","detail":"duplicate content"}')) }
+    agent.instance_variable_set(:@client, client)
+    def agent.sleep(_) = raise("a rejected post is not retried")
+
+    assert_raises(X::Forbidden) { agent.post_episode(title: "Ep", site_url: "https://x.com") }
+    assert_equal 1, client.calls
+  end
+
   # --- truncate (characterization: t.co counts any URL as 23 chars) ---
 
   def test_truncate_under_limit_unchanged
@@ -164,6 +230,25 @@ class TestTwitterAgent < Minitest::Test
     def post(*, **)
       @calls += 1
       raise @error.call
+    end
+  end
+
+  # Raises X::NetworkError with +inner+ as its cause, as X::Connection does.
+  class NetworkFailingClient
+    attr_reader :calls
+
+    def initialize(inner)
+      @inner = inner
+      @calls = 0
+    end
+
+    def post(*, **)
+      @calls += 1
+      begin
+        raise @inner
+      rescue @inner => e
+        raise X::NetworkError, "Network error: #{e}"
+      end
     end
   end
 
