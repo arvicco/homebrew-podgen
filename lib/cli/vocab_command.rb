@@ -154,9 +154,15 @@ module PodgenCLI
         return 2
       end
 
-      cache = VocabCache.for_config(@config)
-      cache.set(@word, @lang, translation: @translation, definition: @definition, source: VocabCache::HAND_EDITED)
-      cache.save
+      # P37-9: a run rewrites the cache it loaded; an edit meanwhile is lost.
+      lock = take_run_lock("vocab edit") or return 1
+      begin
+        cache = VocabCache.for_config(@config)
+        cache.set(@word, @lang, translation: @translation, definition: @definition, source: VocabCache::HAND_EDITED)
+        cache.save
+      ensure
+        lock.close
+      end
       puts "Cached #{@word.downcase} (#{@lang})"
       0
     end

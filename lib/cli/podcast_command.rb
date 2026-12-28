@@ -2,6 +2,7 @@
 
 require "optparse"
 require "did_you_mean"
+require "fileutils"
 
 root = File.expand_path("../..", __dir__)
 require_relative File.join(root, "lib", "podcast_config")
@@ -54,6 +55,20 @@ module PodgenCLI
       @config = PodcastConfig.new(@podcast_name)
       @config.load_env!
       @config
+    end
+
+    # The show's run lock (the one generate holds for its run), opened and
+    # held exclusively; nil, after a message naming command_name, when a run
+    # holds it. The caller closes the returned file to release it.
+    def take_run_lock(command_name)
+      lock_path = File.join(File.dirname(@config.episodes_dir), "run.lock")
+      FileUtils.mkdir_p(File.dirname(lock_path))
+      lock = File.open(lock_path, File::RDWR | File::CREAT, 0o644)
+      return lock if lock.flock(File::LOCK_EX | File::LOCK_NB)
+
+      lock.close
+      $stderr.puts "A run in progress holds #{lock_path}; #{command_name} refused"
+      nil
     end
 
     # Raises if any positional args remain after expected positionals were

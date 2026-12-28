@@ -271,6 +271,21 @@ class TestVocabCommand < Minitest::Test
     assert_empty Dir.glob(File.join(File.dirname(cache_path), "vocab_cache-*.yml"))
   end
 
+  def test_edit_refuses_while_run_lock_is_held
+    FileUtils.mkdir_p(File.dirname(cache_path))
+    File.open(File.join(File.dirname(cache_path), "run.lock"), File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      code = nil
+      _out, err = capture_io do
+        code = build_command("edit", "testpod", "lupo", "--lang", "English", "--translation", "wolf").run
+      end
+
+      assert_equal 1, code
+      assert_includes err, "run in progress"
+    end
+    refute File.exist?(cache_path), "nothing written while a run holds the lock"
+  end
+
   def test_edit_without_lang_is_usage_error
     code = nil
     _out, err = capture_io { code = build_command("edit", "testpod", "lupo", "--translation", "wolf").run }
