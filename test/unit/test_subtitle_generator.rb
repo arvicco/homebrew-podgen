@@ -167,6 +167,21 @@ class TestSubtitleGenerator < Minitest::Test
     assert_nil result
   end
 
+  # P37-9: a direct caller (regen, the video path) never leaves a cut-off
+  # file under the .srt name: the file is written under a temporary name.
+  def test_generate_srt_keeps_the_old_file_when_the_write_fails
+    ts_path = write_timestamps([{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }])
+    srt_path = File.join(@tmpdir, "episode.srt")
+    File.write(srt_path, "old")
+
+    File.stub(:rename, ->(*) { raise IOError, "disk gone" }) do
+      assert_raises(IOError) { SubtitleGenerator.generate_srt(ts_path, srt_path) }
+    end
+
+    assert_equal "old", File.read(srt_path)
+    assert_equal [srt_path], Dir.glob(File.join(@tmpdir, "episode.srt*"))
+  end
+
   # --- write_missing (P36-6) ---
 
   def test_write_missing_writes_srt_only_where_absent_and_mp3_exists
