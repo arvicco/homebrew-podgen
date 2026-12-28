@@ -15,8 +15,8 @@ class YouTubeUploader
   SCOPE = Google::Apis::YoutubeV3::AUTH_YOUTUBE_FORCE_SSL
   TOKEN_DIR = File.join(Dir.home, ".config", "podgen")
   TOKEN_FILE = File.join(TOKEN_DIR, "youtube_token.json")
-  # YouTube's snippet limits (P37-5): a longer title or one holding < or >,
-  # or a longer description, is rejected and would fail every batch.
+  # YouTube's snippet limits (P37-5): a longer title or description, or
+  # either holding < or >, is rejected and would fail every batch.
   TITLE_MAX_CHARS = 100
   DESCRIPTION_MAX_BYTES = 5000
 
@@ -211,7 +211,7 @@ class YouTubeUploader
                    privacy: "unlisted", category: "27", tags: [])
     ensure_authorized!
     title = title.to_s.delete("<>")[0, TITLE_MAX_CHARS]
-    description = clip_bytes(description.to_s, DESCRIPTION_MAX_BYTES)
+    description = clip_bytes(description.to_s.delete("<>"), DESCRIPTION_MAX_BYTES)
 
     metadata = Google::Apis::YoutubeV3::Video.new(
       snippet: Google::Apis::YoutubeV3::VideoSnippet.new(

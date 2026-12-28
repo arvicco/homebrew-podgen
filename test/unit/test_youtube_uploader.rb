@@ -602,6 +602,15 @@ class TestYouTubeUploader < Minitest::Test
     assert_equal "a" + ("č" * 2499), snippet.description
   end
 
+  # The API rejects < and > in snippet.description too; they are removed
+  # before the byte clip, so the clip keeps the full 5000 bytes of text.
+  def test_upload_video_strips_angle_brackets_from_description_before_clipping
+    snippet = snippet_sent(title: "T", description: "<b>" + ("a" * 5000) + "</b>")
+
+    refute_match(/[<>]/, snippet.description)
+    assert_equal "b" + ("a" * 4999), snippet.description
+  end
+
   def test_upload_video_leaves_metadata_within_limits_unchanged
     snippet = snippet_sent(title: "A title — with dash", description: "Line one.\n\nLine two.")
 
