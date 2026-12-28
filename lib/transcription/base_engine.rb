@@ -74,7 +74,7 @@ module Transcription
     # JSON body has them, its error type/code (OpenAI/Groq error.type and
     # error.code, ElevenLabs detail.status/code) — never message text.
     def api_error(prefix, response)
-      fields = error_fields(response.body)
+      fields = error_fields(response.body) - [response.code.to_s] # a body code equal to the status: printed once
       suffix = fields.empty? ? "" : " (#{fields.join(", ")})"
       ApiError.for(response.code, "#{prefix} #{response.code}#{suffix}")
     end

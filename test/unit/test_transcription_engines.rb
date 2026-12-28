@@ -1034,7 +1034,7 @@ class TestGeminiEngine < Minitest::Test
 
     err = assert_raises(Transcription::ApiError) { transcribe(posts: [response]) }
 
-    assert_equal "Gemini API error 403 (403, PERMISSION_DENIED)", err.message
+    assert_equal "Gemini API error 403 (PERMISSION_DENIED)", err.message # P36-5: the status once
     refute_includes err.message, "test-key"
   end
 
