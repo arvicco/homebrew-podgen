@@ -402,7 +402,7 @@ topics:
 
 Edit `podcasts/<name>/guidelines.md` to change format, tone, length, and content rules. The script agent follows these strictly. HTML comments (`<!-- ... -->`) are stripped before parsing, so you can use them to temporarily disable config entries (e.g. languages, sources).
 
-All config sections follow the same list rules: items are `- key: value` lines (indentation and extra spaces after `-` are fine); a trailing ` # note` is stripped; a Markdown autolink `[url](url)` is unwrapped to the bare url; a repeated key keeps the last value (the `language` and engine lists keep every entry); a bare `- key` with no value, or a nested `  - item` under an entry that takes none, is ignored and reported by `podgen validate`.
+All config sections follow the same list rules: items are `- key: value` lines (indentation and extra spaces after `-` are fine); a trailing ` # note` is stripped; a Markdown autolink `[url](url)` is unwrapped to the bare url; a repeated key keeps the last value (the `language` and engine lists keep every entry); a bare `- key` with no value, or a nested `  - item` under an entry that takes none, is ignored and reported by `podgen validate`. Typos are reported the same way (`validate` warnings, also printed by `generate`; the run is not stopped): an unknown key in a config section, an unknown inline option on a `language` entry or an `rss` feed line, a value outside a key's allowed set (e.g. `- privacy: Public`, `- level: B3`, `- show_transcript: no`), and a `## ` heading that is a near miss of one podgen reads (`## Vocabluary`, `## Youtube`, `## Sources:`). Headings must match exactly; a near-miss section is not read.
 
 ### Topics
 

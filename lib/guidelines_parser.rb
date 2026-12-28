@@ -42,8 +42,27 @@ class GuidelinesParser
     rescue => e # skippable: recorded as a warning; real section access raises again
       @warnings << "#{reader}: unparseable — #{e.class}: #{e.message}"
     end
+    warn_near_miss_headings
     self
   end
+
+  # Keys read from ## Podcast and ## Audio (PodcastConfig), which keep any
+  # key they are given; any other key there is a typo (P35-5).
+  PODCAST_KEYS = %w[
+    name author type description base_url image language
+    freshness freshness_lead_days cadence_days youtube_app_published
+  ].freeze
+  AUDIO_KEYS = %w[engine skip cut autotrim min_pause trim_review tts_model target_language language].freeze
+
+  # Every "## Heading" the code reads, exactly as it must be written. A
+  # heading close to one of these but not equal to it is a typo whose
+  # section is never read (P35-5); other headings are free-form prompt text.
+  KNOWN_HEADINGS = [
+    "Podcast", "Format", "Tone", "Topics", "Sources", "Audio", "Image", "Site", "LingQ",
+    "YouTube", "Twitter", "Links", "Vocabulary", "Translation Glossary", "Language",
+    "Transcription Engine", "Name", "Author", "Type", "Target Language",
+    "Transcription Language", "Skip Intro"
+  ].freeze
 
   def podcast_section
     @podcast_section ||= parse_podcast_section
@@ -205,6 +224,58 @@ class GuidelinesParser
     @warnings << "#{heading}: '- #{item.key}' is missing a value (expected '- #{item.key}: <value>'); ignored"
   end
 
+  # Both return nil, so a section parser's case branch can end with them.
+  def warn_unknown_key(heading, key)
+    @warnings << "#{heading}: unknown key '#{key}'; ignored"
+    nil
+  end
+
+  def warn_invalid_value(heading, key, value, expected, outcome = "ignored")
+    @warnings << "#{heading}: #{key} '#{value}' is not #{expected}; #{outcome}"
+    nil
+  end
+
+  # A "## X" line whose X is within a typo of a known heading but is not the
+  # exact "## <heading>" the section readers match (case, spacing, a stray
+  # letter or colon).
+  HEADING_LINE = /^##(?!#)(.*)$/
+
+  def warn_near_miss_headings
+    @text.scan(HEADING_LINE) do |(rest)|
+      rest = rest.rstrip
+      next if KNOWN_HEADINGS.any? { rest == " #{it}" }
+
+      name = rest.strip.downcase
+      known = KNOWN_HEADINGS.find do |heading|
+        edit_distance(name, heading.downcase) <= ((heading.length <= 5) ? 1 : 2)
+      end
+      next unless known
+
+      @warnings << "heading '###{rest}' looks like '## #{known}'; it is not read (headings must match exactly)"
+    end
+  end
+
+  # Edit distance where swapping two neighbouring letters ("Stie") is one
+  # edit, like an insertion, deletion or substitution.
+  def edit_distance(a, b)
+    before = nil
+    previous = (0..b.length).to_a
+    (1..a.length).each do |i|
+      current = [i]
+      (1..b.length).each do |j|
+        cost = (a[i - 1] == b[j - 1]) ? 0 : 1
+        best = [previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost].min
+        if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]
+          best = [best, before[j - 2] + 1].min
+        end
+        current << best
+      end
+      before = previous
+      previous = current
+    end
+    previous.last
+  end
+
   # Shared iterator for flat key-value sections.
   # Yields (key, value) for each "- key: value" item; a bare "- key" is
   # warned about and skipped, nested items are warned about and ignored.
@@ -245,12 +316,25 @@ class GuidelinesParser
         config[:languages] = [parse_language_entry(item.value)]
       else
         warn_sub_items("Podcast", item)
+        warn_unknown_key("Podcast", item.key) unless PODCAST_KEYS.include?(item.key)
         config[item.key.to_sym] = item.value unless item.value.empty?
       end
     end
 
     warn_invalid_day_counts(config)
+    warn_invalid_podcast_flags(config)
     config
+  end
+
+  # PodcastConfig reads freshness as on unless "off" and
+  # youtube_app_published as false unless "true" (both case-insensitive).
+  def warn_invalid_podcast_flags(config)
+    if (freshness = config[:freshness]) && !%w[on off].include?(freshness.downcase)
+      warn_invalid_value("Podcast", "freshness", freshness, "one of on, off", "read as on")
+    end
+    if (published = config[:youtube_app_published]) && !%w[true false].include?(published.downcase)
+      warn_invalid_value("Podcast", "youtube_app_published", published, "true or false", "read as false")
+    end
   end
 
   # PodcastConfig#freshness_lead_days falls back to the default and
@@ -306,6 +390,7 @@ class GuidelinesParser
 
         @warnings << "Audio: trim_review '#{item.value}' is not a whole number from 0 to 100; ignored"
       else
+        warn_unknown_key("Audio", item.key) unless AUDIO_KEYS.include?(item.key)
         config[item.key.to_sym] = item.value
       end
     end
@@ -323,7 +408,7 @@ class GuidelinesParser
       when "auto_cover_min_score"        then { auto_cover_min_score: value.to_i }
       when "auto_cover_candidates"       then { auto_cover_candidates: value.to_i }
       when "auto_cover_model"            then { auto_cover_model: value }
-      else overlay_option(key, value)
+      else overlay_option(key, value) || warn_unknown_key("Image", key)
       end
     end || {}
   end
@@ -336,11 +421,18 @@ class GuidelinesParser
       when "footer"
         { footer: value }
       when "playback_speed"
+        unless Float(value, exception: false)&.positive?
+          warn_invalid_value("Site", key, value, "a positive number", "read as #{value.to_f}")
+        end
         { playback_speed: value.to_f }
       when "show_duration", "show_transcript"
+        warn_invalid_value("Site", key, value, "true or false", "read as true") unless %w[true false].include?(value)
         { key.to_sym => value != "false" }
       when "index_episodes"
-        { index_episodes: value.to_i } if value.to_i.positive?
+        next { index_episodes: value.to_i } if value.to_i.positive?
+
+        warn_invalid_value("Site", key, value, "a positive whole number")
+      else warn_unknown_key("Site", key)
       end
     end || {}
   end
@@ -387,7 +479,9 @@ class GuidelinesParser
       next unless k && v
       k = k.strip
       v = v.strip
-      config[k] = v if LANGUAGE_INLINE_KEYS.include?(k)
+      next config[k] = v if LANGUAGE_INLINE_KEYS.include?(k)
+
+      @warnings << "Language: entry '#{code}' has an unknown option '#{k}'; ignored"
     end
 
     config
@@ -418,7 +512,7 @@ class GuidelinesParser
       when "base_image"  then { base_image: resolve_path(value) }
       when "accent"      then { accent: value }
       when "status"      then { status: value }
-      else overlay_option(key, value)
+      else overlay_option(key, value) || warn_unknown_key("LingQ", key)
       end
     end
     return nil if config.nil? || config.empty?
@@ -429,9 +523,13 @@ class GuidelinesParser
     config = parse_kv_section("YouTube") do |key, value|
       case key
       when "playlist"  then { playlist: value }
-      when "privacy"   then { privacy: value } if %w[public unlisted private].include?(value)
+      when "privacy"
+        next { privacy: value } if %w[public unlisted private].include?(value)
+
+        warn_invalid_value("YouTube", key, value, "one of public, unlisted, private")
       when "category"  then { category: value }
       when "tags"      then { tags: value.split(",").map(&:strip) }
+      else warn_unknown_key("YouTube", key)
       end
     end
     return nil if config.nil? || config.empty?
@@ -449,6 +547,7 @@ class GuidelinesParser
         # "all" disables filtering — every configured language gets announced
         next { languages: :all } if normalized.include?("all")
         { languages: normalized }
+      else warn_unknown_key("Twitter", key)
       end
     end
     return nil if config.nil? || config.empty?
@@ -501,24 +600,37 @@ class GuidelinesParser
     glossary
   end
 
+  VOCABULARY_LEVELS = %w[A1 A2 B1 B2 C1 C2].freeze
+  VOCABULARY_FREQUENCIES = %w[common uncommon rare literary archaic].freeze
+  VOCABULARY_PRIORITIES = %w[hardest frequent balanced].freeze
+
   def parse_vocabulary_section
     config = parse_kv_section("Vocabulary") do |key, value|
       case key
       when "level"
         level = value.upcase
-        { level: level } if %w[A1 A2 B1 B2 C1 C2].include?(level)
+        next { level: level } if VOCABULARY_LEVELS.include?(level)
+
+        warn_invalid_value("Vocabulary", key, value, "one of #{VOCABULARY_LEVELS.join(", ")}")
       when "max"
-        { max: value.to_i } if value.to_i > 0
+        next { max: value.to_i } if value.to_i > 0
+
+        warn_invalid_value("Vocabulary", key, value, "a positive whole number")
       when "frequency"
-        { frequency: value } if %w[common uncommon rare literary archaic].include?(value)
+        next { frequency: value } if VOCABULARY_FREQUENCIES.include?(value)
+
+        warn_invalid_value("Vocabulary", key, value, "one of #{VOCABULARY_FREQUENCIES.join(", ")}")
       when "similar"
         { similar: value }
       when "target"
         { target: value }
       when "priority"
-        { priority: value } if %w[hardest frequent balanced].include?(value)
+        next { priority: value } if VOCABULARY_PRIORITIES.include?(value)
+
+        warn_invalid_value("Vocabulary", key, value, "one of #{VOCABULARY_PRIORITIES.join(", ")}")
       when "filter"
         { filter: value }
+      else warn_unknown_key("Vocabulary", key)
       end
     end
     return nil if config.nil? || config.empty?
@@ -528,10 +640,19 @@ class GuidelinesParser
   def parse_links_section
     config = parse_kv_section("Links") do |key, value|
       case key
-      when "show"     then { show: value == "true" }
-      when "position" then %w[bottom inline].include?(value) ? { position: value } : nil
+      when "show"
+        warn_invalid_value("Links", key, value, "true or false", "read as false") unless %w[true false].include?(value)
+        { show: value == "true" }
+      when "position"
+        next { position: value } if %w[bottom inline].include?(value)
+
+        warn_invalid_value("Links", key, value, "one of bottom, inline")
       when "title"    then { title: value }
-      when "max"      then value.to_i > 0 ? { max: value.to_i } : nil
+      when "max"
+        next { max: value.to_i } if value.to_i > 0
+
+        warn_invalid_value("Links", key, value, "a positive whole number")
+      else warn_unknown_key("Links", key)
       end
     end
     config&.dig(:show) ? config : nil
@@ -614,7 +735,11 @@ class GuidelinesParser
       when "tag" then options[:tag] = v
       when "weight" then options[:weight] = v.to_i
       when "starts_after", "ends_with" then anchor_phrase(k, v)&.then { options[k.to_sym] = it }
-      else overlay_option(k, v)&.then { |o| options.merge!(o) }
+      else
+        overlay = overlay_option(k, v)
+        next options.merge!(overlay) if overlay
+
+        @warnings << "Sources: rss option '#{k}' is unknown; ignored"
       end
     end
 

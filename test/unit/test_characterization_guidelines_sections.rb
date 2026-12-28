@@ -95,7 +95,7 @@ class TestCharacterizationGuidelinesSections < Minitest::Test
       h1_inside: [{name: "Show", author: "Jane"}, []],
       bare_key: [{author: "Jane"}, ["Podcast: '- name' is missing a value (expected '- name: <value>'); ignored"]],
       duplicate_keys: [{name: "Other"}, []],
-      autolinked_url: [{name: "Show", website: "https://ex.com"}, []],
+      autolinked_url: [{name: "Show", website: "https://ex.com"}, ["Podcast: unknown key 'website'; ignored"]], # P35-5: kept, now warned
       hash_comment: [{name: "Show", author: "Jane"}, []],
       indented_item: [{name: "Show", author: "Jane"}, []],
       double_space_bullet: [{name: "Show", author: "Jane"}, []],
@@ -115,7 +115,7 @@ class TestCharacterizationGuidelinesSections < Minitest::Test
       h1_inside: [{language: "it", skip: 30.0}, []],
       bare_key: [{skip: 30.0}, ["Audio: '- language' is missing a value (expected '- language: <value>'); ignored"]],
       duplicate_keys: [{language: "sl"}, []],
-      autolinked_url: [{language: "it", url: "https://ex.com/a.mp3"}, []],
+      autolinked_url: [{language: "it", url: "https://ex.com/a.mp3"}, ["Audio: unknown key 'url'; ignored"]], # P35-5: kept, now warned
       hash_comment: [{language: "it", skip: 30.0}, []],
       indented_item: [{language: "it", skip: 30.0}, []],
       double_space_bullet: [{language: "it", skip: 30.0}, []],
