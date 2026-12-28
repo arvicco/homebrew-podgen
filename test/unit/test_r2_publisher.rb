@@ -402,7 +402,7 @@ class TestR2Publisher < Minitest::Test
     require "site_generator"
     seed_ep("ep-2026-01-15")
     File.write(File.join(@episodes_dir, "ep-2026-01-15_timestamps.json"),
-      JSON.generate({ "version" => 1, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
+      JSON.generate({ "version" => 1, "reconciled" => true, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
     srt = File.join(@episodes_dir, "ep-2026-01-15.srt")
     seen_at_feed = nil
     fake_rss = Object.new

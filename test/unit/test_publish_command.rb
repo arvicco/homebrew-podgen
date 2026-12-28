@@ -446,7 +446,7 @@ class TestPublishCommand < Minitest::Test
     base = File.join(@episodes_dir, "test-2026-01-15")
     File.write("#{base}.mp3", "x")
     File.write("#{base}_timestamps.json",
-      JSON.generate({ "version" => 1, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
+      JSON.generate({ "version" => 1, "reconciled" => true, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
     seen_at_feed = nil
     fake_rss = Object.new
     fake_rss.define_singleton_method(:run) { seen_at_feed = File.exist?("#{base}.srt"); 0 }
