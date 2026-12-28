@@ -43,7 +43,8 @@ module Transcription
 
         log("Transcription complete in #{elapsed}s (#{transcript.length} chars, #{segments.length} segments)")
 
-        { text: transcript, speech_start: speech_start, speech_end: speech_end, segments: segments }
+        { text: transcript, speech_start: speech_start, speech_end: speech_end, segments: segments,
+          words: spoken_words(result["words"] || []) }
       end
     end
 
@@ -81,7 +82,20 @@ module Transcription
 
       segments = TimestampPersister.build_segments_from_words(part, language: language).map { it.merge(QUALITY_DEFAULTS) }
       { text: part.map { it["text"] }.join.strip, speech_start: segments.first[:start], speech_end: segments.last[:end],
-        segments: segments }
+        segments: segments, words: spoken_words(part) }
+    end
+
+    # The spoken-word tokens as { word:, start:, end: }, the shape of the
+    # groq result's words that the outro trim matches against (P35-2);
+    # spacing and audio-event tokens, and a word without timings, are left out.
+    def self.spoken_words(tokens)
+      tokens.filter_map do |token|
+        start = Float(token["start"], exception: false)
+        stop = Float(token["end"], exception: false)
+        next unless token["type"].to_s == "word" && start && stop
+
+        { word: token["text"].to_s, start: start, end: stop }
+      end
     end
 
     private
@@ -135,6 +149,8 @@ module Transcription
       !words.empty? && words.size <= KEYTERM_MAX_WORDS && term.length <= KEYTERM_MAX_CHARS &&
         !term.match?(KEYTERM_FORBIDDEN)
     end
+
+    def spoken_words(tokens) = self.class.spoken_words(tokens)
 
     # Engine segment contract: start/end/text plus the whisper-style quality
     # fields every engine returns (see BaseEngine#parse_segments). Scribe has

@@ -1226,6 +1226,45 @@ class TestLanguagePipeline < Minitest::Test
     assert @logger.messages.any? { |m| m.include?("autotrim not enabled") }
   end
 
+  # P35-2: the outro trim takes groq's word timings when groq ran, and the
+  # Scribe words otherwise, so a show without groq keeps its outro trim.
+  SCRIBE_WORDS = [{word: "Konec", start: 100.0, end: 100.4}, {word: "zgodbe.", start: 100.5, end: 101.0}].freeze
+  GROQ_WORDS = [{word: "Konec", start: 99.9, end: 100.3}, {word: "zgodbe.", start: 100.4, end: 100.9}].freeze
+
+  def outro_trim_words(engines, all)
+    pipeline = build_pipeline(config: build_config(autotrim: true, transcription_engines: engines))
+    pipeline.instance_variable_set(:@episode, {})
+    pipeline.instance_variable_set(:@source_audio_path, "/fake/audio.mp3")
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      {all: all, errors: {}, reconciled: "Konec zgodbe.", primary: all.values.first}
+    end
+    received = nil
+    trimmer = Object.new
+    trimmer.define_singleton_method(:trim_outro) { |path, groq_words:, **| received = groq_words; path }
+    pipeline.instance_variable_set(:@trimmer, trimmer)
+
+    Transcription::EngineManager.stub(:new, fake_manager) { pipeline.send(:transcribe_audio, "/fake/audio.mp3") }
+    pipeline.send(:trim_outro)
+    received
+  end
+
+  def test_trim_outro_without_groq_uses_the_scribe_words
+    received = outro_trim_words(%w[open elab gemi],
+      {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "gemi" => {text: "g"}})
+
+    assert_equal SCRIBE_WORDS, received
+    assert(@logger.messages.any? { it.include?("Outro trim word timings from elab") }, @logger.messages.inspect)
+  end
+
+  def test_trim_outro_prefers_groq_words_over_the_scribe_words
+    received = outro_trim_words(%w[open elab groq],
+      {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "groq" => {text: "g", words: GROQ_WORDS}})
+
+    assert_equal GROQ_WORDS, received
+    assert(@logger.messages.any? { it.include?("Outro trim word timings from groq") }, @logger.messages.inspect)
+  end
+
   def test_skip_applies_without_no_skip_flag
     config = build_config(skip: 38.0)
     pipeline = build_pipeline(config: config)

@@ -711,7 +711,7 @@ podgen generate lahko_noc --file story.mp3 --skip 30 --cut 10 --snip 3:00-3:30
 
 #### Outro auto-detection (autotrim)
 
-Outro music auto-detection trims trailing music/silence by mapping reconciled transcript text back to Groq word-level timestamps. This feature is opt-in — enable it in any of three ways (same priority chain as `skip`/`cut`):
+Outro music auto-detection trims trailing music/silence by mapping reconciled transcript text back to word-level timestamps (Groq's when `groq` runs, else ElevenLabs Scribe's). This feature is opt-in — enable it in any of three ways (same priority chain as `skip`/`cut`):
 
 1. **CLI flag**: `--autotrim`
 2. **Per-feed config**: `autotrim: true` inline with the RSS URL
@@ -725,11 +725,12 @@ Outro music auto-detection trims trailing music/silence by mapping reconciled tr
 ## Audio
 - engine:
   - open
-  - groq
+  - elab
+  - gemi
 - autotrim: true
 ```
 
-Requires 2+ transcription engines with `groq` included. Without `autotrim`, no outro detection runs even when engines support it.
+Requires 2+ transcription engines with `groq` or `elab` included; groq's word timings are used when both ran, and the log names the engine whose timings the trim used. Without `autotrim`, no outro detection runs even when engines support it.
 
 #### Story trim keys
 
