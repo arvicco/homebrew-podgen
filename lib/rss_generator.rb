@@ -166,6 +166,14 @@ class RssGenerator
             "type" => "text/html"
           })
         end
+        # A timed transcript for apps that follow the audio (P36-6):
+        # additive, only when the episode's caption file exists.
+        if File.exist?(File.join(@episodes_dir, "#{ep_base}.srt"))
+          item.add_element("podcast:transcript", {
+            "url" => "#{@base_url}/episodes/#{ep_base}.srt",
+            "type" => "application/x-subrip"
+          })
+        end
       end
     end
 

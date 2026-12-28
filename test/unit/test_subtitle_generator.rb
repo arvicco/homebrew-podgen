@@ -167,6 +167,38 @@ class TestSubtitleGenerator < Minitest::Test
     assert_nil result
   end
 
+  # --- write_missing (P36-6) ---
+
+  def test_write_missing_writes_srt_only_where_absent_and_mp3_exists
+    ts = write_timestamps([{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }])
+    %w[pod-2026-01-15 pod-2026-01-16 pod-2026-01-17].each do |b|
+      FileUtils.cp(ts, File.join(@tmpdir, "#{b}_timestamps.json"))
+    end
+    File.write(File.join(@tmpdir, "pod-2026-01-15.mp3"), "x")
+    File.write(File.join(@tmpdir, "pod-2026-01-16.mp3"), "x")
+    File.write(File.join(@tmpdir, "pod-2026-01-16.srt"), "kept")
+    # 01-17 has a timing file but no mp3: no orphan caption is written.
+
+    written = SubtitleGenerator.write_missing(@tmpdir)
+
+    assert_equal 1, written
+    assert_match(/Hi\./, File.read(File.join(@tmpdir, "pod-2026-01-15.srt")))
+    assert_equal "kept", File.read(File.join(@tmpdir, "pod-2026-01-16.srt")), "an existing srt is never rewritten"
+    refute File.exist?(File.join(@tmpdir, "pod-2026-01-17.srt"))
+  end
+
+  def test_write_missing_skips_a_corrupt_timing_file_with_a_warning
+    File.write(File.join(@tmpdir, "pod-2026-01-15_timestamps.json"), '{"segments": [')
+    File.write(File.join(@tmpdir, "pod-2026-01-15.mp3"), "x")
+
+    written = nil
+    _out, err = capture_io { written = SubtitleGenerator.write_missing(@tmpdir) }
+
+    assert_equal 0, written
+    assert_match(/pod-2026-01-15/, err)
+    refute File.exist?(File.join(@tmpdir, "pod-2026-01-15.srt"))
+  end
+
   private
 
   def write_timestamps(segments)

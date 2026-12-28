@@ -32,6 +32,7 @@ class R2Publisher
   INCLUDE_GLOBS = [
     "episodes/*.mp3",
     "episodes/*.html",
+    "episodes/*.srt",
     "feed.xml",
     "feed-*.xml",
     "site/*.html",

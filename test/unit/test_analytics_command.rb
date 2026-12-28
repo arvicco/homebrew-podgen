@@ -49,6 +49,16 @@ class TestAnalyticsCommand < Minitest::Test
     assert_includes js, "bytes"
   end
 
+  # P36-6: the feed's SRT transcript (and a VTT one) is served with its type.
+  def test_worker_js_types_caption_files
+    cmd = PodgenCLI::AnalyticsCommand.new([], {})
+    cmd.send(:write_worker_js)
+
+    js = File.read(File.join(@tmpdir, "src", "index.js"))
+    assert_includes js, 'srt: "application/x-subrip'
+    assert_includes js, 'vtt: "text/vtt'
+  end
+
   def test_worker_js_serves_from_r2
     cmd = PodgenCLI::AnalyticsCommand.new([], {})
     cmd.send(:write_worker_js)

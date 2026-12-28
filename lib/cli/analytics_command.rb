@@ -224,6 +224,8 @@ module PodgenCLI
               png: "image/png",
               ico: "image/x-icon",
               svg: "image/svg+xml",
+              srt: "application/x-subrip; charset=utf-8",
+              vtt: "text/vtt; charset=utf-8",
             };
             if (types[ext]) headers.set("content-type", types[ext]);
 
