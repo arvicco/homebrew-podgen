@@ -973,7 +973,7 @@ podgen regen bajke --last 3 --subtitles      # batch
 | Flag           | Description                                                                              |
 | -------------- | ---------------------------------------------------------------------------------------- |
 | `--reconcile`  | Re-run Claude reconciliation against `_timestamps.json` (ignores the `"reconciled": true` gate). Implies `--subtitles` since the old `.srt` is stale. |
-| `--subtitles`  | Regenerate `.srt` from the existing `_timestamps.json` (free, deterministic).            |
+| `--subtitles`  | Regenerate `.srt` from the existing `_timestamps.json` (free, deterministic). Only a reconciled timing file with text is used, as for the feed; otherwise the episode is reported and no `.srt` is written. |
 | `--video`      | Delete `.mp4` and re-render from `.mp3` + current cover via `ffmpeg`.                    |
 | `--all`        | Shorthand for all three, in order: reconcile → subtitles → video.                        |
 | `--force`      | Currently a no-op (each step already forces regeneration); reserved for future use.      |
@@ -1019,7 +1019,7 @@ For full CSS control, drop a `site.css` file in your podcast directory (`podcast
 
 **Front page paging:** The index renders the newest `index_episodes` episodes with their player and cover; every older episode is listed in the same page (title, date, duration, link) but hidden, with no player or image until a **Show more episodes (N remaining)** button reveals the next batch. Revealed players use `preload="none"` and covers load lazily, so opening the front page fetches at most `index_episodes` audio headers however long the archive is. Without JavaScript the older episodes stay hidden and a note points to the RSS feed.
 
-**Index thumbnails:** The front page shows each cover through a `<base>_thumb.jpg` next to it in `site/.../episodes/` (184 px on the short side, `magick -resize`), written only when missing or older than the cover; a `clean` regeneration copies the live site's thumbnail instead of re-making it. Episode pages keep the full cover. Without `magick` (or when it fails on a cover) the front page shows the full cover, as it did before thumbnails.
+**Index thumbnails:** The front page shows each cover through a `<base>_thumb.jpg` next to it in `site/.../episodes/` (184 px on the short side, `magick -resize`), written only when missing or older than the cover; a `clean` regeneration copies the live site's thumbnail instead of re-making it. Episode pages keep the full cover. Without `magick` (or when it fails on a cover, or does not finish within 30 seconds and is killed) the front page shows the full cover, as it did before thumbnails.
 
 **Follow-along transcript:** When an episode has a reconciled `<base>_timestamps.json`, each transcript sentence the timing matches is wrapped with its start time (`<span data-t="12.34">`); a click or tap on it plays the episode from there, and the sentence being spoken is highlighted while the audio plays (a small inline script, no library). A sentence the timing does not match, and every page without a reconciled timing file, renders exactly as before.
 
@@ -1131,7 +1131,7 @@ A band that has fewer words than its share passes the unused slots to the next b
 #### Cross-episode memory: ledger and cache
 
 - **Ledger** — derived on every run from the show's own transcripts (nothing stored): a lemma already explained in an earlier episode is not explained again until enough episodes have passed — the 2nd explanation at least 8 episodes after the 1st, the 3rd at least 20 after the 2nd, the 4th at least 50 after the 3rd; after 4 explanations it is not explained again (a candidate for known vocabulary). Re-exposed lemmas may fill at most a quarter (rounded up) of the entries the section actually lists; when more qualify, the ones explained longest ago are kept and the freed places go to new words — with no new words left, the section is shorter. Re-exposed lemmas are named in the run log. `--include` words and key words bypass the ledger; known words always win. `revocab` sees only the episodes before the one it re-annotates.
-- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it.
+- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it; so do `vocab edit` and `podgen revocab` (except with `--dry-run`).
 
 In **RSS transcript HTML** (for podcast apps), the vocabulary section is stripped and bold markers are removed, producing clean readable text. This is because podcast apps (Pocket Casts, Apple Podcasts, etc.) do not render HTML formatting or links in transcripts.
 
@@ -1889,6 +1889,7 @@ podgen/
 │   ├── subtitle_reconciliation_runner.rb # Runs reconciliation once per episode (regen --reconcile)
 │   ├── video_builder.rb      # Cover + audio → .mp4 (reused while newer than the mp3)
 │   ├── video_generator.rb    # ffmpeg video rendering
+│   ├── deadline_command.rb   # External command with a deadline (killed on expiry: video render, thumbnails)
 │   ├── rss_generator.rb      # RSS 2.0 + iTunes + Podcasting 2.0 feed, per language
 │   ├── site_generator.rb     # Static HTML website (ERB templates), per language
 │   ├── segment_timing.rb     # Sentence start times for the site's follow-along transcript
