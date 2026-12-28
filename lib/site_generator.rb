@@ -18,6 +18,7 @@ require_relative "episode_naming"
 require_relative "cover_resolver"
 require_relative "transcript_parser"
 require_relative "transcript_renderer"
+require_relative "segment_timing"
 require_relative "history_maps"
 require_relative "podcast_config"
 require_relative "atomic_writer"
@@ -188,7 +189,8 @@ class SiteGenerator
           episode_cover_url: ep_cover_url,
           episode_cover_wide: ep_cover_wide,
           has_vocabulary: ep[:has_vocabulary],
-          vocab_languages: ep[:vocab_languages]
+          vocab_languages: ep[:vocab_languages],
+          timed: ep[:timed]
         )
       )
       AtomicWriter.write(File.join(episodes_html_dir, page_name), ep_html)
@@ -218,7 +220,7 @@ class SiteGenerator
 
     title = extract_title_from_file(transcript_path) || @title_map[filename] || "#{@config.title} — #{date.strftime('%B %d, %Y')}"
 
-    transcript_html, vocab_languages = parse_transcript_html(transcript_path)
+    transcript_html, vocab_languages = parse_transcript_html(transcript_path, segments: segment_timing(basename))
     transcript_html = taught_words(lang_code).mark(transcript_html, basename)
 
     {
@@ -231,7 +233,8 @@ class SiteGenerator
       transcript_html: transcript_html,
       cover_file: find_episode_cover(basename),
       has_vocabulary: transcript_has_vocabulary?(transcript_path),
-      vocab_languages: vocab_languages
+      vocab_languages: vocab_languages,
+      timed: transcript_html.to_s.include?(' data-t="')
     }
   end
 
@@ -283,7 +286,7 @@ class SiteGenerator
   # --- Transcript parsing ---
 
   # Returns [html, vocab_languages] where vocab_languages is nil or Array.
-  def parse_transcript_html(path)
+  def parse_transcript_html(path, segments: nil)
     return [nil, nil] unless path && File.exist?(path)
 
     text = File.read(path)
@@ -296,12 +299,34 @@ class SiteGenerator
     end
 
     html = render_body_html(body)
+    html = timed_body_html(body, segments, html) || html if segments
 
     # Extract vocab languages for the episode header switcher
     _transcript, vocab_body = split_vocabulary_section(body)
     languages, _ = extract_vocab_languages(vocab_body) if vocab_body
 
     [html, languages]
+  end
+
+  # The episode's reconciled sentence timing (P36-1), or nil.
+  def segment_timing(basename)
+    SegmentTiming.load(File.join(@episodes_dir, "#{basename}_timestamps.json"))
+  rescue TimestampPersister::CorruptSidecarError => e # skippable: the page renders untimed
+    log_warning("Timing skipped for #{basename}: #{e.class}")
+    nil
+  end
+
+  # The transcript HTML with each sentence the timing matches wrapped in
+  # <span data-t="START">, or nil when nothing matched or the wrapping would
+  # change anything in the HTML besides the spans themselves.
+  def timed_body_html(body, segments, untimed_html)
+    marked, starts = SegmentTiming.mark(body, segments)
+    return nil if starts.empty?
+
+    html = render_body_html(marked)
+    return nil unless SegmentTiming.strip(html) == untimed_html
+
+    SegmentTiming.expand(html, starts)
   end
 
   # Override: site links open in new tab

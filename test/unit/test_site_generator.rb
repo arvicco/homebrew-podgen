@@ -1436,6 +1436,147 @@ class TestSiteGenerator < Minitest::Test
     assert_includes css, ".episode-item + .episode-item { border-top: 1px solid var(--border); }"
   end
 
+  # --- timed transcript (P36-1) ---
+
+  TIMED_TRANSCRIPT = <<~MD
+    # Ep Title
+
+    A short description.
+
+    ## Transcript
+
+    The fox was very **curious** & kind. One day it left home.
+
+    "Where are you going?" asked the bird.
+
+    ## Vocabulary
+
+    - **curious** (B1 adj.) — wanting to know things
+  MD
+
+  # The content of the untimed page as the generator wrote it before P36-1.
+  UNTIMED_CONTENT = <<~HTML
+        <div class="back-row">
+      <a class="back-link" href="../index.html">&larr; All episodes</a>
+    \x20\x20
+    </div>
+    <div class="episode-header">
+      <div class="header-row">
+        <div class="header-text">
+          <h1>Ep Title</h1>
+          <div class="meta">January 15, 2026 &middot; <a class="vocab-link" href="#vocabulary">&#x1F4D6; Vocabulary</a><select class="speed-selector"></select></div>
+          <audio controls preload="metadata" src="../../episodes/mypod-2026-01-15.mp3"></audio>
+        </div>
+      </div>
+    </div>
+    <div class="transcript">
+      <p>The fox was very <a href="#vocab-curious" class="vocab-word">curious<span class="vocab-tip"><strong>curious</strong> <span class="pos">(B1 adj.)</span><span class="vocab-tip-def">wanting to know things</span></span></a> &amp; kind. One day it left home.</p>
+    <p>"Where are you going?" asked the bird.</p>
+    <div class="vocabulary" id="vocabulary">
+    <h2>Vocabulary</h2>
+    <dl>
+    <dt id="vocab-curious"><strong>curious</strong> <span class="pos">(B1 adj.)</span></dt>
+    <dd>wanting to know things</dd>
+    </dl>
+    </div>
+    </div>
+
+  HTML
+
+  def write_timed_episode(segments: nil, reconciled: true)
+    create_mp3("mypod-2026-01-15.mp3")
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_transcript.md"), TIMED_TRANSCRIPT)
+    return unless segments
+
+    data = {"version" => 1, "engine" => "groq", "intro_duration" => 2.5, "segments" => segments}
+    data["reconciled"] = true if reconciled
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_timestamps.json"), JSON.pretty_generate(data))
+  end
+
+  def timed_page
+    build_generator.generate
+    File.read(File.join(@podcast_dir, "site", "episodes", "mypod-2026-01-15.html"))
+  end
+
+  def page_content(page)
+    page[/<div class="container">\n(.*?)    <footer/m, 1]
+  end
+
+  def test_episode_page_without_timing_file_is_unchanged
+    write_timed_episode
+
+    page = timed_page
+
+    assert_equal UNTIMED_CONTENT, page_content(page)
+    assert_equal 1, page.scan("<script>").length
+  end
+
+  def test_episode_page_wraps_timed_segments_with_start_times
+    write_timed_episode(segments: [
+      {"start" => 2.5, "end" => 5.0, "text" => "The fox was very curious & kind."},
+      {"start" => 5.25, "end" => 7.0, "text" => "One day it left home."},
+      {"start" => 7.5, "end" => 9.0, "text" => "Something never written down."},
+      {"start" => 9.126, "end" => 11.0, "text" => "\"Where are you going?\" asked the bird."}
+    ])
+
+    page = timed_page
+
+    assert_includes page, '<p><span data-t="2.50">The fox was very <a href="#vocab-curious" class="vocab-word">curious<span class="vocab-tip">'
+    assert_includes page, '</a> &amp; kind.</span> <span data-t="5.25">One day it left home.</span></p>'
+    assert_includes page, '<p><span data-t="9.13">"Where are you going?" asked the bird.</span></p>'
+    refute_includes page, "7.50"
+    assert_includes page, '<dt id="vocab-curious"><strong>curious</strong>'
+    assert_equal 2, page.scan("<script>").length
+    assert_includes page, "audio.currentTime = "
+  end
+
+  def test_episode_page_unmatched_sentence_renders_as_today
+    write_timed_episode(segments: [
+      {"start" => 5.25, "end" => 7.0, "text" => "One day it left home."}
+    ])
+
+    page = timed_page
+
+    assert_includes page, '<p>The fox was very <a href="#vocab-curious" class="vocab-word">curious'
+    assert_includes page, '&amp; kind. <span data-t="5.25">One day it left home.</span></p>'
+    assert_includes page, '<p>"Where are you going?" asked the bird.</p>'
+  end
+
+  def test_episode_page_with_unreconciled_timing_is_unchanged
+    write_timed_episode(reconciled: false, segments: [
+      {"start" => 5.25, "end" => 7.0, "text" => "One day it left home."}
+    ])
+
+    assert_equal UNTIMED_CONTENT, page_content(timed_page)
+  end
+
+  def test_episode_page_with_corrupt_timing_is_unchanged
+    write_timed_episode
+    File.write(File.join(@episodes_dir, "mypod-2026-01-15_timestamps.json"), "{\"segm")
+
+    assert_equal UNTIMED_CONTENT, page_content(timed_page)
+  end
+
+  def timed_html(markdown, segments)
+    path = File.join(@episodes_dir, "test.md")
+    File.write(path, markdown)
+    build_generator.send(:parse_transcript_html, path, segments: segments).first
+  end
+
+  def test_parse_transcript_html_segment_over_paragraph_break_is_wrapped_in_each
+    html = timed_html("# T\n\n## Transcript\n\n\"Come in!\n\nNow,\" she said.\n",
+      [{start: 1.0, text: "Come in! Now, she said."}])
+
+    assert_equal "<p><span data-t=\"1.00\">\"Come in!</span></p>\n<p><span data-t=\"1.00\">Now,\" she said.</span></p>", html
+  end
+
+  def test_parse_transcript_html_segment_ending_inside_bold_word_is_not_wrapped
+    html = timed_html("# T\n\n## Transcript\n\nA **big house** stood.\n",
+      [{start: 1.0, text: "A big"}, {start: 2.0, text: "house stood."}])
+
+    assert_equal "<p>A big house stood.</p>", html
+  end
+
   private
 
   # Episodes 2026-01-01..12 (odd days carry a cover, day 3 has no duration,
