@@ -197,7 +197,7 @@ podgen move bajke 2026-05-16d 2026-05-18c                # explicit target suffi
 # Strict — any artifact at the target date is a conflict (no auto-shift).
 podgen move bajke '2026-05-16+' 2026-05-18
 
-# Scrap last episode (delete files + remove from history; its outro tail goes too,
+# Scrap last episode (delete files + remove from history; its outro tail and engine record go too,
 # the site is regenerated without its page, and the ids of its uploaded copies,
 # which stay online, are printed before they leave uploads.yml; the listening-archive
 # pair of a cut source is kept and named; the vocabulary cache keeps its glosses
@@ -374,7 +374,7 @@ Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` (10–15 min, ~10–14
 6. Annotate vocabulary (`## Vocabulary`), write word timestamps and `.srt` subtitles, render the `.mp4` for YouTube, and resolve the episode cover
 7. Optionally upload to LingQ (`--lingq`) and YouTube (`--youtube`)
 
-Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` + `<name>-YYYY-MM-DD_transcript.md`, `_timestamps.json`, `.srt`, `.mp4` and the cover. Each engine's raw text, its model id and any engine error are kept in `output/<podcast>/engine_transcripts/<name>-YYYY-MM-DD.json` (outside `episodes/`: never in the feed, the site or the R2 sync; included in `podgen backup`); the YouTube step's re-transcription for subtitles adds its engine to the same file
+Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` + `<name>-YYYY-MM-DD_transcript.md`, `_timestamps.json`, `.srt`, `.mp4` and the cover. Each engine's raw text, its model id and any engine error are kept in `output/<podcast>/engine_transcripts/<name>-YYYY-MM-DD.json` (outside `episodes/`: never in the feed, the site or the R2 sync; included in `podgen backup`; removed by `scrap`, renamed by `move`); the YouTube step's re-transcription for subtitles adds its engine to the same file
 
 ## Creating a Podcast
 

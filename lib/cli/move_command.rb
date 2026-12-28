@@ -13,6 +13,7 @@ require_relative File.join(root, "lib", "episode_history")
 require_relative File.join(root, "lib", "yaml_loader")
 require_relative File.join(root, "lib", "episode_naming")
 require_relative File.join(root, "lib", "upload_tracker")
+require_relative File.join(root, "lib", "transcription", "engine_transcripts")
 
 module PodgenCLI
   # Move an episode (or a whole day of episodes) to a different date,
@@ -196,8 +197,10 @@ module PodgenCLI
       completed_pairs = []
       pairs.each do |from_base, to_base|
         renamed_in_pair = []
+        # The engine record sits outside episodes/ and moves with it (P35-4).
+        engine_record = [Transcription::EngineTranscripts.path(config.episodes_dir, from_base)].select { File.exist?(it) }
         begin
-          artifacts_per_base[from_base].each do |old_path|
+          (artifacts_per_base[from_base] + engine_record).each do |old_path|
             new_filename = File.basename(old_path).sub(/\A#{Regexp.escape(from_base)}/, to_base)
             new_path = File.join(File.dirname(old_path), new_filename)
             File.rename(old_path, new_path)

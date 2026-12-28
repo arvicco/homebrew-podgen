@@ -29,6 +29,20 @@ class TestMoveCommand < Minitest::Test
     assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-20_timestamps.json"))
   end
 
+  # P35-4: the engine record (outside episodes/) is renamed with its episode.
+  def test_single_renames_the_engine_record_with_the_episode
+    write_episode("mypod-2026-05-16")
+    dir = File.join(File.dirname(@config.episodes_dir), "engine_transcripts")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "mypod-2026-05-16.json"), "{\"engines\":{}}")
+    File.write(File.join(dir, "mypod-2026-05-17.json"), "{}")
+
+    stub_rss { run_move("mypod", "2026-05-16", "2026-05-20") }
+
+    assert_equal %w[mypod-2026-05-17.json mypod-2026-05-20.json], Dir.children(dir).sort
+    assert_equal "{\"engines\":{}}", File.read(File.join(dir, "mypod-2026-05-20.json"))
+  end
+
   # P29-3: a moved episode's old guid may be held by subscribers; the
   # vacated day's next episode takes the next letter, also after the feed
   # was regenerated without it.

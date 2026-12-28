@@ -306,18 +306,26 @@ class TestScrapCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
-  # P34-1: the engine record is a measurement record of the source, kept like
-  # the archive pair and named.
-  def test_run_keeps_the_engine_record_and_says_so
+  # P35-4: the engine record goes with the episode (a later episode on the
+  # freed base name must not inherit it), listed with the files removed.
+  def test_run_removes_the_engine_record_and_lists_it
     _config, root = scrap_fixture
-    FileUtils.mkdir_p(File.join(root, "engine_transcripts"))
-    File.write(File.join(root, "engine_transcripts", "scrappod-2026-03-15.json"), "{}")
+    dir = File.join(root, "engine_transcripts")
+    FileUtils.mkdir_p(dir)
+    %w[scrappod-2026-03-15.json scrappod-2026-03-10.json].each { File.write(File.join(dir, it), "{}") }
+
+    code, out, = run_scrap(options: {dry_run: true})
+    assert_equal 0, code
+    assert_includes out, "  engine_transcripts/scrappod-2026-03-15.json"
+    assert_includes out, "[dry-run] Would remove 2 file(s)"
 
     code, out, = run_scrap
 
     assert_equal 0, code
-    assert_equal ["scrappod-2026-03-15.json"], Dir.children(File.join(root, "engine_transcripts"))
-    assert_includes out, "Kept (each engine's transcript of this source): engine_transcripts/scrappod-2026-03-15.json"
+    assert_equal ["scrappod-2026-03-10.json"], Dir.children(dir)
+    assert_includes out, "  engine_transcripts/scrappod-2026-03-15.json"
+    refute_includes out, "Kept (each engine"
+    assert_includes out, "Scrapped 2 file(s)"
   ensure
     ENV.delete("PODGEN_ROOT")
   end
