@@ -149,7 +149,7 @@ class TestYouTubeDownloader < Minitest::Test
     Dir.mktmpdir("podgen_stuck_ytdlp") do |dir|
       pids = File.join(dir, "pids")
       script = File.join(dir, "yt-dlp")
-      File.write(script, "#!/bin/sh\necho $$ >> \"#{pids}\"\nsleep 3 &\necho $! >> \"#{pids}\"\nwait\n")
+      File.write(script, "#!/bin/sh\necho $$ >> \"#{pids}\"\nsleep 6 &\necho $! >> \"#{pids}\"\nwait\n")
       File.chmod(0o755, script)
       saved = ENV["PATH"]
       ENV["PATH"] = "#{dir}:#{saved}"
@@ -161,8 +161,8 @@ class TestYouTubeDownloader < Minitest::Test
 
   def bounded_downloader
     dl = build_downloader
-    dl.instance_variable_set(:@query_timeout, 0.3)
-    dl.instance_variable_set(:@download_timeout, 0.3)
+    dl.instance_variable_set(:@query_timeout, 1.0)
+    dl.instance_variable_set(:@download_timeout, 1.0)
     dl
   end
 
@@ -184,7 +184,7 @@ class TestYouTubeDownloader < Minitest::Test
     with_stuck_yt_dlp do |pids|
       err = assert_raises(YouTubeDownloader::TimedOut) { bounded_downloader.fetch_metadata("https://youtu.be/a") }
       assert_kind_of RuntimeError, err
-      assert_match(/0\.3s/, err.message)
+      assert_match(/1\.0s/, err.message)
       assert_all_gone(pids.call)
     end
   end
