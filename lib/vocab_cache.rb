@@ -47,13 +47,16 @@ class VocabCache
 
   # Merges the given languages into the lemma's entry; first_seen and the
   # language-independent fields are kept once set. A different part of
-  # speech replaces the entry.
+  # speech replaces the entry, except a hand-edited one: that entry and its
+  # marker stay, and only languages it lacks are added.
   def store(lemma, pos: nil, translations: {}, definitions: {}, pronunciation: nil, similar_translations: nil, first_seen: nil)
-    @data.delete(key(lemma)) if pos_conflict?(@data[key(lemma)], pos)
+    hand_edited = hand_edited?(@data[key(lemma)])
+    @data.delete(key(lemma)) if !hand_edited && pos_conflict?(@data[key(lemma)], pos)
     entry = slot(lemma)
     entry["pos"] ||= normalize_pos(pos)
-    entry["translations"].merge!(stringify(translations))
-    entry["definitions"].merge!(stringify(definitions))
+    keep = ->(_lang, old, new) { hand_edited ? old : new }
+    entry["translations"].merge!(stringify(translations), &keep)
+    entry["definitions"].merge!(stringify(definitions), &keep)
     entry["pronunciation"] ||= pronunciation
     entry["similar_translations"] ||= similar_translations && stringify(similar_translations)
     entry["first_seen"] ||= first_seen
@@ -93,7 +96,7 @@ class VocabCache
   def clear_machine_entries!(date:)
     copy = File.join(File.dirname(@path), "#{File.basename(@path, ".yml")}-#{date}.yml")
     copy_written = File.exist?(@path) && !File.exist?(copy)
-    FileUtils.cp(@path, copy) if copy_written
+    write_copy(copy) if copy_written
     total = @data.size
     @data.select! { |_lemma, entry| entry.is_a?(Hash) && entry["source"] == HAND_EDITED }
     @dirty = true if @data.size < total
@@ -127,6 +130,20 @@ class VocabCache
       "translations" => {}, "definitions" => {}, "pronunciation" => nil,
       "similar_translations" => nil, "first_seen" => nil
     }
+  end
+
+  # The dated name appears only once the copy is complete (temp file in the
+  # same directory, then rename): a cut-off copy never passes for the backup.
+  def write_copy(copy)
+    tmp = "#{copy}.tmp.#{Process.pid}"
+    FileUtils.cp(@path, tmp)
+    File.rename(tmp, copy)
+  ensure
+    FileUtils.rm_f(tmp)
+  end
+
+  def hand_edited?(entry)
+    entry.is_a?(Hash) && entry["source"] == HAND_EDITED
   end
 
   def pos_conflict?(entry, pos)
