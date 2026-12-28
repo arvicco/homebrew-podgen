@@ -362,6 +362,56 @@ class TestPostPipelineUploads < Minitest::Test
     assert_empty uploads.warnings
   end
 
+  # P37-5: an untracked upload is not logged as recorded; the warning
+  # carries the video id.
+  def test_upload_to_youtube_untracked_upload_warns_with_the_id_and_logs_no_record
+    base = "ep-2026-03-10"
+    uploads = build_uploads_with_youtube
+    error = begin
+      raise Errno::EACCES, "ledger"
+    rescue
+      begin
+        raise UploadTracker::UntrackedUpload.new(:youtube, base, "vid_u")
+      rescue => e
+        e
+      end
+    end
+    fake = Object.new
+    fake.define_singleton_method(:upload_episode) do |*, **|
+      YouTubePublisher::EpisodeResult.new(status: :untracked_upload, base: base, video_id: "vid_u", attempted: true,
+        exception: error, error: {type: :untracked_upload, base: base, video_id: "vid_u", message: error.message})
+    end
+
+    YouTubePublisher.stub(:new, ->(**) { fake }) do
+      uploads.upload_to_youtube(episode: {title: "T", description: "D"}, base_name: base,
+        output_path: File.join(@episodes_dir, "#{base}.mp3"))
+    end
+
+    refute(@logger.messages.any? { |m| m.start_with?("Recorded YouTube upload") }, @logger.messages.inspect)
+    assert_equal 1, uploads.warnings.size
+    assert_includes uploads.warnings.first, "vid_u"
+  end
+
+  def test_lingq_record_failure_after_upload_warns_with_the_lesson_id
+    uploads = build_uploads
+    agent = Object.new
+    agent.define_singleton_method(:upload) { |**_| 5150 }
+    tracker = Object.new
+    tracker.define_singleton_method(:verify!) { nil }
+    tracker.define_singleton_method(:record) { |*_| raise Errno::EACCES, "uploads.yml" }
+
+    LingQAgent.stub(:new, ->(**_) { agent }) do
+      UploadTracker.stub(:for_config, ->(_) { tracker }) do
+        uploads.upload_to_lingq(episode: {title: "T"}, transcript: "x",
+          audio_path: "/tmp/a.mp3", base_name: "ep-2026-03-10")
+      end
+    end
+
+    assert_equal 1, uploads.warnings.size
+    assert_includes uploads.warnings.first, "5150"
+    assert_includes uploads.warnings.first, "UntrackedUpload"
+  end
+
   private
 
   def build_uploads(lingq_enabled: true, youtube_enabled: false, dry_run: false)

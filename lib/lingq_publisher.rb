@@ -120,7 +120,9 @@ class LingQPublisher
           original_url: site_url
         )
 
-        tracker.record(:lingq, collection, ep[:base_name], lesson_id)
+        UploadTracker::UntrackedUpload.guard(:lingq, ep[:base_name], lesson_id) do
+          tracker.record(:lingq, collection, ep[:base_name], lesson_id)
+        end
         uploaded += 1
         puts "  ✓ #{ep[:base_name]} → lesson #{lesson_id}" unless quiet?
       rescue LingQAgent::LessonExists => e # tracking success only when the lesson is this episode's (same title); another episode's lesson is a counted failure, never recorded
@@ -132,6 +134,10 @@ class LingQPublisher
           $stderr.puts "  ✗ #{ep[:base_name]} failed: #{message}"
           errors << { type: :upload, base: ep[:base_name], message: message }
         end
+      rescue UploadTracker::UntrackedUpload => e # stops the run (P37-5): the next one would upload this lesson again
+        $stderr.puts "  ✗ #{ep[:base_name]}: #{e.message}"
+        errors << { type: :untracked_upload, base: ep[:base_name], lesson_id: e.upload_id, message: e.message }
+        break
       rescue => e # skippable per-episode: remaining episodes still upload; tracker retries this one
         $stderr.puts "  ✗ #{ep[:base_name]} failed: #{e.class}: #{e.message}"
         errors << { type: :upload, base: ep[:base_name], message: e.message }

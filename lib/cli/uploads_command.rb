@@ -142,6 +142,9 @@ module PodgenCLI
           $stderr.puts "uploads: #{pod} LingQ upload FAILED (#{lingq.errors.length} error(s))" # read by podgen status (P34-8)
           failures << { pod: pod, phase: :lingq, errors: lingq.errors }
         end
+        # P37-5: a live lesson the ledger lacks stops the show: its YouTube
+        # record would meet the same failing ledger write.
+        next if lingq.errors.any? { |e| e[:type] == :untracked_upload }
 
         surviving_pods << pod
       end
@@ -159,16 +162,17 @@ module PodgenCLI
       # Rate limit is expected/daily, not a failure.
       # Any other failure (R2, LingQ non-:not_configured, YouTube not
       # authorized) → exit 1.
-      failures.empty? && tick.not_authorized.nil? ? 0 : 1
+      failures.empty? && tick.not_authorized.nil? && tick.untracked.empty? ? 0 : 1
     end
 
-    Tick = Struct.new(:per_pod, :rate_limited, :not_authorized, keyword_init: true)
+    Tick = Struct.new(:per_pod, :rate_limited, :not_authorized, :untracked, keyword_init: true)
 
     def run_priority(pods)
       remaining = @max
       per_pod = Hash.new { |h, k| h[k] = { uploaded: 0, errors: 0 } }
       rate_limited = false
       not_authorized = nil
+      untracked = []
 
       pods.each do |pod|
         break if remaining == 0
@@ -178,6 +182,7 @@ module PodgenCLI
         per_pod[pod][:uploaded] += result.uploaded
         per_pod[pod][:errors] += counted_errors(result)
         remaining -= result.uploaded if remaining
+        untracked.concat(untracked_uploads(pod, result))
 
         if (not_authorized = not_authorized_message(result))
           break
@@ -188,7 +193,7 @@ module PodgenCLI
         end
       end
 
-      Tick.new(per_pod: per_pod, rate_limited: rate_limited, not_authorized: not_authorized)
+      Tick.new(per_pod: per_pod, rate_limited: rate_limited, not_authorized: not_authorized, untracked: untracked)
     end
 
     def run_round_robin(pods)
@@ -198,6 +203,7 @@ module PodgenCLI
       drained = {}
       owed_tried = {} # pod => true once its owed captions/playlist steps were tried this tick
       not_authorized = nil
+      untracked = []
       last_failure = {} # pod => [label, message] of the previous round's failure (P3-3)
       # Runaway guard: every round that continues uploaded >= 1 item, so more
       # rounds than the initial pending total can only mean a drifting count.
@@ -234,6 +240,14 @@ module PodgenCLI
               throw :stop
             end
 
+            # P37-5: a live video the ledger lacks: another round would
+            # upload the same episode again.
+            unless (live = untracked_uploads(pod, result)).empty?
+              untracked.concat(live)
+              drained[pod] = true
+              next
+            end
+
             permanent_skip_only = result.uploaded == 0 &&
                                   result.errors.any? &&
                                   result.errors.all? { |e| e[:type] == :missing_cover }
@@ -259,7 +273,7 @@ module PodgenCLI
         end
       end
 
-      Tick.new(per_pod: per_pod, rate_limited: rate_limited, not_authorized: not_authorized)
+      Tick.new(per_pod: per_pod, rate_limited: rate_limited, not_authorized: not_authorized, untracked: untracked)
     end
 
     # Q-77: the message of a :not_authorized error, logged once; nil
@@ -270,6 +284,11 @@ module PodgenCLI
 
       @log.call "uploads: YouTube not authorized — skipping the YouTube phase for the remaining pods (#{error[:message]})"
       error[:message]
+    end
+
+    # P37-5: [pod, error] of each upload that is live but not recorded.
+    def untracked_uploads(pod, result)
+      result.errors.select { |e| e[:type] == :untracked_upload }.map { |e| [pod, e] }
     end
 
     # Errors for the per-pod summary. The quota stop is reported by the
@@ -411,6 +430,7 @@ module PodgenCLI
       total = tick.per_pod.values.sum { |v| v[:uploaded] }
       puts "uploads: total YT uploaded #{total}#{tick.rate_limited ? ' — STOPPED on YouTube rate limit' : ''}"
       puts "uploads: YouTube NOT AUTHORIZED — #{tick.not_authorized}" if tick.not_authorized
+      tick.untracked.each { |pod, e| puts "uploads: #{pod} untracked_upload: video #{e[:video_id]} (#{e[:message]})" }
       puts "uploads: #{@warnings.length} warning(s): #{@warnings.join('; ')}" unless @warnings.empty?
       unless failures.empty?
         puts "uploads: #{failures.length} pod(s) had non-YT failures:"

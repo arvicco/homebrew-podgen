@@ -917,6 +917,68 @@ class TestUploadsCommand < Minitest::Test
     end
   end
 
+  # ── P37-5: an untracked upload stops the show and fails the batch ──
+
+  def untracked_result(id)
+    YTResult.new(uploaded: 0, attempted: 1, rate_limited: false,
+      errors: [{ type: :untracked_upload, base: "pod_a-2026-01-16", video_id: id,
+                 message: "youtube upload #{id} of pod_a-2026-01-16 is live but not recorded" }])
+  end
+
+  def test_round_robin_untracked_upload_stops_the_pod_and_names_the_id
+    calls = []
+    untracked = untracked_result("vid_u")
+    ok = ok_yt_result
+    cmd = stub_cmd(["--mode", "round-robin", "pod_a,pod_b"])
+    cmd.define_singleton_method(:run_r2_for) { |_| R2Result.new(synced: true, tweets_posted: 0, errors: []) }
+    cmd.define_singleton_method(:run_lingq_for) { |_| LQResult.new(uploaded: 0, attempted: 0, errors: []) }
+    pending = { "pod_a" => 3, "pod_b" => 2 }
+    cmd.define_singleton_method(:pending_count_for) { |pod| pending[pod] }
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      calls << pod
+      next untracked if pod == "pod_a"
+
+      pending[pod] -= 1
+      ok
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_equal %w[pod_a pod_b pod_b], calls, "pod_a is not tried again after an untracked upload"
+    assert_includes out, "untracked_upload"
+    assert_includes out, "vid_u"
+    assert_equal 1, @code
+  end
+
+  def test_priority_untracked_upload_fails_the_batch_and_names_the_id
+    cmd = wire_cmd(["pod_a"], r2: ok_r2_result, lingq: nil, yt: untracked_result("vid_u"))
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes out, "untracked_upload"
+    assert_includes out, "vid_u"
+    assert_equal 1, @code
+  end
+
+  def test_lingq_untracked_upload_is_reported_with_the_lesson_id
+    lq = LQResult.new(uploaded: 0, attempted: 1,
+      errors: [{ type: :untracked_upload, base: "pod_a-2026-01-16", lesson_id: 77,
+                 message: "lingq upload 77 of pod_a-2026-01-16 is live but not recorded" }])
+    yt_calls = []
+    cmd = wire_cmd(["pod_a"], r2: ok_r2_result, lingq: lq, yt: ok_yt_result)
+    cmd.singleton_class.send(:remove_method, :run_yt_for)
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      yt_calls << pod
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes out, "lingq upload 77"
+    assert_empty yt_calls, "the show's YouTube uploads stop too: the same ledger write would fail"
+    assert_equal 1, @code
+  end
+
   private
 
   # Round-robin harness: each yt call uploads 1 and decrements pending.

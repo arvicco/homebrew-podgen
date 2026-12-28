@@ -995,6 +995,53 @@ class TestYouTubePublisher < Minitest::Test
     refute_includes err, "subtitle reconciliation failed"
   end
 
+  # P37-5: the ledger write after a live upload fails (here: the file is
+  # corrupted while the video goes up). The video id is reported as an
+  # untracked upload and no further episode goes up in this run.
+  def test_record_failure_after_upload_reports_untracked_video_id
+    seed_ep("ep-2026-01-15")
+    seed_ep("ep-2026-01-16")
+    ledger = @uploads_path
+    uploader = stub_uploader do |u|
+      u.upload_video_with do |*, **|
+        File.write(ledger, "- not a hash\n")
+        "vid_live"
+      end
+    end
+
+    result = nil
+    _out, err = capture_io { result = build_publisher(config: stub_config(youtube_enabled: true), uploader: uploader).run }
+
+    assert_equal 1, uploader.uploads.length, "no further upload after an untracked one"
+    assert_equal 1, result.errors.length
+    error = result.errors.first
+    assert_equal :untracked_upload, error[:type]
+    assert_equal "vid_live", error[:video_id]
+    assert_equal "ep-2026-01-15", error[:base]
+    assert_includes error[:message], "vid_live"
+    assert_includes err, "vid_live"
+  end
+
+  def test_upload_episode_record_failure_returns_untracked_upload_with_the_id
+    seed_ep("ep-2026-01-15")
+    ledger = @uploads_path
+    uploader = stub_uploader do |u|
+      u.upload_video_with do |*, **|
+        File.write(ledger, "- not a hash\n")
+        "vid_live"
+      end
+    end
+
+    result = nil
+    capture_io { result = build_publisher(config: stub_config(youtube_enabled: true), uploader: uploader).upload_episode(ep_hash("ep-2026-01-15")) }
+
+    assert_equal :untracked_upload, result.status
+    assert_equal "vid_live", result.video_id
+    assert_kind_of UploadTracker::UntrackedUpload, result.exception
+    assert_equal "vid_live", result.exception.upload_id
+    assert_includes result.exception.message, "vid_live"
+  end
+
   private
 
   def ep_hash(base)

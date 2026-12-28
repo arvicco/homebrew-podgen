@@ -21,6 +21,30 @@ require_relative "yaml_loader"
 class UploadTracker
   PENDING_SUFFIX = "_pending"
 
+  # P37-5: the ledger write after a live upload failed. The upload is on
+  # the platform but not in the ledger, so the next run would upload it
+  # again: callers report the id and stop uploading. The write error is
+  # the cause.
+  class UntrackedUpload < StandardError
+    attr_reader :platform, :base_name, :upload_id
+
+    def initialize(platform, base_name, upload_id, write_error = $!)
+      @platform = platform
+      @base_name = base_name
+      @upload_id = upload_id
+      detail = write_error ? " (#{write_error.class}: #{write_error.message})" : ""
+      super("#{platform} upload #{upload_id} of #{base_name} is live but not recorded in the uploads ledger#{detail}")
+    end
+
+    # Runs the ledger write for an upload that is already live; any error
+    # it raises becomes an UntrackedUpload carrying the id.
+    def self.guard(platform, base_name, upload_id)
+      yield
+    rescue => e # fatal: re-raised typed; the caller reports the live id and stops
+      raise new(platform, base_name, upload_id, e), cause: e
+    end
+  end
+
   def initialize(path)
     @path = path
   end
