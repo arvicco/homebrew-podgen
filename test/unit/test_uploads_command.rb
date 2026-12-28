@@ -819,6 +819,104 @@ class TestUploadsCommand < Minitest::Test
     end
   end
 
+  # ── P37-5: a show whose production run is active is skipped ──
+
+  # Holds output/<pod>/<name> in a forked child (an in-process flock does
+  # not contend); yields, then releases.
+  def with_pod_lock_held(pod, name)
+    holder = start_pod_lock_holder(pod, name)
+    yield
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
+  # The holder's pid, once its lock is taken.
+  def start_pod_lock_holder(pod, name)
+    path = File.join(@tmpdir, "output", pod, name)
+    FileUtils.mkdir_p(File.dirname(path))
+    reader, writer = IO.pipe
+    pid = fork do
+      reader.close
+      File.open(path, File::RDWR | File::CREAT, 0o644).flock(File::LOCK_EX)
+      writer.write("1")
+      writer.close
+      sleep 30
+    end
+    writer.close
+    reader.read(1)
+    pid
+  end
+
+  def recording_cmd(args, calls)
+    cmd = stub_cmd(args)
+    cmd.define_singleton_method(:run_r2_for) do |pod, **|
+      calls << [:r2, pod]
+      R2Result.new(synced: true, tweets_posted: 0, errors: [])
+    end
+    cmd.define_singleton_method(:run_lingq_for) do |pod|
+      calls << [:lingq, pod]
+      LQResult.new(uploaded: 0, attempted: 0, errors: [])
+    end
+    cmd.define_singleton_method(:pending_count_for) { |_| 1 }
+    cmd.define_singleton_method(:run_yt_for) { |pod, max:, **|
+      calls << [:yt, pod]
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    }
+    cmd
+  end
+
+  def test_batch_skips_pod_whose_run_lock_is_held
+    calls = []
+    cmd = recording_cmd(["pod_a,pod_b"], calls)
+
+    out = nil
+    with_pod_lock_held("pod_a", "run.lock") { out, _err = capture_io { @code = cmd.run } }
+
+    assert_equal [[:r2, "pod_b"], [:lingq, "pod_b"], [:yt, "pod_b"]], calls, "nothing runs for pod_a"
+    assert_includes out, "uploads: pod_a skipped: production run active"
+    assert_equal 0, @code, "a skipped show is not a failed batch"
+  end
+
+  def test_batch_skips_pod_whose_scheduled_job_lock_is_held
+    calls = []
+    cmd = recording_cmd(["pod_a"], calls)
+
+    out = nil
+    with_pod_lock_held("pod_a", ProductionRun::JOB_LOCK) { out, _err = capture_io { @code = cmd.run } }
+
+    assert_empty calls
+    assert_includes out, "uploads: pod_a skipped: production run active"
+  end
+
+  def test_batch_skips_youtube_for_pod_whose_run_started_after_its_first_phase
+    calls = []
+    cmd = recording_cmd(["pod_a,pod_b"], calls)
+    holder = nil
+    start = method(:start_pod_lock_holder)
+    # pod_a's generate starts while pod_b's LingQ step runs.
+    cmd.singleton_class.send(:remove_method, :run_lingq_for)
+    cmd.define_singleton_method(:run_lingq_for) do |pod|
+      calls << [:lingq, pod]
+      holder = start.call("pod_a", "run.lock") if pod == "pod_b"
+      LQResult.new(uploaded: 0, attempted: 0, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes calls, [:r2, "pod_a"]
+    refute_includes calls, [:yt, "pod_a"]
+    assert_includes calls, [:yt, "pod_b"]
+    assert_includes out, "uploads: pod_a skipped: production run active"
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
   private
 
   # Round-robin harness: each yt call uploads 1 and decrements pending.

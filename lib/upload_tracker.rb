@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require_relative "atomic_writer"
 require_relative "yaml_loader"
 
@@ -79,13 +80,15 @@ class UploadTracker
 
   # Record a new upload.
   def record(platform, group, base_name, upload_id)
-    tracking = load(strict: true)
-    platform_key = platform.to_s
-    group_key = group.to_s
-    tracking[platform_key] ||= {}
-    tracking[platform_key][group_key] ||= {}
-    tracking[platform_key][group_key][base_name] = upload_id
-    save(tracking)
+    with_write_lock do
+      tracking = load(strict: true)
+      platform_key = platform.to_s
+      group_key = group.to_s
+      tracking[platform_key] ||= {}
+      tracking[platform_key][group_key] ||= {}
+      tracking[platform_key][group_key][base_name] = upload_id
+      save(tracking)
+    end
   end
 
   # Record the post-upload steps still owed for a tracked upload (e.g.
@@ -93,20 +96,22 @@ class UploadTracker
   # only when something changes, so a clean upload never touches the file
   # twice.
   def mark_pending(platform, group, base_name, steps)
-    tracking = load(strict: true)
-    key = "#{platform}#{PENDING_SUFFIX}"
-    groups = tracking[key] ||= {}
-    entries = groups[group.to_s] ||= {}
-    return if entries[base_name] == (steps.empty? ? nil : steps)
+    with_write_lock do
+      tracking = load(strict: true)
+      key = "#{platform}#{PENDING_SUFFIX}"
+      groups = tracking[key] ||= {}
+      entries = groups[group.to_s] ||= {}
+      return if entries[base_name] == (steps.empty? ? nil : steps)
 
-    if steps.empty?
-      entries.delete(base_name)
-    else
-      entries[base_name] = steps
+      if steps.empty?
+        entries.delete(base_name)
+      else
+        entries[base_name] = steps
+      end
+      groups.delete(group.to_s) if entries.empty?
+      tracking.delete(key) if groups.empty?
+      save(tracking)
     end
-    groups.delete(group.to_s) if entries.empty?
-    tracking.delete(key) if groups.empty?
-    save(tracking)
   end
 
   # Steps still owed per basename: { basename → [step, ...] }. A file
@@ -121,41 +126,45 @@ class UploadTracker
   # Returns true if anything was removed. A group (and then a platform) that
   # this removal empties is dropped; one that was empty before stays.
   def remove(base_name)
-    tracking = load(strict: true)
-    changed = false
-    emptied_platforms = tracking.select do |_platform, groups|
-      next false unless groups.is_a?(Hash)
-      emptied = groups.select do |_group, entries|
-        next false unless entries.is_a?(Hash) && entries.key?(base_name)
-        entries.delete(base_name)
-        changed = true
-        entries.empty?
+    with_write_lock do
+      tracking = load(strict: true)
+      changed = false
+      emptied_platforms = tracking.select do |_platform, groups|
+        next false unless groups.is_a?(Hash)
+        emptied = groups.select do |_group, entries|
+          next false unless entries.is_a?(Hash) && entries.key?(base_name)
+          entries.delete(base_name)
+          changed = true
+          entries.empty?
+        end
+        emptied.each_key { groups.delete(it) }
+        !emptied.empty? && groups.empty?
       end
-      emptied.each_key { groups.delete(it) }
-      !emptied.empty? && groups.empty?
+      emptied_platforms.each_key { tracking.delete(it) }
+      prune_empty_pending(tracking)
+      save(tracking) if changed
+      changed
     end
-    emptied_platforms.each_key { tracking.delete(it) }
-    prune_empty_pending(tracking)
-    save(tracking) if changed
-    changed
   end
 
   # Rename all entries from old_base_name to new_base_name across all platforms
   # and groups. Used by `podgen move`. Returns true if anything was renamed.
   def rename(old_base_name, new_base_name)
-    tracking = load(strict: true)
-    changed = false
-    tracking.each_value do |groups|
-      next unless groups.is_a?(Hash)
-      groups.each_value do |entries|
-        next unless entries.is_a?(Hash) && entries.key?(old_base_name)
-        entries[new_base_name] = entries.delete(old_base_name)
-        changed = true
+    with_write_lock do
+      tracking = load(strict: true)
+      changed = false
+      tracking.each_value do |groups|
+        next unless groups.is_a?(Hash)
+        groups.each_value do |entries|
+          next unless entries.is_a?(Hash) && entries.key?(old_base_name)
+          entries[new_base_name] = entries.delete(old_base_name)
+          changed = true
+        end
       end
+      prune_empty_pending(tracking)
+      save(tracking) if changed
+      changed
     end
-    prune_empty_pending(tracking)
-    save(tracking) if changed
-    changed
   end
 
   # Check if a basename is already tracked for a platform/group.
@@ -183,6 +192,18 @@ class UploadTracker
   end
 
   private
+
+  # P37-5: load → modify → save under an exclusive flock on a sidecar file,
+  # so a generate and the batch writing at once cannot drop each other's
+  # rows. save replaces the ledger by rename, so the ledger itself cannot
+  # carry the lock; its bytes are unchanged.
+  def with_write_lock
+    FileUtils.mkdir_p(File.dirname(@path))
+    File.open("#{@path}.lock", File::RDWR | File::CREAT, 0o644) do |lock|
+      lock.flock(File::LOCK_EX)
+      yield
+    end
+  end
 
   # A *_pending key goes once nothing is owed (as mark_pending leaves it):
   # drop emptied groups, then the key itself.

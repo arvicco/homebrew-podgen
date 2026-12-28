@@ -112,6 +112,8 @@ module PodgenCLI
 
       pods.each do |pod|
         puts "─── #{pod} ───"
+        next if skip_running_pod?(pod)
+
         if (refusal = missing_ledger_refusal(pod))
           # The file sync never reads the ledger (the R2 refusals and
           # --max-delete still guard the bucket); every step that reads it
@@ -144,7 +146,9 @@ module PodgenCLI
         surviving_pods << pod
       end
 
-      # Phase 2: YouTube batch across surviving pods.
+      # Phase 2: YouTube batch across surviving pods. A generate started
+      # since the pod's phase 1 also skips it (P37-5).
+      surviving_pods.reject! { |pod| skip_running_pod?(pod) }
       tick = case @mode
              when :priority    then run_priority(surviving_pods)
              when :round_robin then run_round_robin(surviving_pods)
@@ -281,6 +285,20 @@ module PodgenCLI
 
       error = result.errors.first
       [(error[:error_class] || error[:type]).to_s, error[:message]]
+    end
+
+    # P37-5: a show whose generate holds output/<pod>/run.lock (or whose
+    # scheduled job holds job.lock, probed first so a held one answers
+    # without touching run.lock) is left alone this tick: its run uploads
+    # and writes the ledger itself. Not a failure; the next tick picks it up.
+    def skip_running_pod?(pod)
+      show_dir = File.join(PodcastConfig.root, "output", pod)
+      running = ProductionRun.locked?(File.join(show_dir, ProductionRun::JOB_LOCK)) ||
+                ProductionRun.locked?(File.join(show_dir, "run.lock"))
+      return false unless running
+
+      puts "uploads: #{pod} skipped: production run active"
+      true
     end
 
     def parse_pods(arg)
