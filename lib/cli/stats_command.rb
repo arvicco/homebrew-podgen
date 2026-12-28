@@ -70,8 +70,10 @@ module PodgenCLI
     end
 
     def run
-      # P34-10, P35-4: an unknown name exits 2 in every mode, no backtrace.
-      if @podcast_name && (code = require_podcast!("stats"))
+      # P34-10, P35-4: an unknown name exits 2 in every mode that reads local
+      # data, no backtrace; --downloads asks the analytics service by name.
+      downloads_only = @downloads && !(@trim_replay || @vocab_health || @words)
+      if @podcast_name && !downloads_only && (code = require_podcast!("stats"))
         return code
       end
 
