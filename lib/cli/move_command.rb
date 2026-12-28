@@ -134,11 +134,17 @@ module PodgenCLI
           $stderr.puts "Error: target '#{candidate}' already exists. Scrap it first or pick another suffix."
           return nil
         end
+        if File.exist?(engine_record_path(config, candidate))
+          $stderr.puts "Error: target '#{candidate}' already has an engine record (#{engine_record_path(config, candidate)}). " \
+            "Remove it first or pick another suffix."
+          return nil
+        end
         return candidate
       end
 
       SUFFIXES.each do |s|
         candidate = EpisodeNaming.basename_for(podcast, to_date_str, s)
+        next if File.exist?(engine_record_path(config, candidate))
         return candidate if EpisodeArtifacts.for_basename(config.episodes_dir, candidate).empty?
       end
       $stderr.puts "Error: target date #{to_date_str} has no free suffix slots (a..z all taken)"
@@ -173,6 +179,14 @@ module PodgenCLI
       pairs = source_bases.map do |from_base|
         suffix = from_base.sub(/\A#{Regexp.escape(config.name)}-#{Regexp.escape(from_date_str)}/, "")
         [from_base, "#{config.name}-#{to_date_str}#{suffix}"]
+      end
+
+      # An engine record at a target base belongs to another episode (P35-4).
+      held = pairs.map(&:last).select { File.exist?(engine_record_path(config, it)) }
+      if held.any?
+        $stderr.puts "Error: target date #{to_date_str} already has engine records: #{held.join(', ')}"
+        $stderr.puts "Remove them first or pick a different target date."
+        return 1
       end
 
       artifacts_per_base = pairs.to_h { |from_base, _| [from_base, EpisodeArtifacts.for_basename(config.episodes_dir, from_base)] }
@@ -262,6 +276,10 @@ module PodgenCLI
         .reject { |f| EpisodeNaming.language_suffix(File.basename(f, ".mp3")) }
         .map { |f| File.basename(f, ".mp3") }
         .sort
+    end
+
+    def engine_record_path(config, base)
+      Transcription::EngineTranscripts.path(config.episodes_dir, base)
     end
 
     def base_for(config, date, suffix)
