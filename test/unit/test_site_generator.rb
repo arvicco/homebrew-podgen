@@ -971,14 +971,14 @@ class TestSiteGenerator < Minitest::Test
   end
 
   def test_earlier_taught_word_gets_tooltip_from_ledger
-    write_taught_fixture(later_body: "Spet je treba razglasiti novico. **Mačka** spi. Razglasiti in razglasil.")
+    write_taught_fixture(later_body: "Razglasil je, spet je treba razglasiti novico. **Mačka** spi. Razglasiti.")
     build_generator.generate
 
     later = transcript_block("mypod-2026-01-15")
     tip = '<span class="vocab-word taught-word">razglasiti<span class="vocab-tip"><strong>razglasiti</strong> ' \
       '<span class="taught-in">explained in Novica &amp; mesto</span>' \
       '<span class="vocab-tip-def">to announce. To declare publicly.</span></span></span>'
-    assert_includes later, "<p>Spet je treba #{tip} novico."
+    assert_includes later, "<p>Razglasil je, spet je treba #{tip} novico."
     assert_equal 1, later.scan("taught-word").length, "first occurrence only, and never the recorded form"
     # The episode's own word keeps its list link; the list itself is untouched.
     assert_includes later, '<a href="#vocab-mačka" class="vocab-word">Mačka'

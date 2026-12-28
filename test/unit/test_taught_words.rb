@@ -33,6 +33,19 @@ class TestTaughtWords < Minitest::Test
     assert_equal %w[hiša], html.scan(/taught-word">(\p{L}+)/).flatten
   end
 
+  # A lemma that is also a common function word (a noun "corner" spelled like
+  # the conjunction "as") would carry its gloss onto most later pages.
+  def test_mark_skips_a_word_most_episodes_use
+    taught = TaughtWords.new(language: "sl")
+    entries = parse_vocab_entries("- **kot** (B1 noun) — corner. Where two walls meet.\n- **skrinja** (B1 noun) — chest. A large box.\n")
+    taught.add("ep-01", title: "One", entries: entries, body: "V kot je dal skrinjo, skrinja je težka.")
+    (2..20).each { taught.add(format("ep-%02d", it), title: "T", entries: {}, body: "Bel kot sneg.") }
+
+    html = taught.mark("<p>Bel kot sneg, skrinja v hiši.</p>", "ep-21")
+
+    assert_equal %w[skrinja], html.scan(/taught-word">(\p{L}+)/).flatten
+  end
+
   def test_mark_returns_html_unchanged_without_earlier_word
     taught = TaughtWords.new
     taught.add("ep-1", title: "One", entries: parse_vocab_entries("- **gatto** (B1 noun) — cat. An animal.\n"))

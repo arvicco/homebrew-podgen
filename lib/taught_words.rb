@@ -22,6 +22,12 @@ class TaughtWords
 
   WORD = /&[#\w]+;|\p{L}+/
   SINGLE_WORD = /\A\p{L}+\z/
+  # A word in more than this share of the show's episodes (and in more than
+  # MIN_COMMON of them) is not marked: it is usually a function word that
+  # only shares its spelling with the explained lemma, and its gloss would
+  # sit on most later pages.
+  MAX_DF_SHARE = 0.25
+  MIN_COMMON = 5
   SKIPPED = /\A<(a|h2)[\s>]/
   SKIPPED_END = %r{\A</(a|h2)>}
 
@@ -35,7 +41,7 @@ class TaughtWords
       .each do |basename, path|
         parsed = TranscriptParser.parse_file(path)
         entries = parsed.vocabulary && taught.parse_vocab_entries(parsed.vocabulary)
-        taught.add(basename, title: parsed.title || basename, entries: entries || {})
+        taught.add(basename, title: parsed.title || basename, entries: entries || {}, body: parsed.body)
       end
     taught
   end
@@ -44,10 +50,14 @@ class TaughtWords
     @keys = VocabLedger.new(language: language)
     @by_form = Hash.new { |h, k| h[k] = [] } # form → [Explained, ...] chronological
     @lemmas_of = {} # basename → Set of lemma keys it explains
+    @df = Hash.new(0) # word → episodes whose text has it
+    @episodes = 0
   end
 
   # Appends one episode's parsed vocabulary entries (in chronological order).
-  def add(basename, title:, entries:)
+  def add(basename, title:, entries:, body: nil)
+    @episodes += 1
+    body.to_s.downcase.scan(WORD).uniq.each { @df[it] += 1 }
     lemmas = @lemmas_of[basename] = Set.new
     entries.each_value.uniq(&:object_id).each do |entry|
       key = @keys.lemma_key(entry[:lemma])
@@ -98,12 +108,18 @@ class TaughtWords
     text.gsub(WORD) do |word|
       next word if word.start_with?("&")
 
+      next word if common?(word.downcase)
+
       found = latest_before(word.downcase, basename)
       next word if found.nil? || own.include?(found.lemma_key) || seen.include?(found.lemma_key)
 
       seen << found.lemma_key
       taught_span(word, found)
     end
+  end
+
+  def common?(word)
+    @df[word] > [MAX_DF_SHARE * @episodes, MIN_COMMON].max
   end
 
   def latest_before(form, basename)
