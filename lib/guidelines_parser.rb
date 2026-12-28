@@ -120,7 +120,7 @@ class GuidelinesParser
   # Engine codes EngineManager understands (lib/transcription/engine_manager.rb
   # REGISTRY). Mirrored here so the parser can validate config without
   # requiring the transcription layer; update both when adding an engine.
-  KNOWN_ENGINE_CODES = %w[open elab groq].freeze
+  KNOWN_ENGINE_CODES = %w[open elab groq gemi].freeze
 
   def transcription_engines
     @transcription_engines ||= begin

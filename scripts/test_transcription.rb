@@ -4,10 +4,10 @@
 # Manual component test, dispatched via `podgen test` (may hit live APIs).
 # Not part of the Minitest suite under test/.
 
-# Test: Transcription engines — transcribes an audio file via OpenAI, ElevenLabs Scribe, or Groq Whisper
+# Test: Transcription engines — transcribes an audio file via OpenAI, ElevenLabs Scribe, Groq Whisper or Gemini Transcribe
 # Usage:
-#   podgen test transcription <audio_file_path> [open|elab|groq|all]
-#   podgen test transcription <podcast_name>    [open|elab|groq|all]
+#   podgen test transcription <audio_file_path> [open|elab|groq|gemi|all]
+#   podgen test transcription <podcast_name>    [open|elab|groq|gemi|all]
 
 require "bundler/setup"
 require "dotenv/load"
@@ -20,7 +20,7 @@ require_relative File.join(root, "lib", "transcription", "engine_manager")
 require_relative File.join(root, "lib", "podcast_config")
 require_relative File.join(root, "lib", "sources", "rss_source")
 
-VALID_ENGINES = %w[open elab groq all].freeze
+VALID_ENGINES = %w[open elab groq gemi all].freeze
 
 def display_engine_result(code, result)
   puts "=== Engine: #{code} ==="
@@ -73,8 +73,8 @@ arg = ARGV[0]
 engine_arg = ARGV[1]
 
 unless arg
-  $stderr.puts "Usage: podgen test transcription <audio_file_path> [open|elab|groq|all]"
-  $stderr.puts "       podgen test transcription <podcast_name>    [open|elab|groq|all]"
+  $stderr.puts "Usage: podgen test transcription <audio_file_path> [open|elab|groq|gemi|all]"
+  $stderr.puts "       podgen test transcription <podcast_name>    [open|elab|groq|gemi|all]"
   exit 2
 end
 
@@ -129,7 +129,7 @@ else
 end
 
 engine_codes = case engine_arg
-               when "all" then %w[open elab groq]
+               when "all" then %w[open elab groq gemi]
                when nil   then %w[open]
                else            [engine_arg]
                end

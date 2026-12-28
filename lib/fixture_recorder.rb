@@ -11,6 +11,7 @@ require_relative "sources/x_source"
 require_relative "sources/claude_web_source"
 require_relative "transcription/elevenlabs_engine"
 require_relative "transcription/openai_engine"
+require_relative "transcription/gemini_engine"
 
 # Records trimmed real responses of the network sources as test fixtures
 # (P1-10). NETWORK + OWNER-RUN only, via `rake fixtures:record`; never in the
@@ -34,7 +35,8 @@ class FixtureRecorder
     "x" => ["sources/x/search.json", %w[SOCIALDATA_API_KEY]],
     "claude_web" => ["sources/claude_web/message.json", %w[ANTHROPIC_API_KEY]],
     "elevenlabs_scribe" => ["transcription/elevenlabs_scribe_words.json", %w[ELEVENLABS_API_KEY]],
-    "openai_transcribe" => ["transcription/openai_transcribe.json", %w[OPENAI_API_KEY]]
+    "openai_transcribe" => ["transcription/openai_transcribe.json", %w[OPENAI_API_KEY]],
+    "gemini_transcribe" => ["transcription/gemini_transcribe.json", %w[GEMINI_API_KEY]]
   }.freeze
 
   # The P5-2b recording's clip: a short macOS `say` sentence (P18-6).
@@ -93,9 +95,16 @@ class FixtureRecorder
     body.slice("text", "languages")
   end
 
+  # body: the Interactions API answer (P35-1): the output steps carry the
+  # text; id, timestamps and usage are dropped.
+  def self.trim_gemini_transcribe(body)
+    body.slice("status", "object", "model", "steps")
+  end
+
   # True when a trimmed body could not exercise the parse path: no items, or
   # (claude_web) a truncated answer / no text block with citations, or
-  # (elevenlabs_scribe) no spoken word, or (openai_transcribe) no text.
+  # (elevenlabs_scribe) no spoken word, or (openai_transcribe /
+  # gemini_transcribe) no text.
   def self.unusable?(name, trimmed)
     case name
     when "hn" then Array(trimmed["hits"]).empty?
@@ -106,6 +115,8 @@ class FixtureRecorder
         Array(trimmed["content"]).none? { |b| b["type"] == "text" && Array(b["citations"]).any? }
     when "elevenlabs_scribe" then Array(trimmed["words"]).none? { |w| w["type"] == "word" }
     when "openai_transcribe" then trimmed["text"].to_s.strip.empty?
+    when "gemini_transcribe"
+      Array(trimmed["steps"]).flat_map { |s| Array(s["content"]) }.none? { |c| c["text"].to_s.strip != "" }
     else false
     end
   end
@@ -197,6 +208,18 @@ class FixtureRecorder
       raise "say failed" unless status.success?
       body = Transcription::OpenaiEngine.new(language: "en").send(:request_transcription, clip, false)
       self.class.trim_openai_transcribe(body)
+    end
+  end
+
+  # The same `say` clip through the `gemi` engine's inline request path;
+  # English is not in its language list, so no language code is sent.
+  def fetch_gemini_transcribe
+    Dir.mktmpdir("gemini_fixture") do |dir|
+      clip = File.join(dir, "clip.m4a")
+      _out, _err, status = Open3.capture3("say", "-o", clip, "--data-format=aac", SCRIBE_CLIP_TEXT)
+      raise "say failed" unless status.success?
+      body = Transcription::GeminiEngine.new(language: "en").send(:request_transcription, clip)
+      self.class.trim_gemini_transcribe(body)
     end
   end
 

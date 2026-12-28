@@ -56,6 +56,8 @@ OPENAI_TRANSLATION_MODEL=gpt-6.2-sol # Optional: OpenAI translation model for `t
 WHISPER_MODEL=gpt-transcribe          # Optional: OpenAI transcription model (default: gpt-transcribe; whisper-1 and the gpt-4o transcribe models are retired 2027-02-26)
 GROQ_API_KEY=...              # Optional: Groq transcription engine (language pipeline)
 GROQ_WHISPER_MODEL=whisper-large-v3   # Optional: Groq Whisper model (default: whisper-large-v3)
+GEMINI_API_KEY=...            # Optional: Gemini transcription engine `gemi` (language pipeline)
+GEMINI_TRANSCRIBE_MODEL=gemini-transcribe-1 # Optional: Gemini transcription model (default: gemini-transcribe-1)
 LINGQ_API_KEY=...             # Optional: LingQ upload (language pipeline)
 YOUTUBE_BROWSER=chrome        # Optional: browser for yt-dlp cookie auth (default: chrome)
 CLAUDE_OPUS_MODEL=...         # Optional: override the opus line (script, topics, translation, review, transcript reconciliation, Tell gloss)
@@ -368,7 +370,7 @@ Output: `output/<podcast>/episodes/<name>-YYYY-MM-DD.mp3` (10–15 min, ~10–14
 
 1. Fetch the latest episode from configured RSS feeds, a local MP3 (`--file`), or a YouTube video (`--url`); episodes already in history, excluded URLs and episodes outside `min_length`/`max_length` are skipped
 2. Download and strip intro/outro/interior segments via unified trimming (outro auto-detection requires `--autotrim`; `--ask-trim` previews the audio and prompts)
-3. Transcribe with the configured engines (`open` = OpenAI, `elab` = ElevenLabs Scribe, `groq` = Groq Whisper); with several engines Claude reconciles them into one transcript, with YouTube captions as a tiebreaker when available. The proper names of the episode's title and description are sent to the engines as key terms (`keywords` for `gpt-transcribe`, `keyterms` for Scribe, which bills them as a 20% surcharge; nothing to Groq or to older OpenAI models); the merge gets the title and description themselves. Names are capitalised words or word runs that do not open the title or a sentence (an opening run of two or more words counts), at most 30 terms of up to 5 words and 50 characters; an episode without such names sends exactly the request it sent before
+3. Transcribe with the configured engines (`open` = OpenAI, `elab` = ElevenLabs Scribe, `groq` = Groq Whisper, `gemi` = Gemini Transcribe); with several engines Claude reconciles them into one transcript, with YouTube captions as a tiebreaker when available. The proper names of the episode's title and description are sent to the engines as key terms (`keywords` for `gpt-transcribe`, `keyterms` for Scribe, which bills them as a 20% surcharge; nothing to Groq or to older OpenAI models); the merge gets the title and description themselves. Names are capitalised words or word runs that do not open the title or a sentence (an opening run of two or more words counts), at most 30 terms of up to 5 words and 50 characters; an episode without such names sends exactly the request it sent before
 4. Clean the episode title and description (or generate a description from the transcript for local files) via Claude (sonnet line)
 5. Assemble with custom intro/outro jingles + loudness normalization
 6. Annotate vocabulary (`## Vocabulary`), write word timestamps and `.srt` subtitles, render the `.mp4` for YouTube, and resolve the episode cover
@@ -590,7 +592,7 @@ Set `type: language` in `## Podcast` and configure `## Audio` in `podcasts/<name
 
 - `type: language` in `## Podcast` activates this pipeline (absent means `news`; any other value is a `podgen validate` error and generate refuses to run)
 - `language` in `## Audio` is an ISO-639-1 code passed to the transcription engine
-- `engine` in `## Audio` selects transcription engines (`open`, `elab`, `groq`); multiple = comparison mode
+- `engine` in `## Audio` selects transcription engines (`open`, `elab`, `groq`, `gemi`); multiple = comparison mode
 - RSS feeds support per-feed `skip:` and `cut:` options in seconds or min:sec format (see below)
 - RSS sources must include feeds with audio enclosures
 
@@ -1831,6 +1833,7 @@ podgen/
 │   │   ├── elevenlabs_engine.rb   # ElevenLabs Scribe (engine: "elab"); transcribe_lines for boundary marking
 │   │   ├── spoken_lines.rb        # Word timestamps → sentence lines timed by spoken words + audio-event spans
 │   │   ├── groq_engine.rb         # Groq hosted Whisper + word timestamps (engine: "groq")
+│   │   ├── gemini_engine.rb       # Gemini Transcribe, Files API upload above 14 MB (engine: "gemi")
 │   │   ├── engine_manager.rb      # Single or parallel comparison mode
 │   │   ├── key_terms.rb           # Proper names of title + description → engine key terms
 │   │   └── transcript_merger.rb   # Claude merge of multi-engine transcripts
@@ -2059,7 +2062,7 @@ podgen test script         # Claude script generation
 podgen test tts            # ElevenLabs TTS
 podgen test assembly       # ffmpeg assembly
 podgen test translation    # Claude script translation
-podgen test transcription  # Transcription engines (podgen test transcription <podcast|file> [open|elab|groq|all])
+podgen test transcription  # Transcription engines (podgen test transcription <podcast|file> [open|elab|groq|gemi|all])
 podgen test sources        # Every configured source for a podcast
 podgen test reviewer_recall BUNDLE.json...  # Script reviewer at low effort vs the saved default review (BLOCKER recall)
 ```

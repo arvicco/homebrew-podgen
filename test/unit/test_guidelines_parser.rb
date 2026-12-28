@@ -794,6 +794,7 @@ class TestGuidelinesParser < Minitest::Test
       - open
       - elab
       - groq
+      - gemi
     MD
 
     parser.transcription_engines

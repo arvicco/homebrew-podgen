@@ -5,6 +5,7 @@ require "transcription/base_engine"
 require "transcription/openai_engine"
 require "transcription/groq_engine"
 require "transcription/elevenlabs_engine"
+require "transcription/gemini_engine"
 
 # Ensure required API keys are set for constructor
 ENV["OPENAI_API_KEY"] ||= "test-key"
@@ -869,12 +870,19 @@ class TestElevenlabsEngine < Minitest::Test
   end
 end
 
-# ── No response bodies in error messages (CRPR W5) ─────────────────────────
+# ── GeminiEngine (P35-1) ────────────────────────────────────────────────────
 
-class TestEngineErrorsCarryNoBody < Minitest::Test
-  SENTINEL = "SENTINEL-BODY Incorrect API key provided: sk-...abcd"
+class TestGeminiEngine < Minitest::Test
+  MockUploadResponse = Struct.new(:code, :body, :success?, :headers, keyword_init: true)
+  INTERACTION = { "status" => "completed", "object" => "interaction", "model" => "gemini-transcribe-1",
+                  "steps" => [{ "type" => "model_output",
+                                "content" => [{ "type" => "text", "text" => "Dober dan. Kako si?" }] }] }.freeze
+  FILE_URI = "https://generativelanguage.googleapis.com/v1beta/files/abc"
+  UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=u1"
 
   def setup
+    @saved_key = ENV["GEMINI_API_KEY"]
+    ENV["GEMINI_API_KEY"] = "test-key"
     @audio = Tempfile.new(["test", ".mp3"])
     @audio.write("fake audio data")
     @audio.flush
@@ -882,9 +890,172 @@ class TestEngineErrorsCarryNoBody < Minitest::Test
 
   def teardown
     @audio.close!
+    @saved_key ? ENV["GEMINI_API_KEY"] = @saved_key : ENV.delete("GEMINI_API_KEY")
   end
 
-  [Transcription::OpenaiEngine, Transcription::GroqEngine, Transcription::ElevenlabsEngine].each do |klass|
+  def ok(body) = MockHTTPResponse.new(code: 200, body: body.to_json, "success?": true)
+
+  def upload_responses
+    [MockUploadResponse.new(code: 200, body: "", "success?": true, headers: { "x-goog-upload-url" => UPLOAD_URL }),
+      ok({ "file" => { "name" => "files/abc", "uri" => FILE_URI, "mimeType" => "audio/mp3", "state" => "ACTIVE" } })]
+  end
+
+  # Runs #transcribe against stubbed HTTP; every request lands in @calls as
+  # [verb, url, kwargs]. posts: the POST responses in order.
+  def transcribe(language: "sl", posts: [ok(INTERACTION)], inline_max: nil)
+    @calls = []
+    post = lambda do |url, **kw|
+      @calls << [:post, url, kw]
+      posts.shift
+    end
+    delete = lambda do |url, **kw|
+      @calls << [:delete, url, kw]
+      ok({})
+    end
+    engine = Transcription::GeminiEngine.new(language: language)
+    engine.define_singleton_method(:inline_max_bytes) { inline_max } if inline_max
+    HTTParty.stub(:post, post) { HTTParty.stub(:delete, delete) { engine.transcribe(@audio.path) } }
+  end
+
+  def sent_config(language)
+    transcribe(language: language)
+    JSON.parse(@calls.first[2][:body])["generation_config"]["transcription_config"]
+  end
+
+  def test_engine_name
+    assert_equal "gemi", Transcription::GeminiEngine.new(language: "sl").engine_name
+  end
+
+  def test_initialize_default_model_is_gemini_transcribe_1
+    original = ENV.delete("GEMINI_TRANSCRIBE_MODEL")
+    assert_equal "gemini-transcribe-1", Transcription::GeminiEngine.new(language: "sl").model
+  ensure
+    ENV["GEMINI_TRANSCRIBE_MODEL"] = original if original
+  end
+
+  def test_initialize_without_key_raises
+    original = ENV.delete("GEMINI_API_KEY")
+    err = assert_raises(RuntimeError) { Transcription::GeminiEngine.new(language: "sl") }
+    assert_equal "GEMINI_API_KEY not set", err.message
+  ensure
+    ENV["GEMINI_API_KEY"] = original if original
+  end
+
+  def test_transcribe_posts_inline_audio_to_interactions_with_key_header_and_language_code
+    result = transcribe
+
+    assert_equal 1, @calls.size
+    verb, url, kw = @calls.first
+    assert_equal :post, verb
+    assert_equal "https://generativelanguage.googleapis.com/v1beta/interactions", url
+    assert_equal "test-key", kw[:headers]["x-goog-api-key"]
+    body = JSON.parse(kw[:body])
+    assert_equal "gemini-transcribe-1", body["model"]
+    assert_equal [{ "type" => "audio", "data" => Base64.strict_encode64("fake audio data"), "mime_type" => "audio/mp3" }],
+      body["input"]
+    assert_equal({ "transcription_config" => { "language_codes" => ["sl-SI"] } }, body["generation_config"])
+    assert_equal({ text: "Dober dan. Kako si?", speech_start: 0.0, speech_end: 0.0, segments: [] }, result)
+  end
+
+  def test_transcribe_maps_each_story_language_to_its_vendor_code
+    { "sl" => "sl-SI", "pl" => "pl-PL", "it" => "it-IT", "es" => "es-419" }.each do |lang, code|
+      assert_equal({ "language_codes" => [code] }, sent_config(lang), lang)
+    end
+  end
+
+  def test_transcribe_other_language_sends_no_language_codes
+    assert_equal({}, sent_config("en"))
+  end
+
+  def test_transcribe_joins_text_of_every_output_step
+    two = INTERACTION.merge("steps" => [{ "content" => [{ "type" => "text", "text" => "Prvi del." }] },
+      { "content" => [{ "type" => "text", "text" => "Drugi del." }] }])
+
+    assert_equal "Prvi del. Drugi del.", transcribe(posts: [ok(two)])[:text]
+  end
+
+  def test_transcribe_recorded_response_returns_its_text
+    fixture = File.join(__dir__, "..", "fixtures", "transcription", "gemini_transcribe.json")
+    body = JSON.parse(File.read(fixture))
+    expected = body["steps"].flat_map { it["content"] }.map { it["text"] }.join(" ").strip
+
+    result = transcribe(language: "en", posts: [ok(body)])
+
+    refute_empty expected
+    assert_equal expected, result[:text]
+    assert_empty result[:segments]
+  end
+
+  def test_transcribe_empty_text_raises
+    err = assert_raises(Transcription::ApiError) { transcribe(posts: [ok(INTERACTION.merge("steps" => []))]) }
+    assert_match(/no text/, err.message)
+  end
+
+  def test_transcribe_over_inline_limit_uploads_then_passes_uri_and_deletes
+    result = transcribe(posts: upload_responses + [ok(INTERACTION)], inline_max: 5)
+
+    assert_equal %i[post post post delete], @calls.map(&:first)
+    _, url, kw = @calls[0]
+    assert_equal "https://generativelanguage.googleapis.com/upload/v1beta/files", url
+    assert_equal({ "x-goog-api-key" => "test-key", "X-Goog-Upload-Protocol" => "resumable",
+                   "X-Goog-Upload-Command" => "start", "X-Goog-Upload-Header-Content-Length" => "15",
+                   "X-Goog-Upload-Header-Content-Type" => "audio/mp3", "Content-Type" => "application/json" }, kw[:headers])
+    _, url, kw = @calls[1]
+    assert_equal UPLOAD_URL, url
+    assert_equal "upload, finalize", kw[:headers]["X-Goog-Upload-Command"]
+    assert_equal "0", kw[:headers]["X-Goog-Upload-Offset"]
+    assert_equal "fake audio data", kw[:body]
+    _, url, kw = @calls[2]
+    assert_equal "https://generativelanguage.googleapis.com/v1beta/interactions", url
+    assert_equal [{ "type" => "audio", "uri" => FILE_URI, "mime_type" => "audio/mp3" }], JSON.parse(kw[:body])["input"]
+    _, url, kw = @calls[3]
+    assert_equal [FILE_URI, "test-key"], [url, kw[:headers]["x-goog-api-key"]]
+    assert_equal "Dober dan. Kako si?", result[:text]
+  end
+
+  def test_transcribe_failure_after_upload_still_deletes_the_upload
+    failed = MockHTTPResponse.new(code: 400, body: "bad", "success?": false)
+
+    assert_raises(Transcription::ApiError) { transcribe(posts: upload_responses + [failed], inline_max: 5) }
+    assert_equal [:delete, FILE_URI], @calls.last.first(2)
+  end
+
+  def test_transcribe_error_is_redacted_to_status_and_google_error_status
+    body = { "error" => { "code" => 403, "message" => "SENTINEL key test-key rejected", "status" => "PERMISSION_DENIED" } }
+    response = MockHTTPResponse.new(code: 403, body: body.to_json, "success?": false)
+
+    err = assert_raises(Transcription::ApiError) { transcribe(posts: [response]) }
+
+    assert_equal "Gemini API error 403 (403, PERMISSION_DENIED)", err.message
+    refute_includes err.message, "test-key"
+  end
+
+  def test_transcribe_raises_for_missing_file
+    err = assert_raises(RuntimeError) { Transcription::GeminiEngine.new(language: "sl").transcribe("/nonexistent.mp3") }
+    assert_match(/Audio file not found/, err.message)
+  end
+end
+
+# ── No response bodies in error messages (CRPR W5) ─────────────────────────
+
+class TestEngineErrorsCarryNoBody < Minitest::Test
+  SENTINEL = "SENTINEL-BODY Incorrect API key provided: sk-...abcd"
+
+  def setup
+    @saved_gemini_key = ENV["GEMINI_API_KEY"]
+    ENV["GEMINI_API_KEY"] = "test-key"
+    @audio = Tempfile.new(["test", ".mp3"])
+    @audio.write("fake audio data")
+    @audio.flush
+  end
+
+  def teardown
+    @audio.close!
+    @saved_gemini_key ? ENV["GEMINI_API_KEY"] = @saved_gemini_key : ENV.delete("GEMINI_API_KEY")
+  end
+
+  [Transcription::OpenaiEngine, Transcription::GroqEngine, Transcription::ElevenlabsEngine,
+    Transcription::GeminiEngine].each do |klass|
     define_method(:"test_transcribe_#{klass.name.split("::").last.downcase}_error_message_has_status_not_body") do
       response = MockHTTPResponse.new(code: 401, body: SENTINEL, "success?": false)
       HTTParty.stub(:post, response) do

@@ -54,7 +54,12 @@ end
 
 class TestEngineManager < Minitest::Test
   def test_registry_has_all_engines
-    assert_equal %w[open elab groq], Transcription::EngineManager::REGISTRY.keys
+    assert_equal %w[open elab groq gemi], Transcription::EngineManager::REGISTRY.keys
+  end
+
+  # P35-1
+  def test_registry_resolves_gemi_to_the_gemini_engine
+    assert_equal Transcription::GeminiEngine, Transcription::EngineManager::REGISTRY["gemi"]
   end
 
   def test_single_engine_returns_text_and_cleaned
@@ -277,15 +282,15 @@ class TestEngineManager < Minitest::Test
   end
 
   def test_real_engines_expose_their_configured_model
-    saved = ENV.to_h.slice("OPENAI_API_KEY", "GROQ_API_KEY", "ELEVENLABS_API_KEY")
-    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { ENV[it] ||= "test-key" }
+    saved = ENV.to_h.slice("OPENAI_API_KEY", "GROQ_API_KEY", "ELEVENLABS_API_KEY", "GEMINI_API_KEY")
+    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY GEMINI_API_KEY].each { ENV[it] ||= "test-key" }
 
     models = Transcription::EngineManager::REGISTRY.transform_values { it.new(language: "sl").model }
 
-    assert_equal %w[open elab groq], models.keys
+    assert_equal %w[open elab groq gemi], models.keys
     assert(models.values.all? { it.is_a?(String) && !it.empty? }, models.inspect)
   ensure
-    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY].each { |k| saved.key?(k) ? ENV[k] = saved[k] : ENV.delete(k) }
+    %w[OPENAI_API_KEY GROQ_API_KEY ELEVENLABS_API_KEY GEMINI_API_KEY].each { |k| saved.key?(k) ? ENV[k] = saved[k] : ENV.delete(k) }
   end
 
   def test_comparison_mode_falls_back_when_primary_fails

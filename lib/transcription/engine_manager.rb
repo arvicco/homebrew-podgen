@@ -3,6 +3,7 @@
 require_relative "openai_engine"
 require_relative "elevenlabs_engine"
 require_relative "groq_engine"
+require_relative "gemini_engine"
 require_relative "transcript_merger"
 require_relative "engine_transcripts"
 require_relative "key_terms"
@@ -14,7 +15,8 @@ module Transcription
     REGISTRY = {
       "open" => OpenaiEngine,
       "elab" => ElevenlabsEngine,
-      "groq" => GroqEngine
+      "groq" => GroqEngine,
+      "gemi" => GeminiEngine
     }.freeze
 
     # precomputed: { code => a #transcribe result the caller already holds };
