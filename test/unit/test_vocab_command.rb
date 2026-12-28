@@ -265,7 +265,7 @@ class TestVocabCommand < Minitest::Test
       _out, err = capture_io { code = build_command("clear", "testpod").run }
 
       assert_equal 1, code
-      assert_includes err, "run in progress"
+      assert_includes err, "vocab clear refused: a generate run, or revocab / vocab edit / vocab clear, is in progress on 'testpod'"
     end
     assert_equal ["gatto"], VocabCache.new(cache_path).lemmas
     assert_empty Dir.glob(File.join(File.dirname(cache_path), "vocab_cache-*.yml"))
@@ -281,7 +281,7 @@ class TestVocabCommand < Minitest::Test
       end
 
       assert_equal 1, code
-      assert_includes err, "run in progress"
+      assert_includes err, "vocab edit refused: a generate run, or revocab / vocab edit / vocab clear, is in progress on 'testpod'"
     end
     refute File.exist?(cache_path), "nothing written while a run holds the lock"
   end

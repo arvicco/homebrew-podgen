@@ -1007,8 +1007,26 @@ class TestGenerateCommand < Minitest::Test
       end
       assert_equal 1, code, "refusal #{i + 1}"
       assert_includes err, "Error: --ask-nothing is mutually exclusive", "refusal #{i + 1}"
-      refute_includes err, "Another instance is already running", "refusal #{i + 1}"
+      refute_includes err, "is in progress on 'relock'", "refusal #{i + 1}"
     end
+  end
+
+  # P37-9: revocab and vocab edit hold the same lock, so the refusal names
+  # every possible holder, not a running generate alone.
+  def test_run_refused_by_a_held_run_lock_names_every_holder
+    config = setup_refusal_pod("heldlock", guidelines: "## Podcast\n- type: news\n## Format\nf\n## Tone\nt\n")
+    config.ensure_directories!
+    lock_path = File.join(File.dirname(config.episodes_dir), "run.lock")
+    code = nil
+    err = nil
+    File.open(lock_path, File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      _, err = capture_io { code = PodgenCLI::GenerateCommand.new(%w[heldlock], {verbosity: :quiet}).run }
+    end
+
+    assert_equal 1, code
+    assert_includes err, "generate refused: a generate run, or revocab / vocab edit / vocab clear, " \
+      "is in progress on 'heldlock' (it holds #{lock_path})"
   end
 
   def test_run_ask_trim_refusal_message_is_unchanged

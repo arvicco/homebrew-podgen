@@ -525,7 +525,7 @@ class TestRevocabCommand < Minitest::Test
     end
 
     assert_equal 1, code
-    assert_includes err, "run in progress"
+    assert_includes err, "revocab refused: a generate run, or revocab / vocab edit / vocab clear, is in progress on 'testpod'"
     refute called, "no transcript annotated while a run holds the lock"
   end
 

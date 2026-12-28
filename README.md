@@ -1131,7 +1131,7 @@ A band that has fewer words than its share passes the unused slots to the next b
 #### Cross-episode memory: ledger and cache
 
 - **Ledger** — derived on every run from the show's own transcripts (nothing stored): a lemma already explained in an earlier episode is not explained again until enough episodes have passed — the 2nd explanation at least 8 episodes after the 1st, the 3rd at least 20 after the 2nd, the 4th at least 50 after the 3rd; after 4 explanations it is not explained again (a candidate for known vocabulary). Re-exposed lemmas may fill at most a quarter (rounded up) of the entries the section actually lists; when more qualify, the ones explained longest ago are kept and the freed places go to new words — with no new words left, the section is shorter. Re-exposed lemmas are named in the run log. `--include` words and key words bypass the ledger; known words always win. `revocab` sees only the episodes before the one it re-annotates.
-- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it; so do `vocab edit` and `podgen revocab` (except with `--dry-run`).
+- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it; so do `vocab edit` and `podgen revocab` (except with `--dry-run`). The lock is the one a generate holds, so the exclusion works both ways: a generate that starts while one of them works is refused (exit 1, the message names the possible holders), and `podgen status` reports the held lock as a run in progress. Run a long `revocab` outside the times the show's generates are scheduled.
 
 In **RSS transcript HTML** (for podcast apps), the vocabulary section is stripped and bold markers are removed, producing clean readable text. This is because podcast apps (Pocket Casts, Apple Podcasts, etc.) do not render HTML formatting or links in transcripts.
 
@@ -1332,7 +1332,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   `RUN-OUTCOME` line): the `render`, `voice` and `translate` logs in the same
   directory are ignored. Once the podcast's logs carry `RUN-OUTCOME` lines, a
   started run without one reads `<log>: run did not finish (last line: …)`
-  (killed past every handler). A run still going — its `output/<podcast>/run.lock` held, or its log written in the last 10 minutes — is an OK note instead: `run in progress since 14:31 (started <log>)`.
+  (killed past every handler). A run still going — its `output/<podcast>/run.lock` held (also held by `revocab`, `vocab edit` and `vocab clear`), or its log written in the last 10 minutes — is an OK note instead: `run in progress since 14:31 (started <log>)`.
   Indented reviewer findings (`  WARNING: [COVERAGE] …`, the script review's
   own output) are not pipeline warnings and are ignored. A newest episode
   dated up to `freshness_lead_days` ahead (`## Podcast` key, default 3) is OK
@@ -1992,7 +1992,7 @@ podgen/
 │   ├── feed_guids.yml        # Every <guid> the feeds have carried (a scrapped or moved slot is not reused)
 │   ├── research_cache/       # Cached source results (24h)
 │   ├── debug/                # First-attempt review bundles (BLOCKER runs); raw script responses (opt-in)
-│   ├── run.lock              # Held while a generate runs
+│   ├── run.lock              # Held while a generate, revocab, vocab edit or vocab clear runs
 │   ├── job.lock              # Held by scripts/run.sh over generate + publish
 │   └── uploads.lock          # Held while the uploads batch runs (output/ level, one per install)
 └── logs/

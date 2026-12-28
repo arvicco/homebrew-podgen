@@ -185,7 +185,7 @@ module PodgenCLI
       lock_path = File.join(show_dir, "run.lock")
       File.open(lock_path, File::RDWR | File::CREAT, 0o644) do |lock|
         unless lock.flock(File::LOCK_EX | File::LOCK_NB)
-          $stderr.puts "A run in progress holds #{lock_path}; vocab clear refused"
+          $stderr.puts run_lock_refusal("vocab clear", lock_path)
           return 1
         end
 

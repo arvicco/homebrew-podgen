@@ -67,8 +67,15 @@ module PodgenCLI
       return lock if lock.flock(File::LOCK_EX | File::LOCK_NB)
 
       lock.close
-      $stderr.puts "A run in progress holds #{lock_path}; #{command_name} refused"
+      $stderr.puts run_lock_refusal(command_name, lock_path)
       nil
+    end
+
+    # The one wording for a refusal on a held run lock (P37-9): generate,
+    # revocab, vocab edit and vocab clear all take it, so it names each.
+    def run_lock_refusal(command_name, lock_path)
+      "#{command_name} refused: a generate run, or revocab / vocab edit / vocab clear, " \
+        "is in progress on '#{@podcast_name}' (it holds #{lock_path})"
     end
 
     # Raises if any positional args remain after expected positionals were

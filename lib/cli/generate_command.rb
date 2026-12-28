@@ -133,7 +133,7 @@ module PodgenCLI
       lock_path = File.join(File.dirname(@config.episodes_dir), "run.lock")
       @lock_file = File.open(lock_path, File::RDWR | File::CREAT, 0o644)
       unless @lock_file.flock(File::LOCK_EX | File::LOCK_NB)
-        $stderr.puts "Another instance is already running for '#{@podcast_name}' (lockfile: #{lock_path})"
+        $stderr.puts run_lock_refusal("generate", lock_path)
         @lock_file.close
         return 1
       end
