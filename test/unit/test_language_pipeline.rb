@@ -1226,6 +1226,45 @@ class TestLanguagePipeline < Minitest::Test
     assert @logger.messages.any? { |m| m.include?("autotrim not enabled") }
   end
 
+  # P35-2: the outro trim takes groq's word timings when groq ran, and the
+  # Scribe words otherwise, so a show without groq keeps its outro trim.
+  SCRIBE_WORDS = [{word: "Konec", start: 100.0, end: 100.4}, {word: "zgodbe.", start: 100.5, end: 101.0}].freeze
+  GROQ_WORDS = [{word: "Konec", start: 99.9, end: 100.3}, {word: "zgodbe.", start: 100.4, end: 100.9}].freeze
+
+  def outro_trim_words(engines, all)
+    pipeline = build_pipeline(config: build_config(autotrim: true, transcription_engines: engines))
+    pipeline.instance_variable_set(:@episode, {})
+    pipeline.instance_variable_set(:@source_audio_path, "/fake/audio.mp3")
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      {all: all, errors: {}, reconciled: "Konec zgodbe.", primary: all.values.first}
+    end
+    received = nil
+    trimmer = Object.new
+    trimmer.define_singleton_method(:trim_outro) { |path, groq_words:, **| received = groq_words; path }
+    pipeline.instance_variable_set(:@trimmer, trimmer)
+
+    Transcription::EngineManager.stub(:new, fake_manager) { pipeline.send(:transcribe_audio, "/fake/audio.mp3") }
+    pipeline.send(:trim_outro)
+    received
+  end
+
+  def test_trim_outro_without_groq_uses_the_scribe_words
+    received = outro_trim_words(%w[open elab gemi],
+      {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "gemi" => {text: "g"}})
+
+    assert_equal SCRIBE_WORDS, received
+    assert(@logger.messages.any? { it.include?("Outro trim word timings from elab") }, @logger.messages.inspect)
+  end
+
+  def test_trim_outro_prefers_groq_words_over_the_scribe_words
+    received = outro_trim_words(%w[open elab groq],
+      {"open" => {text: "o"}, "elab" => {text: "e", words: SCRIBE_WORDS}, "groq" => {text: "g", words: GROQ_WORDS}})
+
+    assert_equal GROQ_WORDS, received
+    assert(@logger.messages.any? { it.include?("Outro trim word timings from groq") }, @logger.messages.inspect)
+  end
+
   def test_skip_applies_without_no_skip_flag
     config = build_config(skip: 38.0)
     pipeline = build_pipeline(config: config)
@@ -2054,6 +2093,23 @@ class TestLanguagePipeline < Minitest::Test
       assert_includes mark[:examples].first, %(Old old-2026-01-01 (reviewed): the tale starts at "Once upon a time")
       assert_equal({starts_after: "here comes your story"}, mark[:anchors])
     end
+  end
+
+  # P35-3: the Scribe prepass gets the key terms of the episode's title and
+  # description, as the engines EngineManager builds do.
+  def test_story_engine_is_given_key_terms_from_the_episode
+    saved = ENV["ELEVENLABS_API_KEY"]
+    ENV["ELEVENLABS_API_KEY"] = "test-key"
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@episode,
+      {title: "Mačka Tilka", description: "Pravljico je zapisal Branko Vidmar."})
+
+    engine = pipeline.send(:story_engine)
+
+    assert_instance_of Transcription::ElevenlabsEngine, engine
+    assert_equal ["Mačka Tilka", "Branko Vidmar"], engine.instance_variable_get(:@key_terms)
+  ensure
+    saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
   end
 
   def test_plan_story_trim_leaves_this_episode_own_record_out

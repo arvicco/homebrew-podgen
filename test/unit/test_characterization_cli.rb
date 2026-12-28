@@ -62,6 +62,7 @@ class TestCharacterizationCLI < Minitest::Test
       open      OpenAI gpt-transcribe (default)
       elab      ElevenLabs Scribe v3
       groq      Groq hosted Whisper
+      gemi      Google Gemini Transcribe
       List multiple engines for side-by-side comparison mode.
 
     Tests:

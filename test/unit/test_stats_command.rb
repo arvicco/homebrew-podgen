@@ -33,6 +33,51 @@ class TestStatsCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # P35-4: every sub-mode that reads local data checks the name like the
+  # default mode, before any config load.
+  def test_run_sub_modes_unknown_podcast_is_a_usage_error
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"), "## Podcast\n- name: mypod\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+
+    [["--words"], ["--vocab-health"], ["--trim-replay", "--dry-run"], ["--words", "--downloads"]].each do |flags|
+      code = nil
+      out, err = capture_io { code = PodgenCLI::StatsCommand.new(["mypd", *flags], {}).run }
+
+      assert_equal 2, code, flags.inspect
+      assert_equal "", out, flags.inspect
+      assert_includes err, "Unknown podcast: mypd", flags.inspect
+    end
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
+  # P35-4: --downloads asks the analytics service by name and builds no
+  # config, so a show without a local directory can still be queried.
+  def test_run_downloads_podcast_without_local_directory_is_queried
+    require "analytics_client"
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"), "## Podcast\n- name: mypod\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+    asked = []
+    client = Object.new
+    client.define_singleton_method(:configured?) { true }
+    %i[episode_downloads country_breakdown app_breakdown daily_breakdown].each do |query|
+      client.define_singleton_method(query) { |podcast:, days:| (asked << [query, podcast]) && [] }
+    end
+
+    code = nil
+    out, err = AnalyticsClient.stub(:new, client) do
+      capture_io { code = PodgenCLI::StatsCommand.new(["gonepod", "--downloads"], {}).run }
+    end
+
+    assert_equal 0, code, err
+    assert_includes out, "Downloads for gonepod"
+    assert_equal ["gonepod"] * 4, asked.map(&:last)
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   # --- format_duration ---
 
   def test_format_duration_minutes_only

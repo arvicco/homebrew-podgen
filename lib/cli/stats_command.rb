@@ -70,6 +70,13 @@ module PodgenCLI
     end
 
     def run
+      # P34-10, P35-4: an unknown name exits 2 in every mode that reads local
+      # data, no backtrace; --downloads asks the analytics service by name.
+      downloads_only = @downloads && !(@trim_replay || @vocab_health || @words)
+      if @podcast_name && !downloads_only && (code = require_podcast!("stats"))
+        return code
+      end
+
       if @trim_replay
         return run_trim_replay
       elsif @vocab_health
@@ -81,7 +88,7 @@ module PodgenCLI
       elsif @all
         run_all
       elsif @podcast_name
-        require_podcast!("stats") || run_single(@podcast_name) # P34-10: an unknown name exits 2, no backtrace
+        run_single(@podcast_name)
       else
         available = PodcastConfig.available
         $stderr.puts "Usage: podgen stats <podcast_name>"

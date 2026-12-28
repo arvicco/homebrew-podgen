@@ -10,7 +10,15 @@ module Transcription
   class ElevenlabsEngine < BaseEngine
     ENDPOINT = "https://api.elevenlabs.io/v1/speech-to-text"
 
-    def initialize(language: "sl", logger: nil)
+    # Scribe's documented `keyterms` limits (P35-3): at most 1000 terms, 50
+    # characters and 5 words each, none of < > { } [ ] \. A term outside
+    # them is dropped, never sent (the API refuses the whole request).
+    KEYTERMS_MAX = 1000
+    KEYTERM_MAX_CHARS = 50
+    KEYTERM_MAX_WORDS = 5
+    KEYTERM_FORBIDDEN = /[<>{}\[\]\\]/
+
+    def initialize(language: "sl", logger: nil, key_terms: [])
       super
       @api_key = ENV.fetch("ELEVENLABS_API_KEY") { raise "ELEVENLABS_API_KEY not set" }
       @model = ENV.fetch("ELEVENLABS_SCRIBE_MODEL", "scribe_v3")
@@ -35,7 +43,8 @@ module Transcription
 
         log("Transcription complete in #{elapsed}s (#{transcript.length} chars, #{segments.length} segments)")
 
-        { text: transcript, speech_start: speech_start, speech_end: speech_end, segments: segments }
+        { text: transcript, speech_start: speech_start, speech_end: speech_end, segments: segments,
+          words: spoken_words(result["words"] || []) }
       end
     end
 
@@ -73,7 +82,20 @@ module Transcription
 
       segments = TimestampPersister.build_segments_from_words(part, language: language).map { it.merge(QUALITY_DEFAULTS) }
       { text: part.map { it["text"] }.join.strip, speech_start: segments.first[:start], speech_end: segments.last[:end],
-        segments: segments }
+        segments: segments, words: spoken_words(part) }
+    end
+
+    # The spoken-word tokens as { word:, start:, end: }, the shape of the
+    # groq result's words that the outro trim matches against (P35-2);
+    # spacing and audio-event tokens, and a word without timings, are left out.
+    def self.spoken_words(tokens)
+      tokens.filter_map do |token|
+        start = Float(token["start"], exception: false)
+        stop = Float(token["end"], exception: false)
+        next unless token["type"].to_s == "word" && start && stop
+
+        { word: token["text"].to_s, start: start, end: stop }
+      end
     end
 
     private
@@ -88,6 +110,7 @@ module Transcription
         language_code: @language,
         timestamps_granularity: "word"
       }
+      add_keyterms(body)
 
       response = begin
         HTTParty.post(
@@ -107,6 +130,27 @@ module Transcription
 
       JSON.parse(response.body)
     end
+
+    # Scribe reads a list as the same field name repeated (`keyterms`, no
+    # brackets: it ignores `keyterms[]`), and HTTParty brackets an Array
+    # value. So each term gets its own key, an unfrozen "keyterms" in a
+    # hash compared by identity. No term within the limits: body unchanged.
+    def add_keyterms(body)
+      terms = @key_terms.select { valid_keyterm?(it) }.first(KEYTERMS_MAX)
+      return body if terms.empty?
+
+      body.compare_by_identity
+      terms.each { body[+"keyterms"] = it }
+      body
+    end
+
+    def valid_keyterm?(term)
+      words = term.to_s.split
+      !words.empty? && words.size <= KEYTERM_MAX_WORDS && term.length <= KEYTERM_MAX_CHARS &&
+        !term.match?(KEYTERM_FORBIDDEN)
+    end
+
+    def spoken_words(tokens) = self.class.spoken_words(tokens)
 
     # Engine segment contract: start/end/text plus the whisper-style quality
     # fields every engine returns (see BaseEngine#parse_segments). Scribe has

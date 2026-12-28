@@ -152,6 +152,37 @@ class TestSpokenLines < Minitest::Test
     saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
   end
 
+  # P35-2: the part's spoken words, timed from its start, in the shape the
+  # outro trim matches against ({word:, start:, end:}); spacing and audio
+  # events are not words.
+  def test_result_from_words_carries_the_spoken_words_of_the_part
+    result = Transcription::ElevenlabsEngine.result_from_words(words, from: 4.4, to: 6.0, language: "en")
+
+    assert_equal %w[Once upon a time.], result[:words].map { it[:word] }
+    assert_in_delta 0.1, result[:words].first[:start]
+    assert_in_delta 1.3, result[:words].last[:end]
+  end
+
+  def test_transcribe_returns_the_spoken_words_of_the_response
+    saved = ENV["ELEVENLABS_API_KEY"]
+    ENV["ELEVENLABS_API_KEY"] = "test-key"
+    engine = Transcription::ElevenlabsEngine.new(language: "en")
+    body = JSON.parse(File.read(FIXTURE))
+    engine.define_singleton_method(:request_words) { |_path| body }
+    audio = Tempfile.new(["src", ".mp3"])
+    audio.write("x")
+    audio.flush
+
+    result = engine.transcribe(audio.path)
+
+    assert_equal [{word: "Once", start: 4.5, end: 4.8}, {word: "upon", start: 4.85, end: 5.1},
+      {word: "a", start: 5.15, end: 5.2}, {word: "time.", start: 5.25, end: 5.7},
+      {word: "The", start: 7.6, end: 7.8}, {word: "end.", start: 7.85, end: 8.3}], result[:words]
+  ensure
+    audio&.close!
+    saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
+  end
+
   def test_result_from_words_no_token_in_the_part_is_nil
     assert_nil Transcription::ElevenlabsEngine.result_from_words(words, from: 100.0, to: 110.0, language: "en")
   end

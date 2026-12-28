@@ -748,7 +748,11 @@ module PodgenCLI
 
     def story_engine
       require_relative File.join(File.expand_path("../..", __dir__), "lib", "transcription", "elevenlabs_engine")
-      Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger)
+      require_relative File.join(File.expand_path("../..", __dir__), "lib", "transcription", "key_terms")
+      # The same key terms EngineManager gives its engines (P35-3): this
+      # prepass result is reused as the "elab" transcript.
+      key_terms = Transcription::KeyTerms.from({title: @episode&.dig(:title), description: @episode&.dig(:description)})
+      Transcription::ElevenlabsEngine.new(language: @config.transcription_language, logger: logger, key_terms: key_terms)
     end
 
     def story_agent
@@ -1124,7 +1128,7 @@ module PodgenCLI
         )
         logger.phase_end("Trim Outro")
       elsif autotrim
-        logger.log("Skipping outro trim (requires 2+ engines with groq)")
+        logger.log("Skipping outro trim (requires 2+ engines with groq or elab word timings)")
       else
         logger.log("Skipping outro trim (autotrim not enabled)")
       end
@@ -1337,7 +1341,7 @@ module PodgenCLI
         @comparison_results = result[:all]
         @comparison_errors = result[:errors]
         @reconciled_text = result[:reconciled]
-        @groq_words = result[:all]["groq"]&.dig(:words)
+        @groq_words = outro_words(result[:all])
         raise "Transcript reconciliation failed — episode not committed" unless @reconciled_text
         result[:primary]
       else
@@ -1345,6 +1349,16 @@ module PodgenCLI
         @reconciled_text = result[:cleaned]
         result
       end
+    end
+
+    # Word timings for the outro trim (P35-2): groq's when it ran, else the
+    # Scribe words, so a show without groq keeps its outro trim.
+    def outro_words(results)
+      code = %w[groq elab].find { results.dig(it, :words)&.any? }
+      return nil unless code
+
+      logger.log("Outro trim word timings from #{code}")
+      results[code][:words]
     end
 
     def clean_or_generate_description(episode, transcript)

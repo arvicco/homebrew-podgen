@@ -13,7 +13,7 @@ module Transcription
     # rejects `language`; the older models take `language` (P34-2).
     LANGUAGES_ARRAY_MODEL = "gpt-transcribe"
 
-    def initialize(language: "sl", logger: nil)
+    def initialize(language: "sl", logger: nil, key_terms: [])
       super
       @api_key = ENV.fetch("OPENAI_API_KEY") { raise "OPENAI_API_KEY not set" }
       @model = ENV.fetch("WHISPER_MODEL", "gpt-transcribe")
@@ -54,7 +54,7 @@ module Transcription
         file: audio_file,
         model: @model,
         response_format: verbose ? "verbose_json" : "json"
-      }.merge(language_field)
+      }.merge(language_field, keywords_field)
 
       response = begin
         HTTParty.post(
@@ -78,6 +78,15 @@ module Transcription
     def language_field
       # Any other model name (a whisper-1 or gpt-4o-*-transcribe override) keeps the `language` field.
       @model.start_with?(LANGUAGES_ARRAY_MODEL) ? { "languages[]" => @language } : { language: @language }
+    end
+
+    # The key terms as `keywords` (an array, sent as repeated `keywords[]`
+    # parts) for gpt-transcribe, the one model that takes the field; the
+    # older models answer 400 invalid_parameter to it. No terms, no field.
+    def keywords_field
+      return {} if @key_terms.empty? || !@model.start_with?(LANGUAGES_ARRAY_MODEL)
+
+      { keywords: @key_terms }
     end
 
     def parse_verbose_result(result, transcript, elapsed)

@@ -29,6 +29,47 @@ class TestMoveCommand < Minitest::Test
     assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-20_timestamps.json"))
   end
 
+  # P35-4: the engine record (outside episodes/) is renamed with its episode.
+  def test_single_renames_the_engine_record_with_the_episode
+    write_episode("mypod-2026-05-16")
+    dir = File.join(File.dirname(@config.episodes_dir), "engine_transcripts")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "mypod-2026-05-16.json"), "{\"engines\":{}}")
+    File.write(File.join(dir, "mypod-2026-05-17.json"), "{}")
+
+    stub_rss { run_move("mypod", "2026-05-16", "2026-05-20") }
+
+    assert_equal %w[mypod-2026-05-17.json mypod-2026-05-20.json], Dir.children(dir).sort
+    assert_equal "{\"engines\":{}}", File.read(File.join(dir, "mypod-2026-05-20.json"))
+  end
+
+  # P35-4: an engine record already at the target base belongs to another
+  # episode; the move must not overwrite it nor hand it to the moved one.
+  def test_single_with_explicit_target_suffix_errors_when_an_engine_record_holds_it
+    write_episode("mypod-2026-05-16")
+    stray = write_engine_record("mypod-2026-05-20c", "{\"stray\":1}")
+
+    _, err = capture_io { @code = run_move("mypod", "2026-05-16", "2026-05-20c") }
+
+    assert_equal 1, @code
+    assert_match(/target 'mypod-2026-05-20c' already has an engine record/, err)
+    assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16.mp3")), "source must remain untouched"
+    assert_equal "{\"stray\":1}", File.read(stray)
+  end
+
+  def test_single_auto_suffix_skips_a_slot_held_by_an_engine_record
+    write_episode("mypod-2026-05-16")
+    write_engine_record("mypod-2026-05-16", "{\"own\":1}")
+    stray = write_engine_record("mypod-2026-05-20", "{\"stray\":1}")
+
+    stub_rss { @code = run_move("mypod", "2026-05-16", "2026-05-20") }
+
+    assert_equal 0, @code
+    assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-20a.mp3"))
+    assert_equal "{\"stray\":1}", File.read(stray)
+    assert_equal "{\"own\":1}", File.read(File.join(File.dirname(stray), "mypod-2026-05-20a.json"))
+  end
+
   # P29-3: a moved episode's old guid may be held by subscribers; the
   # vacated day's next episode takes the next letter, also after the feed
   # was regenerated without it.
@@ -258,6 +299,20 @@ class TestMoveCommand < Minitest::Test
     assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16a.mp3"))
   end
 
+  def test_wildcard_errors_when_an_engine_record_holds_a_target_base
+    write_episode("mypod-2026-05-16")
+    write_episode("mypod-2026-05-16a")
+    stray = write_engine_record("mypod-2026-05-20a", "{\"stray\":1}")
+
+    _, err = capture_io { @code = run_move("mypod", "2026-05-16+", "2026-05-20") }
+
+    assert_equal 1, @code
+    assert_match(/target date 2026-05-20 already has engine records: mypod-2026-05-20a/, err)
+    assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16.mp3"))
+    assert File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16a.mp3"))
+    assert_equal "{\"stray\":1}", File.read(stray)
+  end
+
   def test_wildcard_lists_conflicting_basenames_in_error
     write_episode("mypod-2026-05-16")
     write_episode("mypod-2026-05-20")
@@ -379,6 +434,12 @@ class TestMoveCommand < Minitest::Test
     fake_rss = Object.new
     fake_rss.define_singleton_method(:run) { 0 }
     PodgenCLI::RssCommand.stub(:new, fake_rss) { yield }
+  end
+
+  def write_engine_record(base, json)
+    dir = File.join(File.dirname(@config.episodes_dir), "engine_transcripts")
+    FileUtils.mkdir_p(dir)
+    File.join(dir, "#{base}.json").tap { File.write(it, json) }
   end
 
   def write_history(entries)

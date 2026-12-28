@@ -3,8 +3,10 @@
 require_relative "openai_engine"
 require_relative "elevenlabs_engine"
 require_relative "groq_engine"
+require_relative "gemini_engine"
 require_relative "transcript_merger"
 require_relative "engine_transcripts"
+require_relative "key_terms"
 require_relative "../loggable"
 
 module Transcription
@@ -13,7 +15,8 @@ module Transcription
     REGISTRY = {
       "open" => OpenaiEngine,
       "elab" => ElevenlabsEngine,
-      "groq" => GroqEngine
+      "groq" => GroqEngine,
+      "gemi" => GeminiEngine
     }.freeze
 
     # precomputed: { code => a #transcribe result the caller already holds };
@@ -24,6 +27,7 @@ module Transcription
       @target_language = target_language
       @logger = logger
       @precomputed = precomputed
+      @key_terms = []
       @models = {}
       @models_lock = Mutex.new
     end
@@ -33,7 +37,9 @@ module Transcription
     # models: { code => the engine's model id } for every engine asked (P34-1)
     # Optional captions: plain text from YouTube auto-captions (used as reference)
     # Optional context: { title:, description: } of the episode, for the merge (P34-4)
+    # and, as KeyTerms, for every engine built here (P35-3)
     def transcribe(audio_path, captions: nil, context: nil)
+      @key_terms = KeyTerms.from(context)
       if @engine_codes.length == 1
         result = run_engine(@engine_codes.first, audio_path)
         result[:cleaned] = run_cleanup(result[:text], captions: captions, context: context)
@@ -147,7 +153,7 @@ module Transcription
       klass = REGISTRY[code]
       raise "Unknown transcription engine: #{code}" unless klass
 
-      klass.new(language: @language, logger: @logger)
+      klass.new(language: @language, logger: @logger, key_terms: @key_terms)
     end
   end
 end

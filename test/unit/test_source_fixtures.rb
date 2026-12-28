@@ -202,7 +202,8 @@ class TestSourceFixtures < Minitest::Test
     readme = File.join(dir, "README.md")
     File.write(readme, "| hn | `sources/hn/search_by_date.json` | x | NOT RECORDED | t |\n")
     rec = FixtureRecorder.new(out: out, fixture_dir: dir, readme: readme)
-    %i[fetch_bluesky fetch_x fetch_claude_web fetch_elevenlabs_scribe fetch_openai_transcribe].each { |m| rec.define_singleton_method(m) { raise "stubbed: no network in tests" } }
+    %i[fetch_bluesky fetch_x fetch_claude_web fetch_elevenlabs_scribe fetch_openai_transcribe
+      fetch_gemini_transcribe].each { |m| rec.define_singleton_method(m) { raise "stubbed: no network in tests" } }
     rec.define_singleton_method(:fetch_hn, &hn)
     rec
   end
@@ -298,6 +299,24 @@ class TestSourceFixtures < Minitest::Test
   def test_recorder_refuses_openai_transcribe_body_without_text
     assert FixtureRecorder.unusable?("openai_transcribe", {"text" => " ", "languages" => []})
     refute FixtureRecorder.unusable?("openai_transcribe", {"text" => "Hi.", "languages" => []})
+  end
+
+  # P35-1: the Interactions answer keeps its output steps; id, timestamps
+  # and usage are dropped, an answer whose steps carry no text is refused.
+  def test_synthetic_trim_gemini_transcribe_keeps_steps
+    steps = [{"type" => "model_output", "content" => [{"type" => "text", "text" => "Hi."}]}]
+    body = {"id" => "v1_x", "status" => "completed", "object" => "interaction", "model" => "gemini-transcribe-1",
+            "created" => "2026-12-27T00:00:00Z", "usage" => {"total_tokens" => 9}, "steps" => steps}
+
+    trimmed = FixtureRecorder.trim_gemini_transcribe(body)
+
+    assert_equal({"status" => "completed", "object" => "interaction", "model" => "gemini-transcribe-1", "steps" => steps}, trimmed)
+  end
+
+  def test_recorder_refuses_gemini_transcribe_body_without_text
+    assert FixtureRecorder.unusable?("gemini_transcribe", {"steps" => []})
+    assert FixtureRecorder.unusable?("gemini_transcribe", {"steps" => [{"content" => [{"type" => "text", "text" => " "}]}]})
+    refute FixtureRecorder.unusable?("gemini_transcribe", {"steps" => [{"content" => [{"type" => "text", "text" => "Hi."}]}]})
   end
 
   def test_recorder_writes_scribe_fixture_under_transcription_and_stamps_row

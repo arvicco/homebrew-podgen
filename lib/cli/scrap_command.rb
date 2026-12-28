@@ -86,29 +86,29 @@ module PodgenCLI
         puts
       end
 
-      # Derived files outside episodes/ (P28-8): the outro tail goes with the
-      # episode; the listening archive pair is the cut record of the source
-      # and stays, as does the engine record (P34-1); uploaded copies cannot
-      # be removed from here and are named.
+      # Derived files outside episodes/ (P28-8): the outro tail and the engine
+      # record (P34-1; P35-4: a later episode on the freed base name must not
+      # inherit it) go with the episode; the listening archive pair is the cut
+      # record of the source and stays; uploaded copies cannot be removed from
+      # here and are named.
       output_root = File.dirname(episodes_dir)
       tail_files = Dir.glob(File.join(output_root, "tails", "#{target_base}_tail.*"))
       archive_pair = Dir.glob(File.join(output_root, "archive", "#{target_base}.{source.*,trim.yml}")).sort
-      engine_record = Transcription::EngineTranscripts.path(episodes_dir, target_base)
-      engine_record = nil unless File.exist?(engine_record)
+      engine_record = [Transcription::EngineTranscripts.path(episodes_dir, target_base)].select { File.exist?(it) }
       uploads = UploadTracker.for_config(config).uploads_of(target_base)
       regenerate = Dir.exist?(File.join(output_root, "site"))
 
       puts "Files to remove:"
       related_files.each { |f| puts "  #{File.basename(f)}" }
       tail_files.each { |f| puts "  tails/#{File.basename(f)}" }
+      engine_record.each { |f| puts "  #{Transcription::EngineTranscripts::DIR}/#{File.basename(f)}" }
       puts
       puts "Kept (the cut record of this source): #{archive_pair.map { "archive/#{File.basename(it)}" }.join(", ")}" if archive_pair.any?
-      puts "Kept (each engine's transcript of this source): #{Transcription::EngineTranscripts::DIR}/#{File.basename(engine_record)}" if engine_record
       if uploads.any?
         puts "Uploaded copies stay online (delete them there; their ids leave uploads.yml):"
         uploads.each { puts "  #{it[:platform]} (#{it[:group]}): #{it[:id]}" }
       end
-      puts if archive_pair.any? || engine_record || uploads.any?
+      puts if archive_pair.any? || uploads.any?
 
       # Check if exclusion is available (language pipeline only)
       is_language = config.type == "language"
@@ -123,7 +123,7 @@ module PodgenCLI
       YamlLoader.load(config.excluded_urls_path, default: [], raise_on_error: true) if can_exclude
 
       if @dry_run
-        puts "[dry-run] Would remove #{related_files.length + tail_files.length} file(s) and history entry."
+        puts "[dry-run] Would remove #{related_files.length + tail_files.length + engine_record.length} file(s) and history entry."
         puts "[dry-run] Would also exclude #{episode_urls.length} URL(s)." if @exclude && can_exclude
         puts "[dry-run] Would regenerate the site." if regenerate
         labels = VocabCache.for_config(config).first_seen_by(target_base).size
@@ -147,7 +147,7 @@ module PodgenCLI
       do_exclude = @exclude || answer == "x"
 
       # Delete files
-      (related_files + tail_files).each do |f|
+      (related_files + tail_files + engine_record).each do |f|
         File.delete(f)
       end
 
@@ -164,7 +164,7 @@ module PodgenCLI
 
       title = removed ? "\"#{removed['title']}\"" : target_base
       suffix = do_exclude && can_exclude ? " (excluded)" : ""
-      puts "\u2713 Scrapped #{related_files.length + tail_files.length} file(s): #{title}#{suffix}"
+      puts "\u2713 Scrapped #{related_files.length + tail_files.length + engine_record.length} file(s): #{title}#{suffix}"
       if regenerate
         puts "Site regenerated without it (local; the next sync removes the served copies)." if regenerate_site(config)
       end

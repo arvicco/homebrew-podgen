@@ -62,6 +62,23 @@ class TestValidateCommand < Minitest::Test
     ENV.delete("PODGEN_ROOT")
   end
 
+  # P35-5: a guidelines typo reaches the validate report as a warning.
+  def test_run_reports_guidelines_typos_as_warnings
+    FileUtils.mkdir_p(File.join(@tmpdir, "podcasts", "mypod"))
+    File.write(File.join(@tmpdir, "podcasts", "mypod", "guidelines.md"),
+      "## Podcast\n- name: mypod\n- type: news\n\n## Format\nf\n\n## Tone\nt\n\n## Topics\n- a\n\n" \
+      "## YouTube\n- privacy: Public\n\n## Vocabluary\n- level: B1\n")
+    ENV["PODGEN_ROOT"] = @tmpdir
+    code = nil
+    out, _err = capture_io { code = PodgenCLI::ValidateCommand.new(["mypod"], {}).run }
+
+    assert_operator code, :>=, 1
+    assert_includes out, "⚠ Guidelines: YouTube: privacy 'Public' is not one of public, unlisted, private; ignored"
+    assert_includes out, "⚠ Guidelines: heading '## Vocabluary' looks like '## Vocabulary'"
+  ensure
+    ENV.delete("PODGEN_ROOT")
+  end
+
   # --- format_size ---
 
   def test_format_size_bytes

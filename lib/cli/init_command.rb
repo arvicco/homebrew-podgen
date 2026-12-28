@@ -141,7 +141,7 @@ module PodgenCLI
 
         ## Audio
         <!-- Transcription and TTS settings for the language pipeline -->
-        <!-- - engine:              # Transcription engines: open, elab, groq -->
+        <!-- - engine:              # Transcription engines: open, elab, groq, gemi -->
         <!--   - open -->
         <!-- - language: en          # ISO 639-1 code for transcription language -->
         <!-- - target_language: English  # Full language name for prompts -->

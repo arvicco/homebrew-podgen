@@ -794,6 +794,7 @@ class TestGuidelinesParser < Minitest::Test
       - open
       - elab
       - groq
+      - gemi
     MD
 
     parser.transcription_engines
@@ -1584,6 +1585,184 @@ class TestGuidelinesParser < Minitest::Test
     CoverResolver::OVERLAY_KEYS.each do |key|
       assert_equal [key], parser.send(:overlay_option, key.to_s, "1")&.keys, key.to_s
     end
+  end
+
+  # --- P35-5: typos are reported, never dropped silently ---
+
+  def test_youtube_privacy_invalid_value_warns
+    parser = build_parser("## YouTube\n- playlist: PL1\n- privacy: Public\n")
+
+    assert_equal({playlist: "PL1"}, parser.youtube_config)
+    assert_equal ["YouTube: privacy 'Public' is not one of public, unlisted, private; ignored"], parser.warnings
+  end
+
+  # One line in a section => the exact single warning it must produce. The
+  # parsed value is pinned separately below: warnings only, no new behaviour.
+  TYPO_WARNINGS = {
+    "## Vocabulary\n- level: B3\n" => "Vocabulary: level 'B3' is not one of A1, A2, B1, B2, C1, C2; ignored",
+    "## Vocabulary\n- frequency: often\n" => "Vocabulary: frequency 'often' is not one of common, uncommon, rare, literary, archaic; ignored",
+    "## Vocabulary\n- priority: easy\n" => "Vocabulary: priority 'easy' is not one of hardest, frequent, balanced; ignored",
+    "## Vocabulary\n- max: none\n" => "Vocabulary: max 'none' is not a positive whole number; ignored",
+    "## Vocabulary\n- levle: B1\n" => "Vocabulary: unknown key 'levle'; ignored",
+    "## Links\n- show: yes\n" => "Links: show 'yes' is not true or false; read as false",
+    "## Links\n- show: true\n- position: top\n" => "Links: position 'top' is not one of bottom, inline; ignored",
+    "## Links\n- show: true\n- max: 0\n" => "Links: max '0' is not a positive whole number; ignored",
+    "## Links\n- show: true\n- tilte: More\n" => "Links: unknown key 'tilte'; ignored",
+    "## Site\n- show_transcript: no\n" => "Site: show_transcript 'no' is not true or false; read as true",
+    "## Site\n- show_duration: False\n" => "Site: show_duration 'False' is not true or false; read as true",
+    "## Site\n- index_episodes: all\n" => "Site: index_episodes 'all' is not a positive whole number; ignored",
+    "## Site\n- playback_speed: fast\n" => "Site: playback_speed 'fast' is not a positive number; read as 0.0",
+    "## Site\n- acent: red\n" => "Site: unknown key 'acent'; ignored",
+    "## YouTube\n- playlist: PL1\n- categroy: 27\n" => "YouTube: unknown key 'categroy'; ignored",
+    "## Twitter\n- template: Hi\n- sinse: 3\n" => "Twitter: unknown key 'sinse'; ignored",
+    "## LingQ\n- token: t\n- colection: 5\n" => "LingQ: unknown key 'colection'; ignored",
+    "## Image\n- fnt: Arial\n" => "Image: unknown key 'fnt'; ignored",
+    "## Podcast\n- name: Show\n- autor: Jane\n" => "Podcast: unknown key 'autor'; ignored",
+    "## Podcast\n- freshness: false\n" => "Podcast: freshness 'false' is not one of on, off; read as on",
+    "## Podcast\n- youtube_app_published: yes\n" => "Podcast: youtube_app_published 'yes' is not true or false; read as false",
+    "## Audio\n- tts_modle: eleven_v3\n" => "Audio: unknown key 'tts_modle'; ignored",
+    "## Podcast\n- language:\n  - jp: VOICE_JP translater: openai\n" =>
+      "Language: entry 'jp' has an unknown option 'translater'; ignored",
+    "## Sources\n- rss:\n  - https://ex.com/feed skp: 30\n" => "Sources: rss option 'skp' is unknown; ignored"
+  }.freeze
+
+  def test_typo_lines_each_warn_once_with_the_value_and_the_allowed_ones
+    TYPO_WARNINGS.each do |text, warning|
+      assert_equal [warning], build_parser(text).warnings, text
+    end
+  end
+
+  # The warnings add nothing to and remove nothing from the parsed result.
+  def test_typo_lines_parse_exactly_as_before
+    assert_nil build_parser("## Vocabulary\n- level: B3\n").vocabulary_config
+    assert_equal({show_transcript: true}, build_parser("## Site\n- show_transcript: no\n").site_config)
+    assert_equal({playback_speed: 0.0}, build_parser("## Site\n- playback_speed: fast\n").site_config)
+    assert_nil build_parser("## Links\n- show: yes\n").links_config
+    assert_equal({name: "Show", autor: "Jane"}, build_parser("## Podcast\n- name: Show\n- autor: Jane\n").podcast_section)
+    assert_equal({tts_modle: "eleven_v3"}, build_parser("## Audio\n- tts_modle: eleven_v3\n").audio_section)
+    assert_equal [{"code" => "jp", "voice_id" => "VOICE_JP"}],
+      build_parser("## Podcast\n- language:\n  - jp: VOICE_JP translater: openai\n").languages
+    assert_equal [{url: "https://ex.com/feed"}.merge(skip: 30.0)],
+      build_parser("## Sources\n- rss:\n  - https://ex.com/feed skip: 30 skp: 30\n").sources["rss"]
+  end
+
+  def test_valid_values_of_every_checked_key_do_not_warn
+    parser = build_parser(<<~MD)
+      ## Podcast
+      - name: Show
+      - author: Jane
+      - type: news
+      - description: About
+      - base_url: https://ex.com
+      - image: cover.jpg
+      - freshness: OFF
+      - freshness_lead_days: 2
+      - cadence_days: 7
+      - youtube_app_published: True
+      - language:
+        - jp: VOICE_JP translator: openai translation_model: gpt-5
+
+      ## Audio
+      - tts_model: eleven_v3
+      - target_language: Italian
+      - language: it
+      - skip: 30
+      - cut: 10
+      - autotrim
+      - min_pause: 0.8
+      - trim_review: 50
+      - engine:
+        - open
+
+      ## Site
+      - show_transcript: false
+      - show_duration: true
+      - index_episodes: 5
+      - playback_speed: 1.5
+
+      ## YouTube
+      - privacy: private
+
+      ## Vocabulary
+      - level: c1
+      - frequency: rare
+      - priority: hardest
+      - max: 4
+
+      ## Links
+      - show: false
+
+      ## Sources
+      - rss:
+        - https://ex.com/feed skip: 1:30 cut: 5 autotrim tag: t weight: 2 image: i.png base_image: b.png font: Arial text_gravity: north starts_after: "Once"
+    MD
+
+    assert_empty parser.warnings
+  end
+
+  def test_near_miss_heading_warns_that_its_section_is_not_read
+    {
+      "## Vocabluary\n- level: B1\n" => "heading '## Vocabluary' looks like '## Vocabulary'; it is not read (headings must match exactly)",
+      "## Youtube\n- privacy: public\n" => "heading '## Youtube' looks like '## YouTube'; it is not read (headings must match exactly)",
+      "## Stie\n- accent: red\n" => "heading '## Stie' looks like '## Site'; it is not read (headings must match exactly)",
+      "##Audio\n- skip: 3\n" => "heading '##Audio' looks like '## Audio'; it is not read (headings must match exactly)",
+      "## Sources:\n- exa\n" => "heading '## Sources:' looks like '## Sources'; it is not read (headings must match exactly)",
+      "## Sorces\n- exa\n" => "heading '## Sorces' looks like '## Sources'; it is not read (headings must match exactly)",
+      "## Vocabulry\n- level: B1\n" => "heading '## Vocabulry' looks like '## Vocabulary'; it is not read (headings must match exactly)",
+      "## Audio:\n- skip: 3\n" => "heading '## Audio:' looks like '## Audio'; it is not read (headings must match exactly)",
+      "## audio\n- skip: 3\n" => "heading '## audio' looks like '## Audio'; it is not read (headings must match exactly)",
+      "##  Site \n- accent: red\n" => "heading '##  Site' looks like '## Site'; it is not read (headings must match exactly)",
+      "## Twiter\n- enabled: true\n" => "heading '## Twiter' looks like '## Twitter'; it is not read (headings must match exactly)",
+      "## Podcastt\n- name: X\n" => "heading '## Podcastt' looks like '## Podcast'; it is not read (headings must match exactly)",
+      "## Imgae\n- font: Arial\n" => "heading '## Imgae' looks like '## Image'; it is not read (headings must match exactly)",
+      "## Translation  glossary\n- a: b\n" =>
+        "heading '## Translation  glossary' looks like '## Translation Glossary'; it is not read (headings must match exactly)"
+    }.each do |text, warning|
+      assert_equal [warning], build_parser(text).warnings, text
+    end
+  end
+
+  # Ordinary words one letter away from a known heading (by substitution,
+  # insertion of a different letter or a plural "s") are free-form
+  # headings, not typos; nor are the prompt-only headings, which no section
+  # reader matches.
+  def test_ordinary_heading_near_a_known_one_does_not_warn
+    [
+      "Resources", "Courses", "Done", "Audit", "Size", "Game", "Names", "Lines",
+      "Tropics", "Images", "Languages", "Podcasts", "Formats", "Transcription Engines",
+      "Source", "Autor", "Fromat", "Tone:", "topics", "Format"
+    ].each do |heading|
+      assert_empty build_parser("## #{heading}\nSome text.\n").warnings, heading
+    end
+  end
+
+  def test_inline_engine_under_audio_warns_that_engines_are_a_sub_list
+    parser = build_parser("## Audio\n- engine: groq\n")
+
+    assert_equal ["Audio: engine 'groq' is not read; engines are given as a sub-list " \
+      "('- engine:' followed by indented '- <code>' items)"], parser.warnings
+    assert_equal "groq", parser.audio_section[:engine]
+  end
+
+  def test_free_form_and_exact_headings_do_not_warn
+    parser = build_parser(<<~MD)
+      # Podcast Guidelines
+      ## Format
+      Short.
+      ## Tone
+      Calm.
+      ## Topics (default rotation — override with queue.yml)
+      - one
+      ## Do not include
+      - gossip
+      ## Ignore news that are mostly about
+      - prices
+      ## Audio
+      - skip: 3
+      ### Notes
+    MD
+
+    assert_empty parser.warnings
   end
 
   private

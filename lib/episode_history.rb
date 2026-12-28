@@ -182,7 +182,8 @@ class EpisodeHistory
 
   # Index of the entry `basename` maps to under the HistoryMaps mapping
   # (EpisodeNaming.each_history_basename: an explicit basename, else the
-  # same-day position), or nil.
+  # same-day position), or nil. An explicit basename wins, as in rename! and
+  # remove_by_basename!, so the writers address one entry (P35-4).
   def entry_index(entries, basename)
     idx = entries.index { |e| e["basename"] == basename }
     return idx if idx

@@ -1,0 +1,25 @@
+{
+  "status": "completed",
+  "object": "interaction",
+  "model": "gemini-transcribe-1",
+  "steps": [
+    {
+      "content": [
+        {
+          "text": "Hello there. This is a short test of the transcription service.",
+          "annotations": [
+            {
+              "start_index": 0,
+              "end_index": 63,
+              "text": "Hello there. This is a short test of the transcription service.",
+              "language_code": "en",
+              "type": "word_info"
+            }
+          ],
+          "type": "text"
+        }
+      ],
+      "type": "model_output"
+    }
+  ]
+}
