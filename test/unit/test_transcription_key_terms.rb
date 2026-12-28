@@ -51,6 +51,28 @@ class TestTranscriptionKeyTerms < Minitest::Test
     end
   end
 
+  def test_from_binary_or_legacy_encoded_text_is_read_not_raised
+    assert_equal ["Ana Bo"], Transcription::KeyTerms.from({title: "\xff\xfePravljica o Ana Bo".b})
+    latin = "Zgodba o Žani Kos".encode(Encoding::ISO_8859_2)
+    assert_equal ["Žani Kos"], Transcription::KeyTerms.from({title: latin})
+    wide = "Zgodba o Ana Bo".encode(Encoding::UTF_16LE)
+    assert_equal ["Ana Bo"], Transcription::KeyTerms.from({title: wide})
+  end
+
+  def test_from_a_failure_inside_the_rule_gives_no_terms
+    broken = Object.new
+    def broken.to_s = raise("no text")
+    _out, err = capture_io { assert_equal [], Transcription::KeyTerms.from({title: broken}) }
+    assert_match(/no key terms \(RuntimeError\)/, err)
+  end
+
+  def test_from_a_line_break_opens_a_sentence_and_parts_a_run
+    context = {title: "Zgodba", description: "Pravljica\nVolk je lačen\nLisica pride. Glasba: Janez Novak"}
+    assert_equal ["Janez Novak"], Transcription::KeyTerms.from(context)
+    credits = {title: "Zgodba", description: "Pripoveduje: Ana\r\nGlasba: Bor"}
+    assert_equal ["Ana", "Bor"], Transcription::KeyTerms.from(credits)
+  end
+
   def test_from_dedupes_case_insensitively_keeping_first_spelling
     assert_equal ["Tilka"], terms("Pravljica o deklici", "Zgodba o deklici Tilka in njeni prijateljici TILKA.")
   end

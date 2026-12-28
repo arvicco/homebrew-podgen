@@ -13,7 +13,7 @@ module Transcription
   #   upper-case letter; neighbouring capitalised words parted by spaces
   #   only form one term ("Papá Noel").
   # - Title and description alike: every capitalised term that does not
-  #   open a sentence (first in the text, or after . ! ? …), and every
+  #   open a sentence (first in the text or on a line, or after . ! ? …), and every
   #   opening term of two or more words. A lone opening word is skipped:
   #   in titles of these languages it is mostly a common noun ("Lisica in
   #   volk"), and an engine given it capitalises the noun all through.
@@ -38,10 +38,19 @@ module Transcription
         clean(context[:description], TranscriptMerger::CONTEXT_DESCRIPTION_MAX)]
       candidates = texts.flat_map { runs(it) }.filter_map { it[:words] if !it[:initial] || it[:words].size > 1 }
       candidates.filter_map { fit(it) }.uniq(&:downcase).first(MAX_TERMS)
+    rescue => e # skippable: the terms only bias the engines; none are sent
+      warn "KeyTerms: no key terms (#{e.class})"
+      []
     end
 
+    # Bytes are read as UTF-8 and a legacy encoding is transcoded, as the
+    # merge's context is. A line break is kept as "\n": it ends a sentence
+    # and parts a run; every other whitespace run becomes one space.
     def clean(value, cap)
-      value.to_s.scrub("").unicode_normalize(:nfkc).gsub(/\p{Cf}/, "").gsub(/[[:space:]]+/, " ").strip[0, cap].to_s
+      text = value.to_s
+      text = (text.encoding == Encoding::BINARY) ? text.dup.force_encoding(Encoding::UTF_8) : text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "")
+      text.scrub("").unicode_normalize(:nfkc).gsub(/\p{Cf}/, "")
+        .gsub(/[[:space:]]*[\r\n\u0085\u2028\u2029][[:space:]]*/, "\n").gsub(/[[:space:]&&[^\n]]+/, " ").strip[0, cap].to_s
     end
 
     # Runs of capitalised words: { words: [...], initial: opens a sentence }.
@@ -68,7 +77,10 @@ module Transcription
     end
 
     def sentence_start?(before)
-      before.sub(/[\s¿¡«»"„“”'‘’(\[–—-]+\z/, "").then { it.empty? || it.match?(/[.!?…]\z/) }
+      lead = before[/[\s¿¡«»"„“”'‘’(\[–—-]*\z/]
+      return true if lead.include?("\n")
+
+      before[0, before.length - lead.length].then { it.empty? || it.match?(/[.!?…]\z/) }
     end
 
     # The term within the limits, or nil.
