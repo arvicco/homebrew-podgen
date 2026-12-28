@@ -78,6 +78,9 @@ module Transcription
         {type: "audio", data: Base64.strict_encode64(File.binread(audio_path)), mime_type: mime_type(audio_path)}
       end
       codes = LANGUAGE_CODES[@language.to_s]
+      # Key terms (@key_terms) are not sent: with a multi-word name in
+      # custom_vocabulary the model left spoken sentences out of a story
+      # and corrected no name (measured on a stored episode, P35-3).
       config = codes ? {language_codes: [codes]} : {}
       {model: @model, input: [audio], generation_config: {transcription_config: config}}
     end

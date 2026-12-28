@@ -902,7 +902,7 @@ class TestGeminiEngine < Minitest::Test
 
   # Runs #transcribe against stubbed HTTP; every request lands in @calls as
   # [verb, url, kwargs]. posts: the POST responses in order.
-  def transcribe(language: "sl", posts: [ok(INTERACTION)], inline_max: nil)
+  def transcribe(language: "sl", posts: [ok(INTERACTION)], inline_max: nil, key_terms: [])
     @calls = []
     post = lambda do |url, **kw|
       @calls << [:post, url, kw]
@@ -912,7 +912,7 @@ class TestGeminiEngine < Minitest::Test
       @calls << [:delete, url, kw]
       ok({})
     end
-    engine = Transcription::GeminiEngine.new(language: language)
+    engine = Transcription::GeminiEngine.new(language: language, key_terms: key_terms)
     engine.define_singleton_method(:inline_max_bytes) { inline_max } if inline_max
     HTTParty.stub(:post, post) { HTTParty.stub(:delete, delete) { engine.transcribe(@audio.path) } }
   end
@@ -920,6 +920,14 @@ class TestGeminiEngine < Minitest::Test
   def sent_config(language)
     transcribe(language: language)
     JSON.parse(@calls.first[2][:body])["generation_config"]["transcription_config"]
+  end
+
+  def test_transcribe_key_terms_are_accepted_and_not_sent
+    transcribe
+    without = @calls.first[2][:body]
+    transcribe(key_terms: ["Rozina", "Babbo Natale"])
+    assert_equal without, @calls.first[2][:body]
+    refute_includes without, "custom_vocabulary"
   end
 
   def test_engine_name
