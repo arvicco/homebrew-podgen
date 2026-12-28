@@ -14,6 +14,22 @@ elif [ -f "$HOME/.zshrc" ]; then
   source "$HOME/.zshrc"
 fi
 
+# P37-3: roll a log past 5 MB to <log>.1 before the job appends to it, and
+# reopen the job's stream on the fresh file. Only when that stream IS the
+# log (launchd's StandardOutPath/StandardErrorPath, compared by inode): a
+# run on a terminal or a pipe rolls nothing. No ruby: nothing is rolled.
+LOG_ROLL_BYTES=$((5 * 1024 * 1024))
+log_past_limit() {
+  ruby -e 's = File.for_fd(8, autoclose: false).stat; l = File.stat(ARGV[0])
+    exit(s.dev == l.dev && s.ino == l.ino && l.size > Integer(ARGV[1]) ? 0 : 1)' "$2" "$LOG_ROLL_BYTES" 8>&"$1" 2> /dev/null
+}
+if log_past_limit 1 logs/launchd_stdout.log && mv -f logs/launchd_stdout.log logs/launchd_stdout.log.1; then
+  exec >> logs/launchd_stdout.log
+fi
+if log_past_limit 2 logs/launchd_stderr.log && mv -f logs/launchd_stderr.log logs/launchd_stderr.log.1; then
+  exec 2>> logs/launchd_stderr.log
+fi
+
 # Parse arguments
 PODCAST_NAME="$1"
 shift

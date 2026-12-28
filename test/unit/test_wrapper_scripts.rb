@@ -17,7 +17,7 @@ class TestWrapperScripts < Minitest::Test
     %w[run.sh run_uploads.sh run_status.sh].each { |s| FileUtils.cp(File.join(ROOT, "scripts", s), File.join(@dir, "scripts", s)) }
     @bin = File.join(@dir, "stubbin")
     FileUtils.mkdir_p(@bin)
-    %w[dirname date mkdir].each { |tool| File.symlink(`/usr/bin/which #{tool}`.strip, File.join(@bin, tool)) }
+    %w[dirname date mkdir mv].each { |tool| File.symlink(`/usr/bin/which #{tool}`.strip, File.join(@bin, tool)) }
     @log = File.join(@dir, "calls.log")
     stub("bundle", %(echo "bundle $* awake=${STUB_AWAKE:-none}" >> "#{@log}"\nexit "${STUB_EXIT:-0}"))
   end
@@ -288,6 +288,71 @@ class TestWrapperScripts < Minitest::Test
     assert_match PodgenCLI::StatusCommand::UPLOAD_MARKER_RE, err.lines.first.to_s, "stderr keeps its marker"
   end
 
+  # P37-3: a launchd log past 5 MB is rolled to <log>.1 before the job
+  # appends to it, and the job writes into the fresh file.
+  def test_run_sh_rolls_its_stdout_log_past_5_mb_before_appending
+    stub_ruby
+    stub("bundle", %(echo "out $*"))
+    big = "x" * (LOG_ROLL_BYTES + 1)
+    out_log = write_launchd_log("launchd_stdout.log", big)
+    err_log = write_launchd_log("launchd_stderr.log", "old err\n")
+
+    status = run_script_into_logs("run.sh", "myshow", "--publish", out: out_log, err: err_log)
+
+    assert status.success?
+    assert_equal big, File.read("#{out_log}.1")
+    assert_equal "out exec ruby bin/podgen --quiet generate myshow\nout exec ruby bin/podgen publish myshow\n", File.read(out_log)
+    refute File.exist?("#{err_log}.1"), "a log under the limit stays"
+    assert_match(/\Aold err\n.*podgen publish myshow begin/m, File.read(err_log))
+  end
+
+  def test_run_sh_rolls_its_stderr_log_and_writes_the_markers_to_the_fresh_one
+    stub_ruby
+    out_log = write_launchd_log("launchd_stdout.log", "")
+    err_log = write_launchd_log("launchd_stderr.log", "y" * (LOG_ROLL_BYTES + 1))
+
+    run_script_into_logs("run.sh", "myshow", "--publish", out: out_log, err: err_log)
+
+    assert_equal LOG_ROLL_BYTES + 1, File.size("#{err_log}.1")
+    assert_match(/\A\S+ \S+ podgen publish myshow begin\n\S+ \S+ podgen publish myshow end exit=0\n\z/, File.read(err_log))
+  end
+
+  def test_run_sh_leaves_a_log_at_exactly_5_mb
+    stub_ruby
+    out_log = write_launchd_log("launchd_stdout.log", "x" * LOG_ROLL_BYTES)
+    err_log = write_launchd_log("launchd_stderr.log", "")
+
+    run_script_into_logs("run.sh", "myshow", out: out_log, err: err_log)
+
+    refute File.exist?("#{out_log}.1")
+    assert_equal LOG_ROLL_BYTES, File.size(out_log)
+  end
+
+  # A run whose streams are not the log (a terminal, a pipe) rolls nothing.
+  def test_run_sh_does_not_roll_a_log_it_is_not_writing_to
+    stub_ruby
+    out_log = write_launchd_log("launchd_stdout.log", "x" * (LOG_ROLL_BYTES + 1))
+
+    _out, _err, status = run_script("run.sh", "myshow")
+
+    assert status.success?
+    refute File.exist?("#{out_log}.1")
+  end
+
+  def test_run_uploads_sh_rolls_its_logs_past_5_mb_before_appending
+    stub_ruby
+    out_log = write_launchd_log("uploads_stdout.log", "x" * (LOG_ROLL_BYTES + 1))
+    err_log = write_launchd_log("uploads_stderr.log", "y" * (LOG_ROLL_BYTES + 1))
+
+    status = run_script_into_logs("run_uploads.sh", "bajke", out: out_log, err: err_log)
+
+    assert status.success?
+    assert_equal LOG_ROLL_BYTES + 1, File.size("#{out_log}.1")
+    assert_equal LOG_ROLL_BYTES + 1, File.size("#{err_log}.1")
+    assert_match PodgenCLI::StatusCommand::UPLOAD_MARKER_RE, File.read(out_log).lines.first.to_s
+    assert_match PodgenCLI::StatusCommand::UPLOAD_MARKER_RE, File.read(err_log).lines.first.to_s
+  end
+
   # P31-2: run_status.sh sends the --changes-since lines, the full board
   # once a week (dated by output/status_board_sent), and nothing otherwise.
   def stub_status_run
@@ -445,6 +510,24 @@ class TestWrapperScripts < Minitest::Test
       end
       [readers[0].value, readers[1].value, thread.value]
     end
+  end
+
+  LOG_ROLL_BYTES = 5 * 1024 * 1024
+
+  def write_launchd_log(name, content)
+    path = File.join(@dir, "logs", name)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, content)
+    path
+  end
+
+  # The script with its stdout/stderr opened on the given files in append
+  # mode, the way launchd opens StandardOutPath/StandardErrorPath.
+  def run_script_into_logs(script, *args, out:, err:, env: {})
+    full_env = {"PATH" => @bin, "HOME" => @dir}.merge(env)
+    pid = Process.spawn(full_env, "/bin/bash", File.join(@dir, "scripts", script), *args,
+      unsetenv_others: true, in: File::NULL, out: [out, "a"], err: [err, "a"])
+    Process.wait2(pid).last
   end
 
   def calls

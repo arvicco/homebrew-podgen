@@ -1997,7 +1997,7 @@ podgen/
 │   └── uploads.lock          # Held while the uploads batch runs (output/ level, one per install)
 └── logs/
     ├── <name>/               # Run logs per podcast (token usage, warnings, phase timings)
-    └── launchd_stderr.log    # Shared stderr of the scheduled jobs (publish markers, warnings)
+    └── launchd_stderr.log    # Shared stderr of the scheduled jobs (publish markers, warnings); the wrappers roll a log past 5 MB to <log>.1
 ```
 
 ## Development
