@@ -23,6 +23,7 @@ require_relative "history_maps"
 require_relative "podcast_config"
 require_relative "atomic_writer"
 require_relative "taught_words"
+require_relative "deadline_command"
 
 class SiteGenerator
   include Loggable
@@ -273,6 +274,8 @@ class SiteGenerator
 
   # Side of the square the index thumbnail covers: 92 CSS px on 2x screens.
   THUMB_SIZE = 184
+  # Seconds one thumbnail may take; a cover is resized in well under one.
+  THUMB_TIMEOUT = 30
 
   # The file name the index shows for an episode cover (P36-2): the
   # <base>_thumb.jpg derivative in dir, made only when the live site has
@@ -294,8 +297,10 @@ class SiteGenerator
 
     tmp = "#{dst}.tmp"
     size = "#{THUMB_SIZE}x#{THUMB_SIZE}^"
-    _, _, status = Open3.capture3("magick", cover, "-resize", size, "-strip", "-quality", "85", "jpg:#{tmp}")
-    if status.success? && File.exist?(tmp)
+    # nil: still running at the deadline, killed (P37-9).
+    _, _, status = DeadlineCommand.capture3("magick", cover, "-resize", size, "-strip", "-quality", "85", "jpg:#{tmp}",
+      timeout: THUMB_TIMEOUT)
+    if status&.success? && File.exist?(tmp)
       File.rename(tmp, dst)
       return true
     end

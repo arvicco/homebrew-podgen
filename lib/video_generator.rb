@@ -3,6 +3,7 @@
 require "open3"
 require_relative "loggable"
 require_relative "audio_assembler"
+require_relative "deadline_command"
 
 # Creates an MP4 video from a static cover image and audio file.
 # Output is YouTube-optimized: 1920x1080 HD, H.264 + AAC, faststart.
@@ -17,7 +18,6 @@ class VideoGenerator
   # encoder that stops advancing would otherwise hold the caller, and any
   # lock it has, without end.
   ENCODE_TIMEOUT = 900
-  KILL_GRACE = 2
 
   def initialize(logger: nil, timeout: ENCODE_TIMEOUT)
     @logger = logger
@@ -51,29 +51,9 @@ class VideoGenerator
   # the deadline passes (TimedOut) and when this thread is unwound by
   # anything else, an interrupt included, so it never outlives the call.
   def run_with_deadline(cmd)
-    Open3.popen3(*cmd) do |stdin, stdout, stderr, waiter|
-      stdin.close
-      readers = [stdout, stderr].map { |io| Thread.new { io.read } }
-      begin
-        unless waiter.join(@timeout)
-          raise TimedOut, "ffmpeg video generation did not finish within #{@timeout}s and was killed"
-        end
-        [readers.last.value, waiter.value]
-      ensure
-        stop(waiter)
-        readers.each(&:join)
-      end
-    end
-  end
-
-  def stop(waiter)
-    return unless waiter.alive?
-
-    Process.kill("TERM", waiter.pid)
-    Process.kill("KILL", waiter.pid) unless waiter.join(KILL_GRACE)
-    waiter.join
-  rescue Errno::ESRCH
-    # already gone
+    _, stderr, status = DeadlineCommand.capture3(*cmd, timeout: @timeout) ||
+      raise(TimedOut, "ffmpeg video generation did not finish within #{@timeout}s and was killed")
+    [stderr, status]
   end
 
   # -shortest alone lets the looped still run well past the audio (the

@@ -107,6 +107,24 @@ class TestEngineManager < Minitest::Test
     assert_equal ["[EngineManager] Warning: Cleanup failed (non-fatal): RuntimeError: API down"], warnings
   end
 
+  # P37-6: a cleanup cut at max_tokens takes the same path: raw text kept.
+  def test_single_engine_truncated_cleanup_keeps_raw_text_with_one_warning
+    warnings = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |_m| nil }
+    logger.define_singleton_method(:warning) { |m| warnings << m }
+    mock_engine = MockTranscriptionEngine.new(result: { text: "hello", segments: [], speech_start: 0.0, speech_end: 5.0 })
+    manager = Transcription::EngineManager.new(engine_codes: ["open"], language: "sl", logger: logger)
+    stub_engine(manager, "open", mock_engine)
+    stub_reconciler(manager, MockReconciler.new(cleanup_error: TruncatedOutputError.new("stopped at max_tokens")))
+
+    output = manager.transcribe("/fake.mp3")
+
+    assert_equal "hello", output[:text]
+    assert_nil output[:cleaned]
+    assert_equal ["[EngineManager] Warning: Cleanup failed (non-fatal): TruncatedOutputError: stopped at max_tokens"], warnings
+  end
+
   def test_comparison_mode_runs_all_engines
     open_result = { text: "open text", segments: [] }
     groq_result = { text: "groq text", segments: [], words: [{ word: "groq", start: 0, end: 1 }] }
@@ -280,6 +298,22 @@ class TestEngineManager < Minitest::Test
     Transcription::OpenaiEngine.stub(:new, ->(**) { engine }) { manager.transcribe("/fake.mp3", context: context) }
 
     assert_includes messages, "[EngineManager] Key terms (2): Mačka Tilka, Branko Vidmar"
+  end
+
+  # P37-9: a caller that already logged the run's terms (the story prepass)
+  # asks for no second line.
+  def test_transcribe_without_key_terms_log_line_when_asked
+    messages = []
+    logger = Object.new
+    logger.define_singleton_method(:log) { |m| messages << m }
+    manager = Transcription::EngineManager.new(engine_codes: ["open"], language: "sl", logger: logger, log_key_terms: false)
+    stub_reconciler(manager, MockReconciler.new)
+    engine = MockTranscriptionEngine.new(result: { text: "o", segments: [] })
+    context = { title: "Mačka Tilka", description: "Pravljico je zapisal Branko Vidmar." }
+
+    Transcription::OpenaiEngine.stub(:new, ->(**) { engine }) { manager.transcribe("/fake.mp3", context: context) }
+
+    assert_empty messages.grep(/Key terms/)
   end
 
   def test_transcribe_without_context_builds_engines_with_no_key_terms

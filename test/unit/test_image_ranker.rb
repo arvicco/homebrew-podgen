@@ -253,6 +253,36 @@ class TestImageRanker < Minitest::Test
     def error(msg) = @lines << msg
   end
 
+  public
+
+  # P37-6: overloaded/429/5xx answers are retried like the other Claude sites.
+  def test_rank_retries_rate_limit_error_then_succeeds
+    rankings = [{ "index" => 0, "visual_quality" => 8, "subject_match" => 9,
+                  "has_title_text" => false, "has_overlay_watermark" => false, "reasons" => "ok" }]
+    response = FakeMsg.new([Struct.new(:text).new(JSON.generate("rankings" => rankings))], "end_turn", FakeUsage.new(1, 1))
+    limited = Anthropic::Errors::RateLimitError.new(url: URI("https://api.anthropic.com"), status: 429,
+      headers: {}, body: nil, request: nil, response: nil, message: "rate limited")
+    calls = 0
+    fake_messages = Object.new
+    fake_messages.define_singleton_method(:create) do |**|
+      calls += 1
+      raise limited if calls == 1
+
+      response
+    end
+
+    ranked = Anthropic::Client.stub(:new, Struct.new(:messages).new(fake_messages)) do
+      ranker = ImageRanker.new
+      ranker.define_singleton_method(:sleep) { |_s| nil }
+      ranker.rank(@candidates.first(1), title: "T", description: "D")
+    end
+
+    assert_equal 2, calls
+    assert_equal 17, ranked.first[:score]
+  end
+
+  private
+
   def with_fake_response(response, capture: nil)
     fake_messages = Object.new
     fake_messages.define_singleton_method(:create) { |**kw| capture&.call(kw); response }

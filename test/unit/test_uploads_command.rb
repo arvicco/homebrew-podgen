@@ -819,6 +819,219 @@ class TestUploadsCommand < Minitest::Test
     end
   end
 
+  # ── P37-5: a show whose production run is active is skipped ──
+
+  # Holds output/<pod>/<name> in a forked child (an in-process flock does
+  # not contend); yields, then releases.
+  def with_pod_lock_held(pod, name)
+    holder = start_pod_lock_holder(pod, name)
+    yield
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
+  # The holder's pid, once its lock is taken.
+  def start_pod_lock_holder(pod, name)
+    path = File.join(@tmpdir, "output", pod, name)
+    FileUtils.mkdir_p(File.dirname(path))
+    reader, writer = IO.pipe
+    pid = fork do
+      reader.close
+      File.open(path, File::RDWR | File::CREAT, 0o644).flock(File::LOCK_EX)
+      writer.write("1")
+      writer.close
+      sleep 30
+    end
+    writer.close
+    reader.read(1)
+    pid
+  end
+
+  def recording_cmd(args, calls)
+    cmd = stub_cmd(args)
+    cmd.define_singleton_method(:run_r2_for) do |pod, **|
+      calls << [:r2, pod]
+      R2Result.new(synced: true, tweets_posted: 0, errors: [])
+    end
+    cmd.define_singleton_method(:run_lingq_for) do |pod|
+      calls << [:lingq, pod]
+      LQResult.new(uploaded: 0, attempted: 0, errors: [])
+    end
+    cmd.define_singleton_method(:pending_count_for) { |_| 1 }
+    cmd.define_singleton_method(:run_yt_for) { |pod, max:, **|
+      calls << [:yt, pod]
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    }
+    cmd
+  end
+
+  def test_batch_skips_pod_whose_run_lock_is_held
+    calls = []
+    cmd = recording_cmd(["pod_a,pod_b"], calls)
+
+    out = nil
+    with_pod_lock_held("pod_a", "run.lock") { out, _err = capture_io { @code = cmd.run } }
+
+    assert_equal [[:r2, "pod_b"], [:lingq, "pod_b"], [:yt, "pod_b"]], calls, "nothing runs for pod_a"
+    assert_includes out, "uploads: pod_a skipped: production run active"
+    assert_equal 0, @code, "a skipped show is not a failed batch"
+  end
+
+  def test_batch_skips_pod_whose_scheduled_job_lock_is_held
+    calls = []
+    cmd = recording_cmd(["pod_a"], calls)
+
+    out = nil
+    with_pod_lock_held("pod_a", ProductionRun::JOB_LOCK) { out, _err = capture_io { @code = cmd.run } }
+
+    assert_empty calls
+    assert_includes out, "uploads: pod_a skipped: production run active"
+  end
+
+  def test_batch_skips_youtube_for_pod_whose_run_started_after_its_first_phase
+    calls = []
+    cmd = recording_cmd(["pod_a,pod_b"], calls)
+    holder = nil
+    start = method(:start_pod_lock_holder)
+    # pod_a's generate starts while pod_b's LingQ step runs.
+    cmd.singleton_class.send(:remove_method, :run_lingq_for)
+    cmd.define_singleton_method(:run_lingq_for) do |pod|
+      calls << [:lingq, pod]
+      holder = start.call("pod_a", "run.lock") if pod == "pod_b"
+      LQResult.new(uploaded: 0, attempted: 0, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes calls, [:r2, "pod_a"]
+    refute_includes calls, [:yt, "pod_a"]
+    assert_includes calls, [:yt, "pod_b"]
+    assert_includes out, "uploads: pod_a skipped: production run active"
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
+  def test_round_robin_skips_pod_whose_run_starts_after_round_one
+    calls = []
+    holder = nil
+    start = method(:start_pod_lock_holder)
+    cmd = stub_cmd(["--mode", "round-robin", "pod_a,pod_b"])
+    cmd.define_singleton_method(:run_r2_for) { |_pod, **| R2Result.new(synced: true, tweets_posted: 0, errors: []) }
+    cmd.define_singleton_method(:run_lingq_for) { |_| LQResult.new(uploaded: 0, attempted: 0, errors: []) }
+    pending = { "pod_a" => 3, "pod_b" => 3 }
+    cmd.define_singleton_method(:pending_count_for) { |pod| pending[pod] }
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      calls << pod
+      pending[pod] -= 1
+      # pod_a's generate starts while pod_b's first upload runs.
+      holder ||= start.call("pod_a", "run.lock") if pod == "pod_b"
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_equal %w[pod_a pod_b pod_b pod_b], calls, "pod_a gets no upload once its run holds the lock"
+    assert_equal 1, out.scan("uploads: pod_a skipped: production run active").size, "reported once, not per round"
+    assert_equal 0, @code
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
+  def test_priority_skips_pod_whose_run_starts_during_an_earlier_pods_uploads
+    calls = []
+    holder = nil
+    start = method(:start_pod_lock_holder)
+    cmd = recording_cmd(["pod_a,pod_b"], calls)
+    cmd.singleton_class.send(:remove_method, :run_yt_for)
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      calls << [:yt, pod]
+      holder ||= start.call("pod_b", ProductionRun::JOB_LOCK) if pod == "pod_a"
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes calls, [:yt, "pod_a"]
+    refute_includes calls, [:yt, "pod_b"]
+    assert_includes out, "uploads: pod_b skipped: production run active"
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
+  # ── P37-5: an untracked upload stops the show and fails the batch ──
+
+  def untracked_result(id)
+    YTResult.new(uploaded: 0, attempted: 1, rate_limited: false,
+      errors: [{ type: :untracked_upload, base: "pod_a-2026-01-16", video_id: id,
+                 message: "youtube upload #{id} of pod_a-2026-01-16 is live but not recorded" }])
+  end
+
+  def test_round_robin_untracked_upload_stops_the_pod_and_names_the_id
+    calls = []
+    untracked = untracked_result("vid_u")
+    ok = ok_yt_result
+    cmd = stub_cmd(["--mode", "round-robin", "pod_a,pod_b"])
+    cmd.define_singleton_method(:run_r2_for) { |_| R2Result.new(synced: true, tweets_posted: 0, errors: []) }
+    cmd.define_singleton_method(:run_lingq_for) { |_| LQResult.new(uploaded: 0, attempted: 0, errors: []) }
+    pending = { "pod_a" => 3, "pod_b" => 2 }
+    cmd.define_singleton_method(:pending_count_for) { |pod| pending[pod] }
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      calls << pod
+      next untracked if pod == "pod_a"
+
+      pending[pod] -= 1
+      ok
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_equal %w[pod_a pod_b pod_b], calls, "pod_a is not tried again after an untracked upload"
+    assert_includes out, "untracked_upload"
+    assert_includes out, "vid_u"
+    assert_equal 1, @code
+  end
+
+  def test_priority_untracked_upload_fails_the_batch_and_names_the_id
+    cmd = wire_cmd(["pod_a"], r2: ok_r2_result, lingq: nil, yt: untracked_result("vid_u"))
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes out, "untracked_upload"
+    assert_includes out, "vid_u"
+    assert_equal 1, @code
+  end
+
+  def test_lingq_untracked_upload_is_reported_with_the_lesson_id
+    lq = LQResult.new(uploaded: 0, attempted: 1,
+      errors: [{ type: :untracked_upload, base: "pod_a-2026-01-16", lesson_id: 77,
+                 message: "lingq upload 77 of pod_a-2026-01-16 is live but not recorded" }])
+    yt_calls = []
+    cmd = wire_cmd(["pod_a"], r2: ok_r2_result, lingq: lq, yt: ok_yt_result)
+    cmd.singleton_class.send(:remove_method, :run_yt_for)
+    cmd.define_singleton_method(:run_yt_for) do |pod, max:, **|
+      yt_calls << pod
+      YTResult.new(uploaded: 1, attempted: 1, rate_limited: false, errors: [])
+    end
+
+    out, _err = capture_io { @code = cmd.run }
+
+    assert_includes out, "lingq upload 77"
+    assert_empty yt_calls, "the show's YouTube uploads stop too: the same ledger write would fail"
+    assert_equal 1, @code
+  end
+
   private
 
   # Round-robin harness: each yt call uploads 1 and decrements pending.

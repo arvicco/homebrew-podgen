@@ -51,7 +51,7 @@ module PodgenCLI
       return code if code
 
       config = load_config!
-      logger = PodcastAgent::Logger.new(log_path: config.log_path(episode_date || Date.today), verbosity: @options[:verbosity])
+      logger = PodcastAgent::Logger.new(log_path: config.command_log_path("voice", episode_date || Date.today), verbosity: @options[:verbosity])
       PodcastAgent.logger = logger
 
       basenames = resolve_basenames(config)
@@ -160,24 +160,19 @@ module PodgenCLI
     # --date Y-M-D     → all basenames for that date (no suffix filter)
     # --date Y-M-D{x}  → that exact basename
     # --last N         → N most recent English script files in episodes_dir
-    # neither          → today's basename
+    # neither          → all of today's basenames, as --date today finds them
     def resolve_basenames(config)
       if last_n
         english_script_basenames(config).sort.last(last_n)
-      elsif episode_date
+      else
         # Find existing English script basenames matching the date (and
         # suffix, if given). Don't use config.episode_basename — that
         # returns the NEXT-available suffix for creating new episodes,
-        # not the existing ones we want to re-voice.
-        date_str = episode_date.strftime("%Y-%m-%d")
+        # not the existing ones we want to re-voice (P37-7).
+        date_str = (episode_date || Date.today).strftime("%Y-%m-%d")
         target = "#{config.name}-#{date_str}#{episode_suffix}"
         bases = english_script_basenames(config)
         episode_suffix ? bases.select { |b| b == target } : bases.select { |b| b.include?(date_str) }
-      else
-        # Default: today's basename if its script exists.
-        base = config.episode_basename(Date.today)
-        md_path = File.join(config.episodes_dir, "#{base}_script.md")
-        File.exist?(md_path) || ScriptArtifact.exist?(ScriptArtifact.json_path_for(md_path)) ? [base] : []
       end
     end
 

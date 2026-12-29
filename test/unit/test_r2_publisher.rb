@@ -51,6 +51,45 @@ class TestR2Publisher < Minitest::Test
     assert_equal "25", args[args.index("--max-delete") + 1]
   end
 
+  # P37-3: a log file gets one stats line per interval, not progress frames.
+  def test_no_progress_flag_when_stdout_not_a_tty
+    seed_ep("ep-2026-01-15")
+    args = sync_args { publisher_for_args.run }
+
+    refute_includes args, "--progress"
+    assert_includes args, "--stats-one-line"
+    assert_equal "NOTICE", args[args.index("--stats-log-level") + 1]
+  end
+
+  def test_progress_flag_when_stdout_is_a_tty
+    seed_ep("ep-2026-01-15")
+    args = sync_args do
+      $stdout.define_singleton_method(:tty?) { true }
+      publisher_for_args.run
+    end
+
+    assert_includes args, "--progress"
+    refute_includes args, "--stats-one-line"
+  end
+
+  # P37-3: size + md5 from the bucket listing decide what ships; comparing
+  # modification times read one object's metadata per file and re-stamped
+  # every rebuilt page.
+  def test_sync_compares_by_checksum
+    seed_ep("ep-2026-01-15")
+    args = sync_args { publisher_for_args.run }
+
+    assert_equal 1, args.count("--checksum")
+  end
+
+  def test_quiet_sync_has_neither_progress_nor_stats_flags
+    seed_ep("ep-2026-01-15")
+    args = sync_args { publisher_for_args(options: {verbosity: :quiet}).run }
+
+    refute_includes args, "--progress"
+    refute_includes args, "--stats-one-line"
+  end
+
   def test_sync_args_include_site_thumbnails
     seed_ep("ep-2026-01-15")
     calls = []
@@ -62,8 +101,53 @@ class TestR2Publisher < Minitest::Test
     capture_io { publisher.run }
 
     args = calls.first
-    assert(args.each_cons(2).include?(["--include", "site/**/*_thumb.*"]), args.inspect)
-    assert(args.each_cons(2).include?(["--include", "site/**/*_cover.*"]), args.inspect)
+    assert(args.each_cons(2).include?(["--filter", "+ site/**/*_thumb.*"]), args.inspect)
+    assert(args.each_cons(2).include?(["--filter", "+ site/**/*_cover.*"]), args.inspect)
+  end
+
+  # P37-5: rclone applies every --include before any --exclude, so an
+  # --exclude cannot narrow an include. Ordered --filter rules keep the
+  # in-progress `<base>_concat.mp3` and AtomicWriter's `*.tmp.*` names
+  # (which the cover/thumb/favicon globs match) out of the bucket: the
+  # excludes first, the include globs next, everything else last.
+  def test_sync_args_exclude_in_progress_files_before_any_include
+    seed_ep("ep-2026-01-15")
+    calls = []
+    publisher = build_publisher(config: stub_config, runner: ->(env:, args:) {
+      calls << args
+      true
+    })
+
+    capture_io { publisher.run }
+
+    args = calls.first
+    refute_includes args, "--include", "no --include: it would win over the excludes"
+    rules = args.each_cons(2).filter_map { |flag, value| value if flag == "--filter" }
+    assert_equal ["- *_concat.mp3", "- {{#{R2Publisher::TEMP_NAME_REGEX}}}"], rules.first(2), rules.inspect
+    assert_equal R2Publisher::INCLUDE_GLOBS.map { |g| "+ #{g}" }, rules[2, R2Publisher::INCLUDE_GLOBS.size]
+    assert_equal "- **", rules.last
+  end
+
+  # The temp-name rule matches the shapes the writers into the synced
+  # directories really produce, and no other name containing `.tmp.`.
+  # rclone anchors an unrooted rule at a path-segment start and the end.
+  def test_temp_name_rule_matches_writer_temp_shapes_only
+    rule = Regexp.new("(\\A|/)#{R2Publisher::TEMP_NAME_REGEX}\\z")
+    temp = [
+      "feed.xml.tmp.4242.0a1b2c3d",                       # AtomicWriter
+      "site/en/episodes/show-2026-01-15.html.tmp.77.deadbeef",
+      "episodes/show-2026-01-15.srt.tmp.4242",            # SubtitleGenerator
+      "site/en/episodes/show-2026-01-15_thumb.jpg.tmp"    # SiteGenerator thumbnail
+    ]
+    kept = [
+      "site/en/episodes/my.tmp.notes-2026-01-15.html",
+      "site/en/episodes/show.tmp.1_cover.jpg",
+      "site/en/episodes/show.tmp.2026_thumb.jpg",
+      "feed.xml.tmp.4242.0a1b2c3d.html",
+      "episodes/show-2026-01-15.mp3"
+    ]
+    temp.each { |path| assert_match rule, path }
+    kept.each { |path| refute_match rule, path }
   end
 
   def test_sync_args_max_delete_option_overrides_the_bound
@@ -312,7 +396,7 @@ class TestR2Publisher < Minitest::Test
     out, = capture_io { publisher.run }
 
     assert_match(/R2 sync is show-wide .*2026-01-15 scopes the tweets only/, out)
-    assert_includes calls.first, "episodes/*.mp3"
+    assert_includes calls.first, "+ episodes/*.mp3"
   end
 
   # Q-160 point 10: a wrong explicit id is a failed run, as on LingQ and
@@ -423,6 +507,28 @@ class TestR2Publisher < Minitest::Test
     assert_equal true, seen_at_feed, "the srt exists when the feed is generated"
   end
 
+  # P37-9: a dry run writes no caption files.
+  def test_regenerate_on_a_dry_run_writes_no_srt
+    require "cli/rss_command"
+    require "site_generator"
+    seed_ep("ep-2026-01-15")
+    File.write(File.join(@episodes_dir, "ep-2026-01-15_timestamps.json"),
+      JSON.generate({ "version" => 1, "reconciled" => true, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
+    fake_rss = Object.new
+    fake_rss.define_singleton_method(:run) { 0 }
+    fake_site = Object.new
+    fake_site.define_singleton_method(:generate) { nil }
+
+    publisher = build_publisher(config: stub_config, runner: ->(*) { true }, options: {verbosity: :quiet, dry_run: true})
+    PodgenCLI::RssCommand.stub(:new, ->(*) { fake_rss }) do
+      SiteGenerator.stub(:new, ->(**) { fake_site }) do
+        capture_io { publisher.send(:regenerate!) }
+      end
+    end
+
+    assert_empty Dir.glob(File.join(@episodes_dir, "*.srt*"))
+  end
+
   private
 
   StubR2Config = Struct.new(:episodes_dir, :name, :base_url, :image,
@@ -475,6 +581,21 @@ class TestR2Publisher < Minitest::Test
       rclone_available: rclone_available,
       episode_id: episode_id
     )
+  end
+
+  # The rclone argv of the run made inside the block (stdout captured, so
+  # not a terminal unless the block says otherwise).
+  def sync_args
+    @sync_calls = []
+    capture_io { yield }
+    @sync_calls.first
+  end
+
+  def publisher_for_args(options: {})
+    build_publisher(config: stub_config, options: options, runner: ->(env:, args:) {
+      @sync_calls << args
+      true
+    })
   end
 
   def stub_twitter_agent(tweets)

@@ -418,7 +418,121 @@ class TestStatsCommand < Minitest::Test
     end
   end
 
+  # --- --spend (P37-4) ---
+
+  def test_spend_totals_per_step_from_fixture_log
+    root = spend_root
+
+    out, code = run_stats(root, ["demo", "--spend"])
+
+    assert_equal 0, code
+    assert_includes out, "Spend for demo: 2 run(s) in 2 log file(s)"
+    topic = out.lines.find { |l| l.include?("TopicAgent") }
+    assert_match(/claude-opus-5-5\s+2\s+4000\s+600\s+1000\s+0\s+\$0\.0330/, topic)
+    script = out.lines.find { |l| l.include?("ScriptAgent") }
+    assert_match(/claude-opus-5-5\s+1\s+10000\s+6000\s+0\s+3000\s+\$0\.1606/, script)
+    translation = out.lines.find { |l| l.include?("TranslationAgent") }
+    assert_match(/gpt-6\.2-sol\s+1\s+2800\s+3600\s+0\s+0\s+-/, translation)
+    description = out.lines.find { |l| l.include?("DescriptionAgent") }
+    assert_match(/\(not logged\)\s+1\s+500\s+100\s+0\s+0\s+\?/, description)
+    tts = out.lines.find { |l| l.include?("TTSAgent") }
+    assert_match(/TTSAgent\s+-\s+3\s+-\s+-\s+-\s+-\s+-\s+1500\s*\z/, tts)
+    assert_match(/Total\s.*\$0\.1936\s+1500/, out)
+    assert_includes out, "Unparsed usage lines: 1"
+    assert_includes out, "Usage lines without a priced Claude model: 1"
+  end
+
+  # A call without a priced model is left out of the dollar sum, so the
+  # total line says it covers the priced calls only.
+  def test_spend_total_is_labelled_partial_when_a_call_has_no_price
+    out, = run_stats(spend_root, ["demo", "--spend"])
+
+    assert_match(/^\s+Total \(priced only\)\s/, out)
+  end
+
+  # A usage line that does not parse is left out of the sum as well.
+  def test_spend_total_is_labelled_partial_when_a_usage_line_does_not_parse
+    root = spend_root
+    logs = File.join(root, "logs", "demo")
+    FileUtils.rm_f(Dir.glob(File.join(logs, "*.log")))
+    File.write(File.join(logs, "demo-2026-01-03.log"), <<~LOG)
+      [2026-01-03 10:00:00] Podcast Agent started for 'demo'
+      [2026-01-03 10:00:01] [ScriptAgent] Generating script with claude-opus-5-5
+      [2026-01-03 10:00:02] [ScriptAgent]   Input: 1000 tokens | Output: 500 tokens
+      [2026-01-03 10:00:03] [ScriptAgent]   Input: 1,000,000 tokens | Output: 500 tokens
+    LOG
+
+    out, = run_stats(root, ["demo", "--spend"])
+
+    assert_includes out, "Unparsed usage lines: 1"
+    assert_includes out, "Usage lines without a priced Claude model: 0"
+    assert_match(/^\s+Total \(priced only\)\s/, out)
+  end
+
+  def test_spend_last_n_takes_the_latest_runs
+    root = spend_root
+
+    out, code = run_stats(root, ["demo", "--spend", "--last", "1"])
+
+    assert_equal 0, code
+    assert_includes out, "Spend for demo: last 1 of 2 run(s) in 2 log file(s)"
+    assert_match(/TopicAgent\s+claude-opus-5-5\s+1\s+2000\s+300\s+0\s+0\s+\$0\.0140/, out)
+    refute_includes out, "ScriptAgent"
+    assert_includes out, "Unparsed usage lines: 0"
+  end
+
+  def test_spend_without_pod_is_usage_error
+    out, code = run_stats(spend_root, ["--spend"])
+
+    assert_equal 2, code
+    assert_equal "", out
+  end
+
   private
+
+  # Real log line shapes (usage_logger, tts_agent, translation_agent).
+  SPEND_LOG_1 = <<~LOG
+    [2026-01-01 07:30:06] Loaded guidelines (2975 chars)
+    [2026-01-01 07:30:06] Podcast Agent started for 'demo'
+    [2026-01-01 07:30:06] START Topics
+    [2026-01-01 07:30:06] [TopicAgent] Generating topics with claude-opus-5-5
+    [2026-01-01 07:30:10] [TopicAgent] Topics generated in 4.56s (end_turn)
+    [2026-01-01 07:30:10] [TopicAgent]   Input: 2000 tokens | Output: 300 tokens
+    [2026-01-01 07:30:10] [TopicAgent]   Cache create: 1000 | Cache read: 0
+    [2026-01-01 07:30:10] END Topics (4.6s)
+    [2026-01-01 07:30:24] [ScriptAgent] Generating script with claude-opus-5-5
+    [2026-01-01 07:31:21] [ScriptAgent] Script generated in 57.35s (end_turn)
+    [2026-01-01 07:31:21] [ScriptAgent]   Input: 10000 tokens | Output: 6000 tokens
+    [2026-01-01 07:31:21] [ScriptAgent]   Cache create: 0 | Cache read: 3000
+    [2026-01-01 07:31:22] [ScriptAgent]   Input: many tokens | Output: 5 tokens
+    [2026-01-01 07:33:00] [TTSAgent] Model: eleven_v3, voice: v1 (max 4500 chars/chunk)
+    [2026-01-01 07:33:00] [TTSAgent] Synthesizing segment 1/2: Opening Brief (600 chars)
+    [2026-01-01 07:33:13] [TTSAgent]   Done in 13.5s
+    [2026-01-01 07:33:13] [TTSAgent] Synthesizing segment 2/2: Closing Takeaway (400 chars)
+    [2026-01-01 07:37:00] [TranslationAgent] Translating script to Spanish (es) with gpt-6.2-sol (openai)
+    [2026-01-01 07:37:43] [TranslationAgent] Translation generated in 42.89s (completed)
+    [2026-01-01 07:37:43] [TranslationAgent]   Input: 2800 tokens | Output: 3600 tokens
+    [2026-01-01 07:38:00] [DescriptionAgent] Description generate in 1.2s (end_turn)
+    [2026-01-01 07:38:00] [DescriptionAgent]   Input: 500 tokens | Output: 100 tokens
+  LOG
+
+  SPEND_LOG_2 = <<~LOG
+    [2026-01-02 07:30:06] Podcast Agent started for 'demo'
+    [2026-01-02 07:30:06] [TopicAgent] Generating topics with claude-opus-5-5
+    [2026-01-02 07:30:10] [TopicAgent]   Input: 2000 tokens | Output: 300 tokens
+    [2026-01-02 07:33:00] [TTSAgent] Synthesizing segment 1/1: Opening Brief (500 chars)
+  LOG
+
+  def spend_root
+    root = File.join(@tmpdir, "sroot")
+    FileUtils.mkdir_p(File.join(root, "podcasts", "demo"))
+    File.write(File.join(root, "podcasts", "demo", "guidelines.md"), "# Demo\n\n## Format\n- short\n")
+    logs = File.join(root, "logs", "demo")
+    FileUtils.mkdir_p(logs)
+    File.write(File.join(logs, "demo-2026-01-01.log"), SPEND_LOG_1)
+    File.write(File.join(logs, "demo-2026-01-02.log"), SPEND_LOG_2)
+    root
+  end
 
   def trim_root
     root = File.join(@tmpdir, "troot")

@@ -458,6 +458,25 @@ class TestPublishCommand < Minitest::Test
     assert_equal true, seen_at_feed
   end
 
+  # P37-9: a dry run writes no caption files.
+  def test_regenerate_rss_on_a_dry_run_writes_no_srt
+    cmd = build_command
+    cmd.instance_variable_set(:@podcast_name, "test")
+    cmd.instance_variable_set(:@options, { dry_run: true })
+    base = File.join(@episodes_dir, "test-2026-01-15")
+    File.write("#{base}.mp3", "x")
+    File.write("#{base}_timestamps.json",
+      JSON.generate({ "version" => 1, "reconciled" => true, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "Hi." }] }))
+    fake_rss = Object.new
+    fake_rss.define_singleton_method(:run) { 0 }
+
+    PodgenCLI::RssCommand.stub(:new, ->(*) { fake_rss }) do
+      cmd.send(:regenerate_rss)
+    end
+
+    assert_empty Dir.glob("#{base}.srt*")
+  end
+
   private
 
   StubPublishConfig = Struct.new(:episodes_dir, :name, :transcription_language,

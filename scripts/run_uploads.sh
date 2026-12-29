@@ -15,6 +15,21 @@ elif [ -f "$HOME/.zshrc" ]; then
   source "$HOME/.zshrc"
 fi
 
+# P37-3: roll a log past 5 MB to <log>.1 before the batch appends to it, and
+# reopen the batch's stream on the fresh file (as scripts/run.sh does): only
+# when that stream IS the log, compared by inode. No ruby: nothing rolled.
+LOG_ROLL_BYTES=$((5 * 1024 * 1024))
+log_past_limit() {
+  ruby -e 's = File.for_fd(8, autoclose: false).stat; l = File.stat(ARGV[0])
+    exit(s.dev == l.dev && s.ino == l.ino && l.size > Integer(ARGV[1]) ? 0 : 1)' "$2" "$LOG_ROLL_BYTES" 8>&"$1" 2> /dev/null
+}
+if log_past_limit 1 logs/uploads_stdout.log && mv -f logs/uploads_stdout.log logs/uploads_stdout.log.1; then
+  exec >> logs/uploads_stdout.log
+fi
+if log_past_limit 2 logs/uploads_stderr.log && mv -f logs/uploads_stderr.log logs/uploads_stderr.log.1; then
+  exec 2>> logs/uploads_stderr.log
+fi
+
 PODS="$1"
 shift
 

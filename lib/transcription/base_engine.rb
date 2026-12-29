@@ -33,8 +33,9 @@ module Transcription
     include Retryable
     MAX_RETRIES = 3
     TIMEOUT = 300 # 5 minutes
-    RETRYABLE_ERRORS = [RetriableApiError, Net::OpenTimeout, Net::ReadTimeout, Errno::ETIMEDOUT,
-      OpenSSL::SSL::SSLError, EOFError, Net::WriteTimeout, Errno::EHOSTUNREACH, Errno::ENETUNREACH].freeze
+    # Every connection-level error HttpRetryable retries (connection reset,
+    # refused, broken pipe, DNS, ...), plus a retriable non-2xx status (P37-6).
+    RETRYABLE_ERRORS = [RetriableApiError, *(HttpRetryable::HTTP_EXCEPTIONS - [HttpRetryable::RetriableError])].freeze
 
     # The model id each engine sets from its ENV default (P34-1).
     attr_reader :model

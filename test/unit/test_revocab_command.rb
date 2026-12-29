@@ -505,6 +505,30 @@ class TestRevocabCommand < Minitest::Test
     assert_includes out, "re-annotated 1, skipped 1, failed 0"
   end
 
+  def test_run_refuses_while_run_lock_is_held
+    write_transcript("testpod-2026-09-01")
+    called = false
+    annotator = Object.new
+    annotator.define_singleton_method(:annotate) do |_text, **_|
+      called = true
+      ["marked", ""]
+    end
+
+    cmd = build_command_with("testpod")
+    code = nil
+    err = nil
+    File.open(File.join(@podcast_dir, "run.lock"), File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      _out, err = capture_io do
+        stub_run_setup(cmd) { VocabularyAnnotator.stub(:new, annotator) { code = cmd.run } }
+      end
+    end
+
+    assert_equal 1, code
+    assert_includes err, "revocab refused: a generate run, or revocab / vocab edit / vocab clear, is in progress on 'testpod'"
+    refute called, "no transcript annotated while a run holds the lock"
+  end
+
   # --- P9-8a: ledger per file (only earlier episodes), one shared cache ---
 
   def test_run_ledger_per_file_sees_only_earlier_episodes

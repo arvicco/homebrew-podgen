@@ -154,9 +154,15 @@ module PodgenCLI
         return 2
       end
 
-      cache = VocabCache.for_config(@config)
-      cache.set(@word, @lang, translation: @translation, definition: @definition, source: VocabCache::HAND_EDITED)
-      cache.save
+      # P37-9: a run rewrites the cache it loaded; an edit meanwhile is lost.
+      lock = take_run_lock("vocab edit") or return 1
+      begin
+        cache = VocabCache.for_config(@config)
+        cache.set(@word, @lang, translation: @translation, definition: @definition, source: VocabCache::HAND_EDITED)
+        cache.save
+      ensure
+        lock.close
+      end
       puts "Cached #{@word.downcase} (#{@lang})"
       0
     end
@@ -179,7 +185,7 @@ module PodgenCLI
       lock_path = File.join(show_dir, "run.lock")
       File.open(lock_path, File::RDWR | File::CREAT, 0o644) do |lock|
         unless lock.flock(File::LOCK_EX | File::LOCK_NB)
-          $stderr.puts "A run in progress holds #{lock_path}; vocab clear refused"
+          $stderr.puts run_lock_refusal("vocab clear", lock_path)
           return 1
         end
 

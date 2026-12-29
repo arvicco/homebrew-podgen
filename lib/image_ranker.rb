@@ -6,6 +6,7 @@ require_relative "claude_models"
 require "base64"
 require "json"
 require_relative "loggable"
+require_relative "retryable"
 require_relative "usage_logger"
 
 # Ranks candidate cover images using a single batched Claude vision call.
@@ -23,6 +24,7 @@ require_relative "usage_logger"
 # ties kept in input order.
 class ImageRanker
   include Loggable
+  include Retryable
   include UsageLogger
 
   def initialize(model: nil, logger: nil)
@@ -39,16 +41,20 @@ class ImageRanker
 
     candidates = images.map(&:first)
 
-    response, elapsed = measure_time do
-      @client.messages.create(
-        model: @model,
-        # 4096, not 2000: the sonnet line thinks by default and thinking
-        # shares this budget; the rankings JSON itself is ~70 tokens per
-        # candidate (5 by default). A cap is billed only as used (P8-2).
-        max_tokens: 4096,
-        messages: [{ role: "user", content: build_content(images, title, description) }],
-        **AnthropicClient.effort_params(:image_rank)
-      )
+    # Transient API errors are retried like the other Claude call sites (P37-6).
+    content = build_content(images, title, description)
+    response, elapsed = with_retries(max: 3, on: AnthropicClient::ANTHROPIC_RETRIABLE, reraise: true) do
+      measure_time do
+        @client.messages.create(
+          model: @model,
+          # 4096, not 2000: the sonnet line thinks by default and thinking
+          # shares this budget; the rankings JSON itself is ~70 tokens per
+          # candidate (5 by default). A cap is billed only as used (P8-2).
+          max_tokens: 4096,
+          messages: [{ role: "user", content: content }],
+          **AnthropicClient.effort_params(:image_rank)
+        )
+      end
     end
     log_api_usage("Images ranked", response, elapsed)
 

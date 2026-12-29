@@ -43,6 +43,12 @@ class R2Publisher
     "site/custom.css",
     "site/favicon.*"
   ].freeze
+  # Files written in place while a generate or regen runs (P37-5): the
+  # temp names AtomicWriter (`.tmp.<pid>.<8 hex>`), SubtitleGenerator
+  # (`.tmp.<pid>`) and the site thumbnail (`.tmp`) write next to their
+  # target, as an rclone regex (a glob cannot say "digits only").
+  TEMP_NAME_REGEX = '[^/]*\.tmp(\.[0-9]+(\.[0-9a-f]{8})?)?'
+  EXCLUDE_GLOBS = ["*_concat.mp3", "{{#{TEMP_NAME_REGEX}}}"].freeze
 
   Result = Struct.new(:synced, :tweets_posted, :errors, keyword_init: true) do
     def success? = errors.empty?
@@ -147,11 +153,26 @@ class R2Publisher
     includes << @config.image if @config.respond_to?(:image) && @config.image
 
     args = ["rclone", "sync", source_dir, dest]
-    includes.each { |f| args.push("--include", f) }
+    # P37-5: rclone applies every --include before any --exclude, so the
+    # in-progress `<base>_concat.mp3` and the writers' temp names are
+    # kept out by ordered --filter rules: these excludes, the includes, then
+    # everything else. rclone neither sends nor deletes an excluded name, so
+    # one already in the bucket stays until removed by hand.
+    EXCLUDE_GLOBS.each { |f| args.push("--filter", "- #{f}") }
+    includes.each { |f| args.push("--filter", "+ #{f}") }
+    args.push("--filter", "- **")
     args.push("--max-delete", (@options[:max_delete] || MAX_DELETE).to_s)
+    # P37-3: size + md5 (the listing's ETag) decide what ships. A modtime
+    # compare read every object's metadata with its own request, and the
+    # site, rebuilt before each sync, re-stamped every unchanged page.
+    args.push("--checksum")
     args.push("--dry-run") if @options[:dry_run]
     args.push("-v") if @options[:verbosity] == :verbose
-    args.push("--progress") unless @options[:verbosity] == :quiet
+    # P37-3: progress frames only on a terminal; into a log file they were
+    # nearly all of its bytes. Elsewhere one stats line per interval.
+    unless @options[:verbosity] == :quiet
+      args.push(*($stdout.tty? ? ["--progress"] : ["--stats-one-line", "--stats-log-level", "NOTICE"]))
+    end
 
     env = {
       "RCLONE_CONFIG_R2_TYPE" => "s3",

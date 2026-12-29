@@ -393,6 +393,32 @@ class TestLingQPublisher < Minitest::Test
     assert_equal path, agent.uploads.first[:image_path]
   end
 
+  # P37-5: the ledger write after a live lesson fails; the lesson id is
+  # reported as an untracked upload and the run uploads nothing further.
+  def test_record_failure_after_upload_reports_untracked_lesson_id_and_stops
+    seed_ep("ep-2026-01-15")
+    seed_ep("ep-2026-01-16")
+    ledger = @uploads_path
+    agent = stub_agent do |a|
+      a.upload_with do |**|
+        File.write(ledger, "- not a hash\n")
+        9876
+      end
+    end
+
+    result = nil
+    _out, err = capture_io { result = build_publisher(config: stub_config(lingq_enabled: true), agent: agent).run }
+
+    assert_equal 1, agent.uploads.length, "no further upload after an untracked one"
+    assert_equal 1, result.errors.length
+    error = result.errors.first
+    assert_equal :untracked_upload, error[:type]
+    assert_equal 9876, error[:lesson_id]
+    assert_equal "ep-2026-01-15", error[:base]
+    assert_includes error[:message], "9876"
+    assert_includes err, "9876"
+  end
+
   private
 
   StubLingQConfig = Struct.new(:episodes_dir, :name, :transcription_language,

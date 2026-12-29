@@ -551,7 +551,7 @@ class VocabularyAnnotator
     # When every similar language is a target, each target's own call
     # returns that translation: the prompt does not ask for it again.
     similar = filters[:similar]&.split(/,\s*/)
-    call_filters = (similar&.all? { target_languages.include?(it) }) ? filters.except(:similar) : filters
+    call_filters = (similar&.all? { |l| target_languages.any? { it.casecmp?(l) } }) ? filters.except(:similar) : filters
     calls = target_languages.filter_map do |tl|
       subset = pending ? pending[tl] : entries
       next if subset.empty?

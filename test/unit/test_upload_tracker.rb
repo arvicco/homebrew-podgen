@@ -289,4 +289,63 @@ class TestUploadTracker < Minitest::Test
     data = tracker.load
     assert_equal({}, data)
   end
+  # --- P37-5: ledger writes are serialized across processes ---
+
+  def lock_path = "#{@path}.lock"
+
+  def test_record_waits_while_another_process_holds_the_ledger_lock
+    reader, writer = IO.pipe
+    release_r, release_w = IO.pipe
+    holder = fork do
+      reader.close
+      release_w.close
+      File.open(lock_path, File::RDWR | File::CREAT, 0o644).flock(File::LOCK_EX)
+      writer.write("1")
+      writer.close
+      release_r.read(1)
+    end
+    writer.close
+    release_r.close
+    reader.read(1)
+
+    recorder = Thread.new { @tracker.record("youtube", "PL1", "ep-a", "vid-a") }
+    sleep 0.3
+    assert recorder.alive?, "record must wait for the ledger lock"
+    refute File.exist?(@path), "nothing written while another writer holds the lock"
+
+    release_w.write("1")
+    release_w.close
+    Process.wait(holder)
+    holder = nil
+    recorder.join(5)
+
+    assert_equal({"youtube" => {"PL1" => {"ep-a" => "vid-a"}}}, YAML.safe_load_file(@path))
+  ensure
+    if holder
+      Process.kill(:KILL, holder)
+      Process.wait(holder)
+    end
+  end
+
+  def test_concurrent_records_from_two_processes_keep_every_row
+    pids = %w[a b].map do |tag|
+      fork do
+        tracker = UploadTracker.new(@path)
+        25.times { |i| tracker.record("youtube", "PL1", "ep-#{tag}-#{i}", "vid-#{tag}-#{i}") }
+        exit!(0)
+      end
+    end
+    pids.each { Process.wait(it) }
+
+    assert_equal 50, YAML.safe_load_file(@path)["youtube"]["PL1"].size
+  end
+
+  def test_locked_record_writes_the_same_ledger_bytes
+    @tracker.record("lingq", "coll", "ep-1", 42)
+    @tracker.mark_pending("youtube", "PL1", "ep-1", %w[captions])
+
+    expected = {"lingq" => {"coll" => {"ep-1" => 42}},
+                "youtube_pending" => {"PL1" => {"ep-1" => %w[captions]}}}.to_yaml
+    assert_equal expected, File.read(@path)
+  end
 end

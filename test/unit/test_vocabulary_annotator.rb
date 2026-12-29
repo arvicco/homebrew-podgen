@@ -885,6 +885,14 @@ class TestVocabularyAnnotator < Minitest::Test
     prompts.each_value { refute_includes it, "similar_translations" }
   end
 
+  # P37-9: language names compare without case, as in the prompt line.
+  def test_enrich_multi_language_drops_similar_translations_when_targets_differ_only_in_case
+    prompts = enrich_prompts(%w[Russian English], { similar: "russian, ENGLISH" })
+
+    assert_equal 2, prompts.size
+    prompts.each_value { refute_includes it, "similar_translations" }
+  end
+
   def test_enrich_multi_language_keeps_similar_translations_for_a_similar_language_not_a_target
     prompts = enrich_prompts(%w[Russian English], { similar: "Russian, Polish" })
 

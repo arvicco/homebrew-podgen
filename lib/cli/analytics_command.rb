@@ -179,8 +179,28 @@ module PodgenCLI
             const url = new URL(request.url);
             const path = url.pathname;
 
-            // Log .mp3 downloads to Analytics Engine
-            if (path.endsWith(".mp3")) {
+            // Serve the file from R2, supporting Range requests for audio seeking
+            // and conditional requests (If-None-Match etc.) for revalidation
+            const key = path.slice(1);
+
+            const hasRange = request.headers.has("range");
+            const options = { onlyIf: request.headers };
+            if (hasRange) options.range = request.headers;
+            const object = await env.BUCKET.get(key, options);
+
+            if (!object) {
+              return new Response("Not Found", { status: 404 });
+            }
+
+            // Log .mp3 downloads to Analytics Engine: one data point per GET of
+            // an existing object, whole or from byte 0. A player's two-byte probe
+            // (bytes=0-1) comes before its real fetch from byte 0 and is not counted;
+            // later ranges are not new downloads
+            const range = request.headers.get("range");
+            const startsAtZero = !range || /^bytes=\s*0-/.test(range.trim());
+            const isProbe = !!range && /^bytes=\s*0-1$/.test(range.trim());
+            const counts = path.endsWith(".mp3") && request.method === "GET" && "body" in object && startsAtZero && !isProbe;
+            if (counts) {
               const parts = path.split("/");
               const podcast = parts[1] || "unknown";
               const episode = parts.pop().replace(".mp3", "");
@@ -195,16 +215,6 @@ module PodgenCLI
                 ],
                 doubles: [1],
               });
-            }
-
-            // Serve the file from R2, supporting Range requests for audio seeking
-            const key = path.slice(1);
-
-            const hasRange = request.headers.has("range");
-            const object = await env.BUCKET.get(key, hasRange ? { range: request.headers } : {});
-
-            if (!object) {
-              return new Response("Not Found", { status: 404 });
             }
 
             const headers = new Headers();
@@ -229,14 +239,21 @@ module PodgenCLI
             };
             if (types[ext]) headers.set("content-type", types[ext]);
 
-            // Short cache for feeds so podcast apps get fresh content
-            if (ext === "xml") {
+            // Short cache for feeds and site pages so apps and visitors get fresh content
+            if (ext === "xml" || ext === "html") {
               headers.set("cache-control", "public, max-age=300");
             } else {
               headers.set("cache-control", "public, max-age=86400");
             }
 
             headers.set("access-control-allow-origin", "*");
+
+            // A failed precondition returns the object without a body:
+            // 304 for If-None-Match / If-Modified-Since, 412 for If-Match / If-Unmodified-Since
+            if (!("body" in object)) {
+              const strict = request.headers.has("if-match") || request.headers.has("if-unmodified-since");
+              return new Response(null, { status: strict ? 412 : 304, headers });
+            }
 
             if (hasRange && object.range) {
               const rangeStart = object.range.offset;

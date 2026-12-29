@@ -2,6 +2,7 @@
 
 require "optparse"
 require "did_you_mean"
+require "fileutils"
 
 root = File.expand_path("../..", __dir__)
 require_relative File.join(root, "lib", "podcast_config")
@@ -54,6 +55,27 @@ module PodgenCLI
       @config = PodcastConfig.new(@podcast_name)
       @config.load_env!
       @config
+    end
+
+    # The show's run lock (the one generate holds for its run), opened and
+    # held exclusively; nil, after a message naming command_name, when a run
+    # holds it. The caller closes the returned file to release it.
+    def take_run_lock(command_name)
+      lock_path = File.join(File.dirname(@config.episodes_dir), "run.lock")
+      FileUtils.mkdir_p(File.dirname(lock_path))
+      lock = File.open(lock_path, File::RDWR | File::CREAT, 0o644)
+      return lock if lock.flock(File::LOCK_EX | File::LOCK_NB)
+
+      lock.close
+      $stderr.puts run_lock_refusal(command_name, lock_path)
+      nil
+    end
+
+    # The one wording for a refusal on a held run lock (P37-9): generate,
+    # revocab, vocab edit and vocab clear all take it, so it names each.
+    def run_lock_refusal(command_name, lock_path)
+      "#{command_name} refused: a generate run, or revocab / vocab edit / vocab clear, " \
+        "is in progress on '#{@podcast_name}' (it holds #{lock_path})"
     end
 
     # Raises if any positional args remain after expected positionals were

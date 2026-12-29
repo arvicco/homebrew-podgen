@@ -12,6 +12,10 @@ class TestVideoGenerator < Minitest::Test
   end
 
   def teardown
+    if @stuck_dir
+      system("pkill", "-KILL", "-f", @stuck_dir, err: File::NULL)
+      FileUtils.rm_rf(@stuck_dir)
+    end
     FileUtils.rm_rf(@tmpdir)
   end
 
@@ -91,39 +95,40 @@ class TestVideoGenerator < Minitest::Test
 
   def test_generate_kills_ffmpeg_and_raises_when_it_exceeds_the_time_limit
     output_path = File.join(@tmpdir, "episode.mp4")
-    pid_path = File.join(@tmpdir, "pid")
     generator = VideoGenerator.new(timeout: 0.5)
+    started = now
 
-    error = generator.stub :ffmpeg_command, stuck_command(pid_path) do
+    error = generator.stub :ffmpeg_command, stuck_command do
       assert_raises(VideoGenerator::TimedOut) { generator.generate("audio.mp3", "cover.jpg", output_path) }
     end
 
+    assert_operator now - started, :<, 0.5 + DeadlineCommand::KILL_GRACE + 2, "must end at the bound"
     assert_kind_of RuntimeError, error, "the caller reports it as this episode's failure"
     assert_match(/0\.5s/, error.message)
-    refute process_alive?(Integer(File.read(pid_path))), "the stuck child must be gone"
-    assert_equal ["pid"], Dir.children(@tmpdir), "no mp4 and no part leftovers"
+    assert_none_left
+    assert_empty Dir.children(@tmpdir), "no mp4 and no part leftovers"
   end
 
   def test_generate_kills_ffmpeg_when_interrupted
     output_path = File.join(@tmpdir, "episode.mp4")
-    pid_path = File.join(@tmpdir, "pid")
+    command = stuck_command
     runner = Thread.new do
-      @generator.stub :ffmpeg_command, stuck_command(pid_path) do
+      @generator.stub :ffmpeg_command, command do
         @generator.generate("audio.mp3", "cover.jpg", output_path)
       end
     end
     runner.report_on_exception = false
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
-    sleep 0.05 until File.size?(pid_path) || !runner.alive? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-    assert File.size?(pid_path), "the fake command never started"
+    deadline = now + 10
+    sleep 0.05 until stuck_sleep_up? || !runner.alive? || now > deadline
+    assert stuck_sleep_up?, "the fake command never started"
 
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    started = now
     runner.raise(Interrupt)
 
     assert_raises(Interrupt) { runner.value }
-    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10, "must not wait for the child to finish"
-    refute process_alive?(Integer(File.read(pid_path))), "an interrupt must take the child with it"
-    assert_equal ["pid"], Dir.children(@tmpdir)
+    assert_operator now - started, :<, 10, "must not wait for the child to finish"
+    assert_none_left
+    assert_empty Dir.children(@tmpdir)
   end
 
   def test_default_time_limit_is_bounded
@@ -175,19 +180,29 @@ class TestVideoGenerator < Minitest::Test
 
   private
 
-  # A command that records its pid, leaves a part file and never finishes.
-  def stuck_command(pid_path)
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+  # A command that leaves a part file and never finishes. Its shell and the
+  # sleep it waits on both carry a unique directory in their command lines,
+  # so the tests can tell whether anything of it remains, started or not.
+  def stuck_command
+    @stuck_dir = Dir.mktmpdir("podgen_video_stuck")
+    sleep_path = File.join(@stuck_dir, "sleep")
+    File.symlink("/bin/sleep", sleep_path)
     ->(_image, _audio, part_path, _seconds) {
-      ["sh", "-c", 'echo $$ > "$0"; echo partial > "$1"; exec sleep 60', pid_path, part_path]
+      ["sh", "-c", 'echo partial > "$1"; "$0" 60', sleep_path, part_path]
     }
   end
 
-  def process_alive?(pid)
-    Process.kill(0, pid)
-    true
-  rescue Errno::ESRCH
-    false
+  def stuck_sleep_up? = system("pgrep", "-f", File.join(@stuck_dir, "sleep"), out: File::NULL)
+
+  def assert_none_left
+    deadline = now + 3
+    sleep 0.05 while stuck_left? && now < deadline
+    refute stuck_left?, "a process of the stuck command outlived the call"
   end
+
+  def stuck_left? = system("pgrep", "-f", @stuck_dir, out: File::NULL)
 
   def ffmpeg_available?
     system("ffmpeg", "-version", out: File::NULL, err: File::NULL)

@@ -108,7 +108,7 @@ class TestYouTubeDownloader < Minitest::Test
 
   # Fake yt-dlp: writes the file its -o template names, with the given ext.
   def fake_yt_dlp(ext, written)
-    ->(*args) {
+    ->(*args, timeout:) {
       path = args[args.index("-o") + 1].sub("%(ext)s", ext)
       File.write(path, "x")
       written << path
@@ -118,8 +118,9 @@ class TestYouTubeDownloader < Minitest::Test
 
   def test_download_audio_two_calls_get_distinct_random_suffixed_paths
     written = []
-    paths = Open3.stub(:capture3, fake_yt_dlp("mp3", written)) do
-      [build_downloader.download_audio("https://youtu.be/a"), build_downloader.download_audio("https://youtu.be/b")]
+    dl = build_downloader
+    paths = dl.stub(:capture, fake_yt_dlp("mp3", written)) do
+      [dl.download_audio("https://youtu.be/a"), dl.download_audio("https://youtu.be/b")]
     end
 
     paths.each { |p| assert_match(/podgen_yt_#{Process.pid}_\h{8}\.mp3\z/, p) }
@@ -130,13 +131,86 @@ class TestYouTubeDownloader < Minitest::Test
 
   def test_download_thumbnail_random_suffixed_path_found
     written = []
-    path = Open3.stub(:capture3, fake_yt_dlp("jpg", written)) do
-      build_downloader.download_thumbnail("https://youtu.be/a")
+    dl = build_downloader
+    path = dl.stub(:capture, fake_yt_dlp("jpg", written)) do
+      dl.download_thumbnail("https://youtu.be/a")
     end
 
     assert_match(/podgen_thumb_#{Process.pid}_\h{8}\.jpg\z/, path)
   ensure
     written&.each { |p| FileUtils.rm_f(p) }
+  end
+
+  # --- P37-6: every yt-dlp run ends within a bound ---
+
+  # A yt-dlp on PATH that never answers in time: it starts a child and waits
+  # on it. The script and the child (a sleep linked into the same unique
+  # directory) both carry that directory in their command lines, so the
+  # tests can tell whether anything of it remains, started or not.
+  def with_stuck_yt_dlp
+    Dir.mktmpdir("podgen_stuck_ytdlp") do |dir|
+      sleep_path = File.join(dir, "sleep")
+      File.symlink("/bin/sleep", sleep_path)
+      script = File.join(dir, "yt-dlp")
+      File.write(script, "#!/bin/sh\n\"#{sleep_path}\" 60 &\nwait\n")
+      File.chmod(0o755, script)
+      saved = ENV["PATH"]
+      ENV["PATH"] = "#{dir}:#{saved}"
+      yield dir
+    ensure
+      ENV["PATH"] = saved
+      system("pkill", "-KILL", "-f", dir, err: File::NULL)
+    end
+  end
+
+  def bounded_downloader
+    dl = build_downloader
+    dl.instance_variable_set(:@query_timeout, 1.0)
+    dl.instance_variable_set(:@download_timeout, 1.0)
+    dl
+  end
+
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+  def assert_all_gone(dir)
+    left = -> { system("pgrep", "-f", dir, out: File::NULL) }
+    deadline = now + 3
+    sleep 0.05 while left.call && now < deadline
+    refute left.call, "a yt-dlp process outlived the call"
+  end
+
+  def test_fetch_metadata_kills_a_stuck_yt_dlp_and_its_children_at_the_deadline
+    with_stuck_yt_dlp do |dir|
+      err = assert_raises(YouTubeDownloader::TimedOut) { bounded_downloader.fetch_metadata("https://youtu.be/a") }
+      assert_kind_of RuntimeError, err
+      assert_match(/1\.0s/, err.message)
+      assert_all_gone(dir)
+    end
+  end
+
+  def test_download_audio_kills_a_stuck_yt_dlp_at_the_deadline
+    with_stuck_yt_dlp do |dir|
+      assert_raises(YouTubeDownloader::TimedOut) { bounded_downloader.download_audio("https://youtu.be/a") }
+      assert_all_gone(dir)
+    end
+  end
+
+  def test_thumbnail_and_captions_give_up_at_the_deadline_non_fatally
+    with_stuck_yt_dlp do |dir|
+      dl = bounded_downloader
+      started = now
+      assert_nil dl.download_thumbnail("https://youtu.be/a")
+      assert_nil dl.fetch_captions("https://youtu.be/a", language: "sl")
+      assert_operator now - started, :<, 2 * (1.0 + DeadlineCommand::KILL_GRACE) + 2, "both calls must end at the bound"
+      assert_all_gone(dir)
+    end
+  end
+
+  def test_default_bounds_are_set
+    dl = YouTubeDownloader.new
+    assert_equal YouTubeDownloader::QUERY_TIMEOUT, dl.instance_variable_get(:@query_timeout)
+    assert_equal YouTubeDownloader::DOWNLOAD_TIMEOUT, dl.instance_variable_get(:@download_timeout)
+    assert_operator YouTubeDownloader::DOWNLOAD_TIMEOUT, :<=, 3600
   end
 
   private

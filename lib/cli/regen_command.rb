@@ -136,6 +136,11 @@ module PodgenCLI
         $stderr.puts "  ✗ #{base}: no timestamps at #{ts_path} — cannot regenerate .srt"
         return false
       end
+      # P37-9: the feed's rule (write_missing): raw engine text never ships.
+      unless SubtitleGenerator.publishable?(ts_path)
+        $stderr.puts "  ✗ #{base}: timing not reconciled or without text — .srt not written"
+        return false
+      end
       SubtitleGenerator.generate_srt(ts_path, srt_path)
       puts "  ✓ srt: #{srt_path}" unless quiet?
       true

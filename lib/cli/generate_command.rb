@@ -133,7 +133,7 @@ module PodgenCLI
       lock_path = File.join(File.dirname(@config.episodes_dir), "run.lock")
       @lock_file = File.open(lock_path, File::RDWR | File::CREAT, 0o644)
       unless @lock_file.flock(File::LOCK_EX | File::LOCK_NB)
-        $stderr.puts "Another instance is already running for '#{@podcast_name}' (lockfile: #{lock_path})"
+        $stderr.puts run_lock_refusal("generate", lock_path)
         @lock_file.close
         return 1
       end
@@ -505,11 +505,12 @@ module PodgenCLI
       # error (P31-1); the exit code is untouched, the others still ship.
       @lost_languages = []
       not_served = Hash.new { |h, k| h[k] = [] }
+      renderings = start_renderings(script, languages, @base_name)
 
       languages.each do |lang|
         lang_code = lang["code"]
         begin
-          output_path = produce_single_language(script, lang, @base_name, intro_path, outro_path)
+          output_path = produce_single_language(script, lang, @base_name, intro_path, outro_path, renderings[lang_code])
           output_paths << output_path
           @logger.log("\u2713 Episode ready (#{lang_code}): #{output_path}")
           puts "\u2713 Episode ready (#{lang_code}): #{output_path}" unless @options[:verbosity] == :quiet
@@ -530,6 +531,104 @@ module PodgenCLI
 
       raise "All languages failed — no episodes produced" if output_paths.empty?
       output_paths
+    ensure
+      stop_renderings(renderings) if renderings
+    end
+
+    # The renderings into the non-primary languages, all started at once on
+    # their own threads: { code => Rendering }. Each logs into its own buffer,
+    # replayed when the language is reached, so its block stays contiguous.
+    Rendering = Struct.new(:thread, :buffer)
+
+    def start_renderings(script, languages, base_name)
+      languages.reject { |lang| lang["code"] == @config.primary_language }.to_h do |lang|
+        buffer = LogBuffer.new
+        thread = Thread.new do
+          Thread.current.report_on_exception = false
+          render_language_script(script, lang, "#{base_name}-#{lang['code']}", buffer)
+        end
+        [lang["code"], Rendering.new(thread, buffer)]
+      end
+    end
+
+    # The language's script once its rendering has finished; its buffered
+    # lines reach the log first. A failed rendering raises here, in the
+    # language's turn, exactly as the serial loop did.
+    def join_rendering(rendering)
+      rendering.thread.value
+    ensure
+      rendering.buffer.replay_to(@logger)
+    end
+
+    # Every rendering is stopped and joined before produce_episodes returns
+    # or raises: a run leaving early (a kill, an error outside the
+    # per-language rescue, even mid-join) leaves none still running. A
+    # finished thread is untouched by the kill.
+    def stop_renderings(renderings)
+      renderings.each_value do |rendering|
+        rendering.thread.kill.join
+      rescue # skippable: that rendering's own failure, counted in its language's turn (or the run is ending)
+        nil
+      ensure
+        rendering.buffer.replay_to(@logger)
+      end
+    end
+
+    def render_language_script(script, lang, lang_basename, logger)
+      lang_code = lang["code"]
+      translated_path = File.join(@config.episodes_dir, "#{lang_basename}_script.md")
+      translated_script, translated_source = ScriptArtifact.read_with_fallback(translated_path)
+      if @options[:from_script] && translated_script
+        logger.log("--from-script: loaded translated script for #{lang_code} from #{translated_path} (#{translated_source == :json ? 'JSON' : 'legacy markdown'})")
+        translated_script
+      else
+        logger.log("--from-script: no saved #{lang_code} script, translating from English") if @options[:from_script]
+        logger.phase_start("Translation (#{lang_code})")
+        translator = TranslationAgent.new(
+          target_language: lang_code,
+          backend: lang["translator"] || "claude",
+          model_override: lang["translation_model"],
+          glossary: @config.translation_glossary_for(lang_code),
+          logger: logger
+        )
+        translated = translator.translate(script)
+        logger.phase_end("Translation (#{lang_code})")
+        translated
+      end
+    end
+
+    # A logger for one thread: holds every line until replay_to hands them,
+    # in order, to the run's logger. Phase lines carry their own elapsed time.
+    class LogBuffer
+      def initialize
+        @entries = []
+        @started = {}
+        @replayed = false
+      end
+
+      def log(message) = @entries << [:log, message]
+      def warning(message) = @entries << [:warning, message]
+      def error(message) = @entries << [:error, message]
+
+      def phase_start(name)
+        @started[name] = Time.now
+        log("START #{name}")
+      end
+
+      def phase_end(name)
+        elapsed = @started[name] ? Time.now - @started[name] : 0
+        log("END #{name} (#{elapsed.round(2)}s)")
+      end
+
+      def replay_to(logger)
+        return if @replayed
+
+        @replayed = true
+        @entries.each do |kind, message|
+          kind = :log if kind == :warning && !logger.respond_to?(:warning)
+          logger.public_send(kind, message)
+        end
+      end
     end
 
     # One line per model the vendor does not serve, naming the languages it
@@ -543,35 +642,13 @@ module PodgenCLI
       end
     end
 
-    def produce_single_language(script, lang, base_name, intro_path, outro_path)
+    def produce_single_language(script, lang, base_name, intro_path, outro_path, rendering)
       lang_code = lang["code"]
       voice_id = lang["voice_id"]
       primary = lang_code == @config.primary_language
       lang_basename = primary ? base_name : "#{base_name}-#{lang_code}"
 
-      lang_script = if primary
-        script
-      else
-        translated_path = File.join(@config.episodes_dir, "#{lang_basename}_script.md")
-        translated_script, translated_source = ScriptArtifact.read_with_fallback(translated_path)
-        if @options[:from_script] && translated_script
-          @logger.log("--from-script: loaded translated script for #{lang_code} from #{translated_path} (#{translated_source == :json ? 'JSON' : 'legacy markdown'})")
-          translated_script
-        else
-          @logger.log("--from-script: no saved #{lang_code} script, translating from English") if @options[:from_script]
-          @logger.phase_start("Translation (#{lang_code})")
-          translator = TranslationAgent.new(
-            target_language: lang_code,
-            backend: lang["translator"] || "claude",
-            model_override: lang["translation_model"],
-            glossary: @config.translation_glossary_for(lang_code),
-            logger: @logger
-          )
-          translated = translator.translate(script)
-          @logger.phase_end("Translation (#{lang_code})")
-          translated
-        end
-      end
+      lang_script = primary ? script : join_rendering(rendering)
       lang_script = check_language_script(lang_script, lang_code) unless primary
 
       # TranslationAgent#carry_over_sources already attaches English sources

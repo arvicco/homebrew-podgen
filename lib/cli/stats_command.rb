@@ -40,7 +40,8 @@ module PodgenCLI
         opts.on("--top N", Integer, "Limit --words to top N rows (default 50, 0 = all)") { |n| @top = n }
         opts.on("--sort COL", %w[body vocab], "Sort --words by 'body' (default) or 'vocab' frequency") { |s| @sort = s }
         opts.on("--vocab-health", "Vocabulary census: repeats, levels, key-term misses, drift") { @vocab_health = true }
-        opts.on("--last N", Integer, "Limit --vocab-health / --trim-replay to the latest N") do |n|
+        opts.on("--spend", "Per-step API tokens, Claude dollars and TTS characters from the run logs") { @spend = true }
+        opts.on("--last N", Integer, "Limit --vocab-health / --trim-replay / --spend to the latest N") do |n|
           raise OptionParser::InvalidArgument, "--last #{n} (must be positive)" unless n.positive?
           @last = n
         end
@@ -72,13 +73,15 @@ module PodgenCLI
     def run
       # P34-10, P35-4: an unknown name exits 2 in every mode that reads local
       # data, no backtrace; --downloads asks the analytics service by name.
-      downloads_only = @downloads && !(@trim_replay || @vocab_health || @words)
+      downloads_only = @downloads && !(@trim_replay || @vocab_health || @words || @spend)
       if @podcast_name && !downloads_only && (code = require_podcast!("stats"))
         return code
       end
 
       if @trim_replay
         return run_trim_replay
+      elsif @spend
+        return run_spend
       elsif @vocab_health
         return run_vocab_health
       elsif @words
@@ -95,6 +98,7 @@ module PodgenCLI
         $stderr.puts "       podgen stats --all"
         $stderr.puts "       podgen stats --downloads [podcast] [--days N]"
         $stderr.puts "       podgen stats --today|--week|--month [podcast]"
+        $stderr.puts "       podgen stats <podcast> --spend [--last N]"
         $stderr.puts
         if available.any?
           $stderr.puts "Available podcasts:"
@@ -162,6 +166,37 @@ module PodgenCLI
         lines = @split ? health.split_lines(name, split: @split, seed: @seed || 1) : health.lines(name, last: @last)
         lines.each { |line| puts line }
       end
+      0
+    end
+
+    # P37-4: per-step spend drivers summed from the show's run logs (read only).
+    def run_spend
+      unless @podcast_name
+        $stderr.puts "Usage: podgen stats <podcast> --spend [--last N]"
+        return 2
+      end
+
+      require_relative "../spend_report"
+      report = SpendReport.new(log_dir: PodcastConfig.new(@podcast_name).log_dir, last: @last)
+      scope = @last ? "last #{report.runs.length} of #{report.total_runs}" : report.total_runs.to_s
+      puts "Spend for #{@podcast_name}: #{scope} run(s) in #{report.files.length} log file(s)"
+      puts
+
+      fmt = "  %-20s %-20s %6s %9s %9s %9s %9s %10s %10s\n"
+      printf fmt, "STEP", "MODEL", "CALLS", "INPUT", "OUTPUT", "CACHE W", "CACHE R", "CLAUDE $", "TTS CHARS"
+      report.rows.each_value do |r|
+        tokens = r.tts? ? %w[- - - -] : [r.input, r.output, r.cache_write, r.cache_read]
+        dollars = if r.dollars then format("$%.4f", r.dollars)
+        elsif r.tts? || r.model != SpendReport::NO_MODEL && !r.model.start_with?("claude") then "-"
+        else "?"
+        end
+        printf fmt, truncate(r.step, 20), truncate(r.model || "-", 20), r.calls, *tokens, dollars,
+          r.tts? ? r.chars : "-"
+      end
+      printf fmt, (report.unpriced.zero? && report.unparsed.zero?) ? "Total" : "Total (priced only)", "", "", "", "", "", "", format("$%.4f", report.total_dollars), report.total_chars
+      puts
+      puts "  Unparsed usage lines: #{report.unparsed}"
+      puts "  Usage lines without a priced Claude model: #{report.unpriced}"
       0
     end
 

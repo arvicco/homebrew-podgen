@@ -92,6 +92,10 @@ module PodgenCLI
         return 0
       end
 
+      # P37-9: the run lock generate holds: both rewrite transcripts and the
+      # gloss cache, so neither starts while the other runs.
+      @lock_file = take_run_lock("revocab") or return 1
+
       puts "Re-annotating #{selected.length} transcript(s) (#{language}, #{cutoff}+ cutoff, definitions in #{target_languages.join(', ')})"
 
       processed = 0
@@ -125,6 +129,8 @@ module PodgenCLI
       tally += " (#{failed.join(", ")})" if failed.any?
       puts tally
       failed.any? ? 1 : 0
+    ensure
+      @lock_file&.close
     end
 
     private

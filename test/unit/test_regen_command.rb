@@ -108,6 +108,33 @@ class TestRegenCommand < Minitest::Test
     assert_equal 1, srt_calls.length
   end
 
+  # P37-9: the same rule the feed's write_missing applies: an .srt only
+  # from reconciled timing with text.
+  def test_subtitles_skips_unreconciled_timing
+    write_episode_files("mypod-2026-05-16")
+    ts_path = File.join(@config.episodes_dir, "mypod-2026-05-16_timestamps.json")
+    File.write(ts_path, JSON.generate("version" => 1, "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "raw" }]))
+
+    _, err = capture_io do
+      @code = PodgenCLI::RegenCommand.new(["mypod", "2026-05-16", "--subtitles"], { verbosity: :quiet }).run
+    end
+
+    assert_equal 1, @code
+    assert_match(/not reconciled/, err)
+    refute File.exist?(File.join(@config.episodes_dir, "mypod-2026-05-16.srt"))
+  end
+
+  def test_subtitles_writes_srt_from_reconciled_timing
+    write_episode_files("mypod-2026-05-16")
+
+    capture_io do
+      @code = PodgenCLI::RegenCommand.new(["mypod", "2026-05-16", "--subtitles"], { verbosity: :quiet }).run
+    end
+
+    assert_equal 0, @code
+    assert_match(/x/, File.read(File.join(@config.episodes_dir, "mypod-2026-05-16.srt")))
+  end
+
   def test_subtitles_errors_when_timestamps_missing
     write_episode_files("mypod-2026-05-16", timestamps: false)
     _, err = capture_io do
@@ -289,7 +316,7 @@ class TestRegenCommand < Minitest::Test
     File.write(File.join(dir, "#{base}.mp3"), "audio")
     if timestamps
       File.write(File.join(dir, "#{base}_timestamps.json"), JSON.pretty_generate(
-        "version" => 1, "engine" => "groq", "intro_duration" => 0.0,
+        "version" => 1, "engine" => "groq", "intro_duration" => 0.0, "reconciled" => true,
         "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "x" }]
       ))
     end
@@ -305,7 +332,7 @@ class TestRegenCommand < Minitest::Test
     File.write(File.join(dir, "#{base}_transcript.md"), "# T\n\n## Transcript\n\nC.\n")
     File.write(File.join(dir, "#{base}.mp3"), "audio")
     File.write(File.join(dir, "#{base}_timestamps.json"), JSON.pretty_generate(
-      "version" => 1, "engine" => "groq", "intro_duration" => 0.0,
+      "version" => 1, "engine" => "groq", "intro_duration" => 0.0, "reconciled" => true,
       "segments" => [{ "start" => 0.0, "end" => 1.0, "text" => "x" }]
     ))
     File.write(File.join(dir, "#{base}_cover.jpg"), "img") if with_cover

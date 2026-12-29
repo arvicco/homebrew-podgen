@@ -416,6 +416,13 @@ class PodcastConfig
     File.join(@log_dir, "#{episode_basename(date)}.log")
   end
 
+  # Log of a command that works on existing episodes (voice, render,
+  # translate): <name>-<date>-<command>.log. Never log_path, which names the
+  # NEXT free episode slot, a log a later generate would append to (P37-7).
+  def command_log_path(command, date = Date.today)
+    File.join(@log_dir, "#{@name}-#{date.strftime("%Y-%m-%d")}-#{command}.log")
+  end
+
   # Project root: resolved via PODGEN_ROOT env var (set by bin/podgen),
   # falling back to the code location (for direct script usage).
   def self.root

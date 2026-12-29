@@ -508,6 +508,18 @@ class TestTranscriptMerger < Minitest::Test
     end
   end
 
+  # P37-6: a max_tokens stop is a cut transcript, never the final text;
+  # the identical request cannot heal, so it is not retried.
+  def test_max_tokens_stop_raises_truncated_output
+    reconciler = build_reconciler
+    client = stub_client(reconciler, "Bil je nekoč kralj, ki je")
+    client.stop_reason = "max_tokens"
+
+    assert_raises(TruncatedOutputError) { reconciler.cleanup("Bil je nekoč kralj, ki je imel tri hčere.") }
+    assert_raises(TruncatedOutputError) { reconciler.reconcile({ "open" => "a b", "groq" => "a c" }) }
+    assert_equal 2, client.calls.size
+  end
+
   private
 
   class WarnLogger
@@ -557,19 +569,20 @@ class TestTranscriptMerger < Minitest::Test
 
   class MockClient
     attr_reader :calls
+    attr_writer :stop_reason
     def initialize(text) = (@text = text; @calls = [])
     def messages = self
     def last_call = @calls.last
 
     def create(**kw)
       @calls << kw
-      MockMsg.new(@text)
+      MockMsg.new(@text, stop_reason: @stop_reason || "end_turn")
     end
   end
 
   class MockMsg
-    def initialize(text) = @text = text
-    def stop_reason = "end_turn"
+    attr_reader :stop_reason
+    def initialize(text, stop_reason: "end_turn") = (@text = text; @stop_reason = stop_reason)
     def usage = MockUsage.new
     def content = [MockBlock.new(@text)]
   end

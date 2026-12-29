@@ -56,7 +56,9 @@ class PostPipelineUploads
     )
 
     # Record in tracking so publish --lingq doesn't re-upload
-    record_lingq_upload(lc[:collection], base_name, lesson_id)
+    UploadTracker::UntrackedUpload.guard(:lingq, base_name, lesson_id) do
+      record_lingq_upload(lc[:collection], base_name, lesson_id)
+    end
 
     @logger.phase_end("LingQ Upload")
   rescue LingQAgent::LessonExists => e # tracking success only for this episode's lesson (same title), as LingQPublisher; another episode's is a counted warning, never recorded
@@ -116,7 +118,7 @@ class PostPipelineUploads
 
     # The routine records the upload right after upload_video (P4-0), so a
     # captions/playlist failure still leaves the video tracked.
-    @logger.log("Recorded YouTube upload: #{base_name} → #{result.video_id}") if result.video_id
+    @logger.log("Recorded YouTube upload: #{base_name} → #{result.video_id}") if result.video_id && result.status != :untracked_upload
     raise_for(result) unless result.status == :uploaded
 
     @logger.phase_end("YouTube Upload")

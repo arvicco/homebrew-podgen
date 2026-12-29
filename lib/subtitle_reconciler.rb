@@ -4,6 +4,7 @@ require "anthropic"
 require_relative "anthropic_client"
 require_relative "claude_models"
 require_relative "loggable"
+require_relative "retryable"
 require_relative "usage_logger"
 require "json"
 
@@ -32,6 +33,7 @@ module SubtitleReconciler
   # the module's public surface is unchanged.
   class << self
     include Loggable
+    include Retryable
     include UsageLogger
 
     private
@@ -72,8 +74,8 @@ module SubtitleReconciler
         next
       end
 
-      result = parse_response(AnthropicClient.text_of(response))
-      if result.is_a?(Array) && result.length != segments.length && mismatch.nil?
+      result = segment_array(parse_response(AnthropicClient.text_of(response)))
+      if result.length != segments.length && mismatch.nil?
         mismatch = "Segment count mismatch: expected #{segments.length}, got #{result.length}"
         log("Retrying: #{mismatch}; retrying once with the mismatch named")
         next
@@ -84,20 +86,36 @@ module SubtitleReconciler
     end
   end
 
+  # The segments array of a parsed answer (P37-6): an array wrapped in a
+  # one-key object ({"segments": [...]}) is unwrapped; any other non-array
+  # answer is a ReconciliationError.
+  def self.segment_array(parsed)
+    parsed = parsed.values.first if parsed.is_a?(Hash) && parsed.size == 1 && parsed.values.first.is_a?(Array)
+    return parsed if parsed.is_a?(Array)
+
+    raise ReconciliationError, "Reconciled answer is not a JSON array of segments (got #{parsed.class})"
+  end
+  private_class_method :segment_array
+
   # Output token cap sized from the content (see MIN_TOKENS).
   def self.token_cap(segments, reconciled_text)
     chars = segments.sum { |s| s["text"].to_s.length } + reconciled_text.to_s.length
     (segments.length * 40 + chars * 0.8).ceil.clamp(MIN_TOKENS, MAX_TOKENS_CEILING)
   end
 
+  # Transient API errors (429, 5xx, overloaded, connection) are retried like
+  # the other Claude call sites (P37-6).
   def self.request(client, model, prompt, tokens)
-    response, elapsed = measure_time do
-      client.messages.create(
-        model: model,
-        max_tokens: tokens,
-        messages: [{ role: "user", content: prompt }],
-        **AnthropicClient.effort_params(:subtitle_reconciler)
-      )
+    retriable = AnthropicClient::ANTHROPIC_RETRIABLE
+    response, elapsed = with_retries(max: 3, on: retriable, label: "SubtitleReconciler", reraise: true) do
+      measure_time do
+        client.messages.create(
+          model: model,
+          max_tokens: tokens,
+          messages: [{ role: "user", content: prompt }],
+          **AnthropicClient.effort_params(:subtitle_reconciler)
+        )
+      end
     end
     log_api_usage("Subtitles reconciled", response, elapsed)
     response

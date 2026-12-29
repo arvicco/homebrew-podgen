@@ -309,6 +309,7 @@ News pipeline only:
 
 ```bash
 # Just retry the failed Japanese voicing — script + translation already on disk
+# (no date: every episode of today that has a script)
 podgen voice fulgur_news --lang jp
 
 # Re-voice everything for a specific date (e.g. after switching voice_id)
@@ -318,7 +319,7 @@ podgen voice fulgur_news 2026-04-26 --force
 podgen render fulgur_news 0426
 ```
 
-`podgen voice` and `podgen translate` read `history.yml` strictly before any paid call: an empty or unreadable file stops them with exit 1 and nothing voiced. A voiced language whose history entry cannot be written (no entry for the episode, a write error) is logged as an `ERROR History not updated (...)` line and fails the run with exit 1, as a failed language does (`translate` now exits 1 when any language failed, like `voice`). `podgen reformat` ends with a tally, `reformatted N, skipped N, failed N (<episodes>)`, and exits 1 when any transcript failed.
+`podgen voice` and `podgen translate` read `history.yml` strictly before any paid call: an empty or unreadable file stops them with exit 1 and nothing voiced. A voiced language whose history entry cannot be written (no entry for the episode, a write error) is logged as an `ERROR History not updated (...)` line and fails the run with exit 1, as a failed language does (`translate` now exits 1 when any language failed, like `voice`). `podgen reformat` ends with a tally, `reformatted N, skipped N, failed N (<episodes>)`, and exits 1 when any transcript failed. `voice`, `translate` and `render` log to `logs/<podcast>/<podcast>-<date>-<command>.log`, apart from the generate run logs.
 
 `--from-script` still works for backwards compatibility (it now reads the canonical JSON when present), but emits a deprecation notice pointing at `podgen voice`. It belongs to the news pipeline: on a language podcast it is refused.
 
@@ -972,7 +973,7 @@ podgen regen bajke --last 3 --subtitles      # batch
 | Flag           | Description                                                                              |
 | -------------- | ---------------------------------------------------------------------------------------- |
 | `--reconcile`  | Re-run Claude reconciliation against `_timestamps.json` (ignores the `"reconciled": true` gate). Implies `--subtitles` since the old `.srt` is stale. |
-| `--subtitles`  | Regenerate `.srt` from the existing `_timestamps.json` (free, deterministic).            |
+| `--subtitles`  | Regenerate `.srt` from the existing `_timestamps.json` (free, deterministic). Only a reconciled timing file with text is used, as for the feed; otherwise the episode is reported and no `.srt` is written. |
 | `--video`      | Delete `.mp4` and re-render from `.mp3` + current cover via `ffmpeg`.                    |
 | `--all`        | Shorthand for all three, in order: reconcile → subtitles → video.                        |
 | `--force`      | Currently a no-op (each step already forces regeneration); reserved for future use.      |
@@ -1018,7 +1019,7 @@ For full CSS control, drop a `site.css` file in your podcast directory (`podcast
 
 **Front page paging:** The index renders the newest `index_episodes` episodes with their player and cover; every older episode is listed in the same page (title, date, duration, link) but hidden, with no player or image until a **Show more episodes (N remaining)** button reveals the next batch. Revealed players use `preload="none"` and covers load lazily, so opening the front page fetches at most `index_episodes` audio headers however long the archive is. Without JavaScript the older episodes stay hidden and a note points to the RSS feed.
 
-**Index thumbnails:** The front page shows each cover through a `<base>_thumb.jpg` next to it in `site/.../episodes/` (184 px on the short side, `magick -resize`), written only when missing or older than the cover; a `clean` regeneration copies the live site's thumbnail instead of re-making it. Episode pages keep the full cover. Without `magick` (or when it fails on a cover) the front page shows the full cover, as it did before thumbnails.
+**Index thumbnails:** The front page shows each cover through a `<base>_thumb.jpg` next to it in `site/.../episodes/` (184 px on the short side, `magick -resize`), written only when missing or older than the cover; a `clean` regeneration copies the live site's thumbnail instead of re-making it. Episode pages keep the full cover. Without `magick` (or when it fails on a cover, or does not finish within 30 seconds and is killed) the front page shows the full cover, as it did before thumbnails.
 
 **Follow-along transcript:** When an episode has a reconciled `<base>_timestamps.json`, each transcript sentence the timing matches is wrapped with its start time (`<span data-t="12.34">`); a click or tap on it plays the episode from there, and the sentence being spoken is highlighted while the audio plays (a small inline script, no library). A sentence the timing does not match, and every page without a reconciled timing file, renders exactly as before.
 
@@ -1130,7 +1131,7 @@ A band that has fewer words than its share passes the unused slots to the next b
 #### Cross-episode memory: ledger and cache
 
 - **Ledger** — derived on every run from the show's own transcripts (nothing stored): a lemma already explained in an earlier episode is not explained again until enough episodes have passed — the 2nd explanation at least 8 episodes after the 1st, the 3rd at least 20 after the 2nd, the 4th at least 50 after the 3rd; after 4 explanations it is not explained again (a candidate for known vocabulary). Re-exposed lemmas may fill at most a quarter (rounded up) of the entries the section actually lists; when more qualify, the ones explained longest ago are kept and the freed places go to new words — with no new words left, the section is shorter. Re-exposed lemmas are named in the run log. `--include` words and key words bypass the ledger; known words always win. `revocab` sees only the episodes before the one it re-annotates.
-- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it.
+- **Cache** — `output/<podcast>/vocab_cache.yml` stores each lemma's translations and definitions per target language (plus IPA and similar-language translations) after it is first enriched, so a repeated lemma costs no API call and keeps the same gloss in every episode. A lemma missing one target language is enriched for that language only. The file is derived and can be deleted to start fresh. Entries written by `podgen vocab edit` carry `source: owner`; `podgen vocab clear <podcast>` copies the file to `vocab_cache-<YYYY-MM-DD>.yml` (UTC date; an existing copy of that day is never overwritten), removes every unmarked entry, keeps the marked ones and prints the counts. It holds the show's `run.lock` while it works and refuses (exit 1) while a run holds it; so do `vocab edit` and `podgen revocab` (except with `--dry-run`). The lock is the one a generate holds, so the exclusion works both ways: a generate that starts while one of them works is refused (exit 1, the message names the possible holders), and `podgen status` reports the held lock as a run in progress. Run a long `revocab` outside the times the show's generates are scheduled.
 
 In **RSS transcript HTML** (for podcast apps), the vocabulary section is stripped and bold markers are removed, producing clean readable text. This is because podcast apps (Pocket Casts, Apple Podcasts, etc.) do not render HTML formatting or links in transcripts.
 
@@ -1203,7 +1204,7 @@ TWITTER_ACCESS_SECRET=...
 - `since`: Only tweet episodes from the last N days (default: 7). Prevents tweeting the entire backlog when first enabling
 - `languages`: Comma-separated list of language codes whose episodes get announced. Default when omitted: only the primary language. Use `languages: all` to announce every configured language. Older builds tweeted every language MP3 indiscriminately — set `languages: all` if you want that back.
 
-Tweets fire automatically after a successful `podgen publish` to R2. Each episode is tweeted once — tracked in `uploads.yml` under the `twitter` platform. The site URL in the tweet correctly points at the language-specific page (e.g. `/site/it/episodes/...` for Italian). Tweeting is non-fatal: if it fails, publish still succeeds. Failed posts are retried twice, except HTTP 402 (X pay-per-use credits at zero), which fails after one call with "X API credits depleted — top up in the developer console"; `podgen status` flags repeated publish warnings and stalled announcements.
+Tweets fire automatically after a successful `podgen publish` to R2. Each episode is tweeted once — tracked in `uploads.yml` under the `twitter` platform. The site URL in the tweet correctly points at the language-specific page (e.g. `/site/it/episodes/...` for Italian). Tweeting is non-fatal: if it fails, publish still succeeds. A post that fails with a rate limit (429), a refused connection or a connect timeout is retried twice. A post X may have taken (an X server error (5xx), a read timeout, a dropped connection, an unreadable answer) is never repeated: it fails after one call as "Twitter post outcome unknown", so check the account before the next publish posts it again. Any other refusal fails after one call, HTTP 402 (X pay-per-use credits at zero) with "X API credits depleted — top up in the developer console"; `podgen status` flags repeated publish warnings and stalled announcements.
 
 To manually tweet about a specific (e.g. older) episode:
 
@@ -1306,7 +1307,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   Set `cadence_days` to make such a show go OLD instead, or `freshness: off` if it has
   concluded. Its YouTube/LingQ upload findings (including the shared batch-log
   conditions), and its run-log findings while
-  every log in `logs/<podcast>/` is more than 60 days old, follow the newest line
+  every generate run log in `logs/<podcast>/` is more than 60 days old, follow the newest line
   as notes instead of turning the row WARN - `...dormant — no cadence); lingq
   uploads never made (newest episode 2026-03-21)`. Any other WARN finding (a
   failed run in the last 60 days, a served feed that 404s after a publish) still
@@ -1331,7 +1332,7 @@ old_show    OLD   newest episode 2026-09-04 is 37 days old (cadence ~1d, thresho
   `RUN-OUTCOME` line): the `render`, `voice` and `translate` logs in the same
   directory are ignored. Once the podcast's logs carry `RUN-OUTCOME` lines, a
   started run without one reads `<log>: run did not finish (last line: …)`
-  (killed past every handler). A run still going — its `output/<podcast>/run.lock` held, or its log written in the last 10 minutes — is an OK note instead: `run in progress since 14:31 (started <log>)`.
+  (killed past every handler). A run still going — its `output/<podcast>/run.lock` held (also held by `revocab`, `vocab edit` and `vocab clear`), or its log written in the last 10 minutes — is an OK note instead: `run in progress since 14:31 (started <log>)`.
   Indented reviewer findings (`  WARNING: [COVERAGE] …`, the script review's
   own output) are not pipeline warnings and are ignored. A newest episode
   dated up to `freshness_lead_days` ahead (`## Podcast` key, default 3) is OK
@@ -1640,7 +1641,7 @@ podgen publish lahko_noc --youtube
 | `--dry-run` | Show what would be published without uploading                |
 | `--max-delete N` | Let the R2 sync delete up to N files (default 25, `-1` = no bound), for a deliberate bulk removal |
 
-Syncs only public-facing files: MP3 episodes, HTML transcripts, `.srt` captions, feed XML, site pages, and cover image. Internal files (history, research cache, markdown sources) are excluded.
+Syncs only public-facing files: MP3 episodes, HTML transcripts, `.srt` captions, feed XML, site pages, and cover image. Internal files (history, research cache, markdown sources) are excluded. Files written while a run works on them are excluded too: an mp3 being assembled (`<base>_concat.mp3`) and the temp names written next to a target (`<name>.tmp`, `<name>.tmp.<pid>`, `<name>.tmp.<pid>.<8 hex digits>`). An excluded file is neither sent nor removed by the sync, so one already in the bucket stays there until removed by hand. Files are compared by size and checksum (`rclone --checksum`), so a rebuilt page whose bytes did not change is not re-sent or re-stamped. On a terminal the sync shows rclone's progress; otherwise it logs one stats line per interval.
 
 Before the feed is rebuilt, an episode with a `_timestamps.json` but no `.srt` gets its `.srt` written from the timing file. A feed item carries a second `<podcast:transcript type="application/x-subrip">` (after the HTML one) when the episode's `.srt` exists, so podcast apps can show the text moving with the audio.
 
@@ -1648,7 +1649,7 @@ A sync deleting more than 25 files stops and fails ("rclone failed"). The R2 pub
 
 ### Download analytics
 
-The analytics Worker logs every MP3 download to Cloudflare Analytics Engine. Query via:
+The analytics Worker logs every MP3 download to Cloudflare Analytics Engine. A download is one GET of an existing MP3, whole or from byte 0; HEAD requests, missing files, a player's two-byte probe (`bytes=0-1`) and later byte ranges are not counted. Query via:
 
 ```bash
 # All podcasts — totals, avg/day, top countries, top apps
@@ -1667,6 +1668,17 @@ podgen stats --downloads ruby_world --days 90
 ```
 
 Requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in `.env`. See [docs/cloudflare.md](docs/cloudflare.md) for token setup.
+
+### Spend per step
+
+`--spend` sums the spend drivers the run logs (`logs/<podcast>/*.log`) already carry, read only:
+
+```bash
+podgen stats newsshow --spend                # every run in the logs
+podgen stats newsshow --spend --last 5       # the latest 5 runs
+```
+
+One row per step (the agent that logged the call) and model: calls, input/output/cache-write/cache-read tokens, Claude dollars at the list prices in `lib/claude_models.rb` (`PRICES`, cache writes at the 5-minute rate), and TTS characters (from the per-segment `(N chars)` lines). A run starts at a generate's start line. The model is the one the step last named in the run (`... with <model>`); tokens of other vendors' models are listed without a price, and a call whose model the log does not name, or names without a price, shows `?` and is counted in `Usage lines without a priced Claude model`. A usage-shaped line that does not parse is counted in `Unparsed usage lines`, never estimated. When either count is above zero the total line reads `Total (priced only)`.
 
 ### Vocabulary frequency
 
@@ -1877,6 +1889,7 @@ podgen/
 │   ├── subtitle_reconciliation_runner.rb # Runs reconciliation once per episode (regen --reconcile)
 │   ├── video_builder.rb      # Cover + audio → .mp4 (reused while newer than the mp3)
 │   ├── video_generator.rb    # ffmpeg video rendering
+│   ├── deadline_command.rb   # External command with a deadline (its process group killed on expiry: video render, thumbnails, yt-dlp)
 │   ├── rss_generator.rb      # RSS 2.0 + iTunes + Podcasting 2.0 feed, per language
 │   ├── site_generator.rb     # Static HTML website (ERB templates), per language
 │   ├── segment_timing.rb     # Sentence start times for the site's follow-along transcript
@@ -1890,6 +1903,7 @@ podgen/
 │   ├── known_vocabulary.rb   # Per-language known word lists
 │   ├── word_stats.rb         # Vocabulary frequency (hunspell forms, language detection)
 │   ├── vocab_health.rb       # Vocabulary census for stats --vocab-health
+│   ├── spend_report.rb       # Per-step tokens, Claude dollars, TTS chars for stats --spend
 │   ├── language_names.rb     # ISO 639-1 → language name
 │   ├── cover_resolver.rb     # Shared cover lookup/generation (publish, pipeline, site, cover command)
 │   ├── episode_cover_resolver.rb # Cover priority chain for a language-pipeline episode
@@ -1978,12 +1992,12 @@ podgen/
 │   ├── feed_guids.yml        # Every <guid> the feeds have carried (a scrapped or moved slot is not reused)
 │   ├── research_cache/       # Cached source results (24h)
 │   ├── debug/                # First-attempt review bundles (BLOCKER runs); raw script responses (opt-in)
-│   ├── run.lock              # Held while a generate runs
+│   ├── run.lock              # Held while a generate, revocab, vocab edit or vocab clear runs
 │   ├── job.lock              # Held by scripts/run.sh over generate + publish
 │   └── uploads.lock          # Held while the uploads batch runs (output/ level, one per install)
 └── logs/
     ├── <name>/               # Run logs per podcast (token usage, warnings, phase timings)
-    └── launchd_stderr.log    # Shared stderr of the scheduled jobs (publish markers, warnings)
+    └── launchd_stderr.log    # Shared stderr of the scheduled jobs (publish markers, warnings); the wrappers roll a log past 5 MB to <log>.1
 ```
 
 ## Development

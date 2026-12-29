@@ -1457,6 +1457,18 @@ class TestStatusCommand < Minitest::Test
     assert_includes out, "; lingq uploads never made (newest episode 2026-02-16)"
   end
 
+  # P37-7: a fresh voice/render/translate log is no generate run; the old
+  # generate log's findings stay notes of the dormant show.
+  def test_dormant_show_with_fresh_non_generate_log_stays_dormant
+    lahko_noc_pod
+    write_log("lahko_noc", "lahko_noc-2026-10-10-voice.log", ["[2026-10-10 06:00:05] Voiced 1, skipped 0, failed 0"],
+      mtime: Time.new(2026, 10, 10, 6), start: false)
+    out, code = run_status
+    assert_equal 0, code, out
+    assert_match(/lahko_noc\s+DORMANT\s+newest 2026-02-16 \(237d old; dormant — no cadence\); /, out)
+    assert_includes out, "; lahko-2026-03-01.log: Warning: Already processed: 2026-02-16 episode"
+  end
+
   def test_run_dormant_show_served_feed_404_with_publish_record_still_warns
     lahko_noc_pod(extra: "- base_url: https://media.example.com/lahko_noc\n")
     @feed_fetcher = ->(_url) { raise ServedFeed::StatusError, "HTTP 404" }

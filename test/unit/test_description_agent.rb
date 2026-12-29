@@ -357,7 +357,74 @@ class TestDescriptionAgent < Minitest::Test
     ], warnings
   end
 
+  # P37-6: transient API errors are retried like the other Claude call sites.
+  def test_clean_title_retries_internal_server_error
+    agent, client = build_flaky_agent("Lačni medved", failures: [overloaded_error])
+
+    assert_equal "Lačni medved", agent.clean_title(title: "PRAVLJICA ZA OTROKE: Lačni medved")
+    assert_equal 2, client.calls.size
+  end
+
+  def test_every_call_retries_a_transient_error_three_times
+    {
+      -> { it.clean_title(title: "Some Title") } => "answer",
+      -> { it.clean(title: "T", description: "Desc") } => "answer",
+      -> { it.generate_title(transcript: "Some transcript", language: "sl") } => "answer",
+      -> { it.generate(title: "T", transcript: "Some transcript") } => "answer"
+    }.each do |call, expected|
+      agent, client = build_flaky_agent("answer", failures: Array.new(3) { overloaded_error })
+      assert_equal expected, call.call(agent)
+      assert_equal 4, client.calls.size
+    end
+  end
+
+  def test_max_tokens_stop_is_a_failure_on_every_call
+    agent, = build_flaky_agent("Cut ti", stop_reason: "max_tokens")
+
+    assert_equal "Some Title", agent.clean_title(title: "Some Title")
+    assert_equal "Desc", agent.clean(title: "T", description: "Desc")
+    assert_nil agent.generate_title(transcript: "Some transcript", language: "sl")
+    assert_equal "", agent.generate(title: "T", transcript: "Some transcript")
+  end
+
   private
+
+  def overloaded_error
+    Anthropic::Errors::InternalServerError.new(url: URI("https://api.anthropic.com"), status: 529, headers: {},
+      body: nil, request: nil, response: nil, message: "overloaded")
+  end
+
+  def build_flaky_agent(text, failures: [], stop_reason: "end_turn")
+    agent = DescriptionAgent.new
+    agent.define_singleton_method(:sleep) { |_s| nil }
+    client = FlakyClient.new(text, failures: failures, stop_reason: stop_reason)
+    agent.instance_variable_set(:@client, client)
+    [agent, client]
+  end
+
+  # Raises each queued failure in turn, then answers.
+  class FlakyClient
+    attr_reader :calls
+
+    def initialize(text, failures:, stop_reason:)
+      @text = text
+      @failures = failures.dup
+      @stop_reason = stop_reason
+      @calls = []
+    end
+
+    def messages = self
+
+    def create(**kw)
+      @calls << kw
+      raise @failures.shift unless @failures.empty?
+
+      msg = MockTextMsg.new(@text)
+      reason = @stop_reason
+      msg.define_singleton_method(:stop_reason) { reason }
+      msg
+    end
+  end
 
   def build_agent(response_text)
     agent = DescriptionAgent.new

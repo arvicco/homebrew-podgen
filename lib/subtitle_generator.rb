@@ -3,6 +3,7 @@
 require "fileutils"
 require "json"
 require_relative "timestamp_persister"
+require_relative "atomic_writer"
 
 # Generates SRT subtitle files from persisted timestamp data.
 # SRT is the standard format accepted by YouTube for caption uploads.
@@ -27,7 +28,9 @@ module SubtitleGenerator
       "#{i + 1}\n#{format_srt_time(entry[:start])} --> #{format_srt_time(entry[:end])}\n#{entry[:text]}"
     end.join("\n\n")
 
-    File.write(output_path, srt.empty? ? "" : "#{srt}\n")
+    # Temp name, then rename (P37-9): the direct callers (regen, the video
+    # path) never leave a cut-off file under the .srt name either.
+    AtomicWriter.write(output_path, srt.empty? ? "" : "#{srt}\n")
     output_path
   end
 

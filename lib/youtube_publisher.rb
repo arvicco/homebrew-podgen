@@ -58,7 +58,9 @@ class YouTubePublisher
   # Outcome of #upload_episode. status: :uploaded, :skipped (never reached
   # upload_video), :failed, :rate_limited (quota — callers stop a batch), or
   # :finished (an already-tracked video's owed captions/playlist steps done),
-  # :video_gone (that video is no longer on YouTube; its owed steps dropped).
+  # :video_gone (that video is no longer on YouTube; its owed steps dropped),
+  # :untracked_upload (the video is live, its ledger write failed: callers
+  # stop uploading for the show; video_id names it).
   # error is the typed {type:, base:, message:} entry; exception the cause
   # when one was raised. video_id is set once upload_video succeeded, even
   # if captions/playlist failed after it (the upload is already recorded).
@@ -247,7 +249,9 @@ class YouTubePublisher
       tags: yt_config[:tags] || []
     )
 
-    tracker.record(:youtube, yt_config[:playlist] || "default", base, video_id)
+    UploadTracker::UntrackedUpload.guard(:youtube, base, video_id) do
+      tracker.record(:youtube, yt_config[:playlist] || "default", base, video_id)
+    end
 
     steps = []
     steps << "captions" if srt_path && File.exist?(srt_path)
@@ -257,6 +261,10 @@ class YouTubePublisher
 
     say "  ✓ #{base} → https://youtu.be/#{video_id}"
     EpisodeResult.new(status: :uploaded, base: base, video_id: video_id, attempted: true)
+  rescue UploadTracker::UntrackedUpload => e # stops the run: the next one would upload this episode again
+    say_err "  ✗ #{base}: #{e.message}"
+    EpisodeResult.new(status: :untracked_upload, base: base, video_id: video_id, attempted: true, exception: e,
+      error: { type: :untracked_upload, base: base, video_id: video_id, message: e.message })
   rescue Google::Apis::ClientError, Google::Apis::RateLimitError => e
     say_err "  ✗ #{base} failed: #{e.message}"
     if rate_limit?(e)
@@ -292,6 +300,7 @@ class YouTubePublisher
       uploaded += 1 if result.status == :uploaded
       errors << result.error if result.error
       break if result.status == :not_authorized # Q-77: one attempt per run, never per episode
+      break if result.status == :untracked_upload # P37-5: a live video the ledger lacks; nothing more goes up
       if result.status == :rate_limited
         rate_limited = true
         break

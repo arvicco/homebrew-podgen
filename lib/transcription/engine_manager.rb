@@ -20,14 +20,16 @@ module Transcription
     }.freeze
 
     # precomputed: { code => a #transcribe result the caller already holds };
-    # that engine is not asked again (P28-6).
-    def initialize(engine_codes:, language: "sl", target_language: nil, logger: nil, precomputed: {})
+    # that engine is not asked again (P28-6). log_key_terms: false when the
+    # caller already logged the run's terms (P37-9).
+    def initialize(engine_codes:, language: "sl", target_language: nil, logger: nil, precomputed: {}, log_key_terms: true)
       @engine_codes = engine_codes
       @language = language
       @target_language = target_language
       @logger = logger
       @precomputed = precomputed
       @key_terms = []
+      @log_key_terms = log_key_terms
       @models = {}
       @models_lock = Mutex.new
     end
@@ -40,7 +42,7 @@ module Transcription
     # and, as KeyTerms, for every engine built here (P35-3)
     def transcribe(audio_path, captions: nil, context: nil)
       @key_terms = KeyTerms.from(context)
-      log("Key terms (#{@key_terms.size}): #{@key_terms.join(", ")}")
+      log("Key terms (#{@key_terms.size}): #{@key_terms.join(", ")}") if @log_key_terms
       if @engine_codes.length == 1
         result = run_engine(@engine_codes.first, audio_path)
         result[:cleaned] = run_cleanup(result[:text], captions: captions, context: context)

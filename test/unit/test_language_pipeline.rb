@@ -2140,6 +2140,32 @@ class TestLanguagePipeline < Minitest::Test
     saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
   end
 
+  # P37-9: the key-terms line prints once a run: after the prepass logged
+  # it, the transcription step's EngineManager is asked not to repeat it.
+  def test_transcribe_audio_after_the_prepass_does_not_log_key_terms_again
+    saved = ENV["ELEVENLABS_API_KEY"]
+    ENV["ELEVENLABS_API_KEY"] = "test-key"
+    pipeline = build_pipeline
+    pipeline.instance_variable_set(:@episode, {title: "Mačka Tilka", description: "Zapisal Branko Vidmar."})
+    fake_manager = Object.new
+    fake_manager.define_singleton_method(:transcribe) do |*, **|
+      {all: {}, errors: {}, reconciled: "text", primary: {text: "raw"}}
+    end
+    pipeline.instance_variable_get(:@config).define_singleton_method(:transcription_engines) { %w[elab groq] }
+    passed = []
+    capture = ->(**kw) { passed << kw; fake_manager }
+
+    Transcription::EngineManager.stub(:new, capture) { pipeline.send(:transcribe_audio, "/fake/a.mp3") }
+    pipeline.send(:story_engine)
+    Transcription::EngineManager.stub(:new, capture) { pipeline.send(:transcribe_audio, "/fake/a.mp3") }
+    pipeline.send(:forget_abandoned_pick)
+    Transcription::EngineManager.stub(:new, capture) { pipeline.send(:transcribe_audio, "/fake/a.mp3") }
+
+    assert_equal [true, false, true], passed.map { it.fetch(:log_key_terms, true) }, "a new pick logs its own terms"
+  ensure
+    saved ? ENV["ELEVENLABS_API_KEY"] = saved : ENV.delete("ELEVENLABS_API_KEY")
+  end
+
   def test_plan_story_trim_leaves_this_episode_own_record_out
     write_feed_record("old-2026-01-01", url: LISTEN_URL)
     pipeline, _source = build_listening_pipeline(options: {ask_nothing: true})

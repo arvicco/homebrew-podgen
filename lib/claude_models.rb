@@ -62,7 +62,26 @@ module ClaudeModels
     haiku: "CLAUDE_HAIKU_MODEL"
   }.freeze
 
+  # List prices in USD per million tokens (P37-4), read by `stats --spend`
+  # to price the token counts in run logs. Cache writes are the 5-minute TTL
+  # rate (1.25x input). Earlier lines stay so older logs still price. Source:
+  # vendor model table and prompt-caching economics, as of 2026-11-03.
+  PRICES = {
+    "claude-opus-5-5" => {input: 4.0, output: 20.0, cache_write: 5.0, cache_read: 0.20},
+    "claude-sonnet-5-5" => {input: 2.0, output: 10.0, cache_write: 2.5, cache_read: 0.10},
+    "claude-haiku-5-5" => {input: 0.10, output: 0.50, cache_write: 0.125, cache_read: 0.01},
+    "claude-opus-4-7" => {input: 5.0, output: 25.0, cache_write: 6.25, cache_read: 0.50},
+    "claude-opus-4-6" => {input: 5.0, output: 25.0, cache_write: 6.25, cache_read: 0.50}
+  }.freeze
+
   module_function
+
+  # Dollars for one model's token counts; nil when the model has no price.
+  def cost(model, input:, output:, cache_write: 0, cache_read: 0)
+    price = PRICES[model] or return nil
+    (input * price[:input] + output * price[:output] +
+      cache_write * price[:cache_write] + cache_read * price[:cache_read]) / 1_000_000.0
+  end
 
   def for(role)
     line = ROLES.fetch(role) { raise ArgumentError, "unknown Claude model role: #{role.inspect}" }
