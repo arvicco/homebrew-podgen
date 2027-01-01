@@ -215,16 +215,24 @@ class TestScriptAgent < Minitest::Test
     assert_includes prompt_text, "MUST cover every priority link"
   end
 
-  # --- length budget and recent episodes ---
+  # --- the script prompt carries no length or recent-episodes block (P38-1) ---
 
-  def test_build_system_prompt_states_character_budget_from_target_length
+  # With both blocks in the system prompt the model ended scripts after the
+  # first story and left out the per-segment sources; the prompt is the one
+  # from before they were added. The length is still checked in the review.
+  def test_build_system_prompt_has_no_length_or_recent_episodes_block
     agent = ScriptAgent.new(guidelines: "## Format\n- Target length: 11–13 minutes\n", script_path: @script_path)
 
     base = agent.send(:build_system_prompt).first[:text]
 
-    assert_includes base, "LENGTH:"
-    assert_includes base, "9,200–10,900 characters (11–13 minutes)"
-    assert_includes base, "14.4 characters per second"
+    refute_includes base, "LENGTH:"
+    refute_includes base, "characters per second"
+    refute_includes base, "RECENT EPISODES"
+    assert base.end_with?("For reference: today's date is #{Date.today.strftime("%Y-%m-%d (%A)")}.\n"), "the base prompt ends with the date line"
+  end
+
+  def test_script_agent_takes_no_recent_episodes
+    refute_includes ScriptAgent.instance_method(:initialize).parameters.map(&:last), :recent_episodes
   end
 
   def test_build_system_prompt_uses_given_run_date
@@ -233,38 +241,6 @@ class TestScriptAgent < Minitest::Test
     base = agent.send(:build_system_prompt).first[:text]
 
     assert_includes base, "today's date is 2026-03-04 (Wednesday)"
-  end
-
-  def test_build_system_prompt_without_target_length_has_no_budget
-    base = build_agent.send(:build_system_prompt).first[:text]
-
-    refute_includes base, "LENGTH:"
-    refute_includes base, "characters per second"
-  end
-
-  def test_build_system_prompt_lists_recent_closings_and_segments
-    recent = [
-      { date: "2026-12-23", title: "Miners Sell Into Strength", segments: ["News Brief", "Hashrate Climbs", "Closing"],
-        closing: "One prediction: fees stay low." },
-      { date: "2026-12-24", title: "ETF Week in Review", segments: ["News Brief", "ETF Flows"],
-        closing: "Watch the funding rate." }
-    ]
-    agent = ScriptAgent.new(guidelines: "Test guidelines", script_path: @script_path, recent_episodes: recent)
-
-    base = agent.send(:build_system_prompt).first[:text]
-
-    assert_includes base, "RECENT EPISODES"
-    assert_includes base, %(- 2026-12-23 "Miners Sell Into Strength" — segments: News Brief; Hashrate Climbs; Closing — closing began: "One prediction: fees stay low.")
-    assert_includes base, %(- 2026-12-24 "ETF Week in Review" — segments: News Brief; ETF Flows — closing began: "Watch the funding rate.")
-    assert_includes base, "Vary the closing"
-    assert_includes base, "This list is all you know of earlier episodes"
-    assert_includes base, "lead with what is new since that episode's date"
-  end
-
-  def test_build_system_prompt_without_recent_episodes_has_no_recent_block
-    base = build_agent.send(:build_system_prompt).first[:text]
-
-    refute_includes base, "RECENT EPISODES"
   end
 
   def test_generate_returns_per_segment_sources

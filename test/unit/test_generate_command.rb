@@ -549,9 +549,7 @@ class TestGenerateCommand < Minitest::Test
     assert_empty priority_urls
   end
 
-  # --- recent episodes reach the script prompt ---
-
-  RECENT = [{ date: "2026-12-24", title: "T", segments: ["Closing"], closing: "Bye." }].freeze
+  # --- the script step ---
 
   def script_step_command(history)
     cmd = build_command
@@ -571,12 +569,9 @@ class TestGenerateCommand < Minitest::Test
     cmd
   end
 
-  def recent_history(recent)
-    Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |dir, name| (dir && name == "show") ? recent : [] } }
-  end
-
-  def test_generate_script_passes_recent_episodes_to_script_agent
-    cmd = script_step_command(recent_history(RECENT))
+  # P38-1: the script step hands the agent no earlier episodes.
+  def test_generate_script_passes_no_recent_episodes_to_script_agent
+    cmd = script_step_command(Object.new)
     calls = []
     fake_agent = Object.new.tap { |a| a.define_singleton_method(:generate) { |_data| { title: "T", segments: [] } } }
 
@@ -585,11 +580,11 @@ class TestGenerateCommand < Minitest::Test
       cmd.send(:regenerate_script_with_feedback, [], [], "- fix")
     end
 
-    assert_equal [RECENT, RECENT], calls.map { |kw| kw[:recent_episodes] }
+    assert_equal [false, false], calls.map { |kw| kw.key?(:recent_episodes) }
   end
 
   def test_run_date_reaches_topic_research_and_script_steps
-    history = recent_history(RECENT)
+    history = Object.new
     history.define_singleton_method(:recent_topics_summary) { nil }
     history.define_singleton_method(:recent_urls) { Set.new }
     cmd = script_step_command(history)
@@ -615,15 +610,6 @@ class TestGenerateCommand < Minitest::Test
     assert_equal [run_date], kwargs[:topic].map { |kw| kw[:date] }
     assert_equal [run_date], kwargs[:research].map { |kw| kw[:date] }
     assert_equal [run_date, run_date], kwargs[:script].map { |kw| kw[:date] }
-  end
-
-  def test_recent_script_summaries_unreadable_history_is_a_warning_not_a_failure
-    history = Object.new.tap { |h| h.define_singleton_method(:recent_scripts) { |*| raise Psych::SyntaxError.new("h", 1, 1, 0, "bad", "ctx") } }
-    cmd = script_step_command(history)
-
-    assert_equal [], cmd.send(:recent_script_summaries)
-    assert_equal 1, cmd.instance_variable_get(:@warnings).length
-    assert_includes cmd.instance_variable_get(:@warnings).first, "recent episodes not read"
   end
 
   # --- P3-1: TopicAgent hn_queries reach the HN source ---
