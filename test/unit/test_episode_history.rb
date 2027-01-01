@@ -93,56 +93,8 @@ class TestEpisodeHistory < Minitest::Test
     assert_nil history.recent_topics_summary
   end
 
-  # --- recent_scripts ---
-
-  def write_script_json(dir, basename, title:, segments:)
-    FileUtils.mkdir_p(dir)
-    File.write(File.join(dir, "#{basename}_script.json"),
-      JSON.generate({ title: title, segments: segments.map { |n, t| { name: n, text: t } }, sources: [] }))
-  end
-
-  def test_recent_scripts_reads_titles_segments_and_closing_first_sentence
-    dir = File.join(@tmpdir, "episodes")
-    @history.record!(date: "2026-12-23", title: "Ep A", topics: [], urls: [], basename: "show-2026-12-23")
-    write_script_json(dir, "show-2026-12-23", title: "Ep A",
-      segments: [["Brief", "Hello."], ["Closing", "One prediction: fees  stay\nlow. Then more. And more."]])
-
-    recent = @history.recent_scripts(dir, "show")
-
-    assert_equal [{ date: "2026-12-23", title: "Ep A", segments: %w[Brief Closing],
-                    closing: "One prediction: fees stay low." }], recent
-  end
-
-  def test_recent_scripts_keeps_last_five_oldest_first
-    dir = File.join(@tmpdir, "episodes")
-    (1..7).each do |d|
-      date = format("2026-12-%02d", d)
-      @history.record!(date: date, title: "Ep #{d}", topics: [], urls: [])
-      write_script_json(dir, "show-#{date}", title: "Ep #{d}", segments: [["Closing", "Bye #{d}."]])
-    end
-
-    recent = @history.recent_scripts(dir, "show")
-
-    assert_equal ["Ep 3", "Ep 4", "Ep 5", "Ep 6", "Ep 7"], recent.map { |r| r[:title] }
-  end
-
-  def test_recent_scripts_skips_missing_and_unreadable_files
-    dir = File.join(@tmpdir, "episodes")
-    @history.record!(date: "2026-12-21", title: "Ok", topics: [], urls: [])
-    write_script_json(dir, "show-2026-12-21", title: "Ok", segments: [["Closing", "Fine."]])
-    @history.record!(date: "2026-12-22", title: "Missing", topics: [], urls: [])
-    @history.record!(date: "2026-12-23", title: "Broken", topics: [], urls: [])
-    File.write(File.join(dir, "show-2026-12-23_script.json"), "{not json")
-    @history.record!(date: "2026-12-24", title: "Odd", topics: [], urls: [])
-    File.write(File.join(dir, "show-2026-12-24_script.json"), JSON.generate({ title: "Odd", segments: [nil, 3] }))
-
-    recent = @history.recent_scripts(dir, "show")
-
-    assert_equal [{ date: "2026-12-21", title: "Ok", segments: ["Closing"], closing: "Fine." }], recent
-  end
-
-  def test_recent_scripts_empty_without_history
-    assert_equal [], @history.recent_scripts(File.join(@tmpdir, "episodes"), "show")
+  def test_history_has_no_script_summaries_reader
+    refute_respond_to @history, :recent_scripts
   end
 
   def test_remove_by_date_removes_specific_entry
